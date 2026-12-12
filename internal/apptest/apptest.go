@@ -1,0 +1,318 @@
+// Package apptest is the App seam: it runs the real r3 TUI model inside a
+// real temporary git clone, with fake gh and claude executables first on
+// PATH, and reads back plain-text frames and the calls the fakes received.
+package apptest
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/mpangrazzi/r3/internal/tui"
+)
+
+// Owner and Repo name the fixture repository as GitHub would.
+const Owner, Repo = "acme", "widgets"
+
+// PR describes the fixture pull request. Base is the tree on main. Head lists
+// the files the PR changes on top of Base; an empty string deletes the file.
+type PR struct {
+	Number        int
+	Title, Author string
+	Base, Head    map[string]string
+}
+
+// Reply is a canned answer a fake tool gives when its args start with Args.
+type Reply struct {
+	Args           []string
+	Stdout, Stderr string
+	Code           int
+}
+
+// Call is one recorded invocation of a fake tool.
+type Call struct {
+	Args  []string
+	Stdin string
+}
+
+type Harness struct {
+	t testing.TB
+	// Clone is the Reviewer's clone, where r3 runs.
+	Clone string
+	// Home is the temporary HOME; r3's cache and state live under it.
+	Home  string
+	fakes string
+	tools string
+	git   string
+}
+
+var (
+	buildOnce sync.Once
+	fakeBin   string
+	buildErr  error
+)
+
+func buildFake() {
+	dir, err := os.MkdirTemp("", "r3fake")
+	if err != nil {
+		buildErr = err
+		return
+	}
+	fakeBin = filepath.Join(dir, "fake")
+	out, err := exec.Command("go", "build", "-o", fakeBin, "github.com/mpangrazzi/r3/internal/apptest/fake").CombinedOutput()
+	if err != nil {
+		buildErr = fmt.Errorf("building fake: %v\n%s", err, out)
+	}
+}
+
+// New builds the origin repo with pr published as refs/pull/N/head, clones
+// it, isolates HOME and PATH, and registers default gh replies for auth and
+// PR metadata. Later Reply calls take precedence over the defaults.
+func New(t testing.TB, pr PR) *Harness {
+	t.Helper()
+	buildOnce.Do(buildFake)
+	if buildErr != nil {
+		t.Fatal(buildErr)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.Title == "" {
+		pr.Title = "Add widget sizes"
+	}
+	if pr.Author == "" {
+		pr.Author = "octocat"
+	}
+
+	root := t.TempDir()
+	h := &Harness{
+		t:     t,
+		Clone: filepath.Join(root, "clone"),
+		Home:  filepath.Join(root, "home"),
+		fakes: filepath.Join(root, "fakes"),
+		tools: filepath.Join(root, "tools"),
+		git:   realGit,
+	}
+	for _, d := range []string{h.Home, h.fakes, h.tools} {
+		must(t, os.MkdirAll(d, 0o755))
+	}
+	for _, tool := range []string{"gh", "claude"} {
+		must(t, os.Symlink(fakeBin, filepath.Join(h.fakes, tool)))
+	}
+	must(t, os.Symlink(realGit, filepath.Join(h.tools, "git")))
+
+	t.Setenv("HOME", h.Home)
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_AUTHOR_NAME", "Fixture")
+	t.Setenv("GIT_AUTHOR_EMAIL", "fixture@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "Fixture")
+	t.Setenv("GIT_COMMITTER_EMAIL", "fixture@example.com")
+	t.Setenv("PATH", h.fakes+string(os.PathListSeparator)+h.tools)
+	t.Setenv("R3_FAKE_DIR", h.fakes)
+
+	origin := filepath.Join(root, Owner, Repo+".git")
+	src := filepath.Join(root, "src")
+	h.Git(root, "init", "-q", "--bare", "-b", "main", origin)
+	h.Git(root, "init", "-q", "-b", "main", src)
+	writeTree(t, src, pr.Base)
+	h.Git(src, "add", "-A")
+	h.Git(src, "commit", "-q", "--allow-empty", "-m", "base")
+	h.Git(src, "push", "-q", origin, "main")
+	baseSHA := h.Git(src, "rev-parse", "HEAD")
+	writeTree(t, src, pr.Head)
+	h.Git(src, "add", "-A")
+	h.Git(src, "commit", "-q", "--allow-empty", "-m", pr.Title)
+	headSHA := h.Git(src, "rev-parse", "HEAD")
+	h.Git(src, "push", "-q", origin, fmt.Sprintf("HEAD:refs/pull/%d/head", pr.Number))
+
+	h.Git(root, "clone", "-q", origin, h.Clone)
+	h.Git(h.Clone, "remote", "set-url", "origin", "https://github.com/"+Owner+"/"+Repo+".git")
+	h.Git(h.Clone, "config", "url."+root+"/.insteadOf", "https://github.com/")
+
+	var adds, dels, files int
+	for _, l := range strings.Split(h.Git(src, "diff", "--numstat", baseSHA, headSHA), "\n") {
+		var a, d int
+		if _, err := fmt.Sscanf(l, "%d\t%d", &a, &d); err == nil {
+			adds, dels, files = adds+a, dels+d, files+1
+		}
+	}
+	meta, _ := json.Marshal(map[string]any{
+		"number": pr.Number, "title": pr.Title, "body": "",
+		"user":      map[string]any{"login": pr.Author},
+		"additions": adds, "deletions": dels, "changed_files": files,
+		"base": map[string]any{"ref": "main", "sha": baseSHA},
+		"head": map[string]any{"ref": "feature", "sha": headSHA},
+	})
+	h.Reply("gh", Reply{Args: []string{"auth", "status"}})
+	h.Reply("gh", Reply{Args: []string{"api", fmt.Sprintf("repos/%s/%s/pulls/%d", Owner, Repo, pr.Number)}, Stdout: string(meta)})
+	return h
+}
+
+// Reply registers a canned answer for a fake tool. The newest matching reply wins.
+func (h *Harness) Reply(tool string, r Reply) {
+	h.t.Helper()
+	path := filepath.Join(h.fakes, tool+".replies")
+	var rs []Reply
+	if b, err := os.ReadFile(path); err == nil {
+		must(h.t, json.Unmarshal(b, &rs))
+	}
+	b, err := json.Marshal(append([]Reply{r}, rs...))
+	must(h.t, err)
+	must(h.t, os.WriteFile(path, b, 0o644))
+}
+
+// Calls returns every invocation of a fake tool so far, in order.
+func (h *Harness) Calls(tool string) []Call {
+	h.t.Helper()
+	b, err := os.ReadFile(filepath.Join(h.fakes, tool+".calls"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	must(h.t, err)
+	var calls []Call
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var c Call
+		must(h.t, json.Unmarshal([]byte(l), &c))
+		calls = append(calls, c)
+	}
+	return calls
+}
+
+// Remove takes a tool (gh, claude or git) off PATH.
+func (h *Harness) Remove(tool string) {
+	h.t.Helper()
+	if err := os.Remove(filepath.Join(h.fakes, tool)); err != nil {
+		must(h.t, os.Remove(filepath.Join(h.tools, tool)))
+	}
+}
+
+// Git runs the real git in dir and returns its trimmed stdout.
+func (h *Harness) Git(dir string, args ...string) string {
+	h.t.Helper()
+	cmd := exec.Command(h.git, args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		stderr := ""
+		if ee, ok := err.(*exec.ExitError); ok {
+			stderr = string(ee.Stderr)
+		}
+		h.t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, stderr)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// Start opens r3 with arg (a PR number or URL) in the clone at a w×ht
+// terminal, without running the commands Init schedules.
+func (h *Harness) Start(arg string, w, ht int) (*Screen, error) {
+	return h.StartIn(h.Clone, arg, w, ht)
+}
+
+// StartIn is Start with r3 run from dir instead of the clone.
+func (h *Harness) StartIn(dir, arg string, w, ht int) (*Screen, error) {
+	m, err := tui.Open(dir, arg)
+	if err != nil {
+		return nil, err
+	}
+	s := &Screen{t: h.t, m: m, pending: []tea.Cmd{m.Init()}}
+	s.send(tea.WindowSizeMsg{Width: w, Height: ht})
+	return s, nil
+}
+
+// Open is Start followed by Settle; it fails the test if r3 refuses to open.
+func (h *Harness) Open(arg string, w, ht int) *Screen {
+	h.t.Helper()
+	s, err := h.Start(arg, w, ht)
+	if err != nil {
+		h.t.Fatalf("r3 %s: %v", arg, err)
+	}
+	s.Settle()
+	return s
+}
+
+// Screen is a running r3 model driven synchronously.
+type Screen struct {
+	t       testing.TB
+	m       tea.Model
+	pending []tea.Cmd
+}
+
+func (s *Screen) send(msg tea.Msg) {
+	var cmd tea.Cmd
+	s.m, cmd = s.m.Update(msg)
+	s.pending = append(s.pending, cmd)
+}
+
+// Settle runs scheduled commands, feeding their messages back, until none remain.
+func (s *Screen) Settle() {
+	for len(s.pending) > 0 {
+		cmd := s.pending[0]
+		s.pending = s.pending[1:]
+		if cmd == nil {
+			continue
+		}
+		switch msg := cmd().(type) {
+		case nil:
+		case tea.BatchMsg:
+			s.pending = append(s.pending, msg...)
+		default:
+			s.send(msg)
+		}
+	}
+}
+
+// Keys presses each key in turn ("j", "enter", "esc", ...) and settles.
+func (s *Screen) Keys(keys ...string) {
+	for _, k := range keys {
+		var msg tea.KeyPressMsg
+		switch k {
+		case "enter":
+			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
+		case "esc":
+			msg = tea.KeyPressMsg{Code: tea.KeyEscape}
+		default:
+			r := []rune(k)
+			if len(r) != 1 {
+				s.t.Fatalf("apptest: unknown key %q", k)
+			}
+			msg = tea.KeyPressMsg{Code: r[0], Text: k}
+		}
+		s.send(msg)
+		s.Settle()
+	}
+}
+
+// Frame is the current view as plain text, colour stripped.
+func (s *Screen) Frame() string {
+	return ansi.Strip(s.m.View().Content)
+}
+
+func writeTree(t testing.TB, dir string, files map[string]string) {
+	for name, content := range files {
+		p := filepath.Join(dir, name)
+		if content == "" {
+			must(t, os.Remove(p))
+			continue
+		}
+		must(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		must(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+}
+
+func must(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

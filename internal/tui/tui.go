@@ -1,0 +1,381 @@
+// Package tui is r3's Bubble Tea app: it opens a PR and shows its Review in
+// the Split layout (header, Goal bar, Theme → Change tree, code pane, status).
+package tui
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/alecthomas/chroma/v3/formatters"
+	"github.com/alecthomas/chroma/v3/lexers"
+	"github.com/alecthomas/chroma/v3/styles"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/github"
+	"github.com/mpangrazzi/r3/internal/repo"
+)
+
+var (
+	dim     = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
+	bold    = lipgloss.NewStyle().Bold(true)
+	accent  = lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Bold(true)
+	addSty  = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+	delSty  = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
+	goalTag = lipgloss.NewStyle().Background(lipgloss.Color("212")).Foreground(lipgloss.Color("0")).Bold(true)
+)
+
+type focus int
+
+const (
+	onTheme focus = iota
+	onChange
+	inCode
+)
+
+// nav is all navigation state. change is meaningful only when focus is
+// onChange or inCode; scroll only when inCode.
+type nav struct {
+	focus         focus
+	theme, change int
+	scroll        int
+	open          map[int]bool
+}
+
+type Model struct {
+	repo   *repo.Repo
+	pr     github.PR
+	review *analysis.Review // nil until the head is fetched and analysed
+	err    error
+	w, h   int
+	nav    nav
+	hl     map[string]string
+}
+
+var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
+
+// Open checks the environment, finds the clone containing dir and reads the
+// metadata of the PR that arg (a number or a GitHub PR URL) names. The PR
+// head is fetched later, by the command Init returns.
+func Open(dir, arg string) (*Model, error) {
+	if err := repo.Check(); err != nil {
+		return nil, err
+	}
+	if err := github.Check(); err != nil {
+		return nil, err
+	}
+	r, err := repo.Find(dir)
+	if err != nil {
+		return nil, err
+	}
+	n, err := strconv.Atoi(arg)
+	if m := prURL.FindStringSubmatch(arg); m != nil {
+		if !strings.EqualFold(m[1], r.Owner) || !strings.EqualFold(m[2], r.Name) {
+			return nil, fmt.Errorf("%s is a PR in %s/%s, but this clone's origin is %s/%s", arg, m[1], m[2], r.Owner, r.Name)
+		}
+		n, err = strconv.Atoi(m[3])
+	}
+	if err != nil || n <= 0 {
+		return nil, errors.New("usage: r3 <number|url>")
+	}
+	pr, err := github.FetchPR(r.Owner, r.Name, n)
+	if err != nil {
+		return nil, err
+	}
+	return &Model{repo: r, pr: pr, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}}, nil
+}
+
+type loadedMsg struct {
+	review *analysis.Review
+	err    error
+}
+
+func (m *Model) Init() tea.Cmd {
+	r, pr := m.repo, m.pr
+	return func() tea.Msg {
+		wt, err := r.Checkout(pr.Number, pr.BaseRef)
+		if err != nil {
+			return loadedMsg{err: err}
+		}
+		diff, err := r.Diff(wt)
+		if err != nil {
+			return loadedMsg{err: err}
+		}
+		review, err := analysis.Analyze(diff)
+		return loadedMsg{review: review, err: err}
+	}
+}
+
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w, m.h = msg.Width, msg.Height
+	case loadedMsg:
+		m.review, m.err = msg.review, msg.err
+	case tea.KeyPressMsg:
+		switch msg.String() {
+		case "q", "ctrl+c":
+			return m, tea.Quit
+		}
+		if m.review == nil || len(m.review.Themes) == 0 {
+			return m, nil
+		}
+		switch msg.String() {
+		case "j", "down":
+			m.move(1)
+		case "k", "up":
+			m.move(-1)
+		case "l", "enter", "right":
+			m.in()
+		case "h", "esc", "left":
+			m.out()
+		}
+	}
+	return m, nil
+}
+
+// row is one line of the tree; change is -1 on a Theme header.
+type row struct{ theme, change int }
+
+func (m *Model) rows() []row {
+	var rs []row
+	for ti, t := range m.review.Themes {
+		rs = append(rs, row{ti, -1})
+		if m.nav.open[ti] {
+			for ci := range t.ChangeIDs {
+				rs = append(rs, row{ti, ci})
+			}
+		}
+	}
+	return rs
+}
+
+func (m *Model) cursorRow(rs []row) int {
+	for i, r := range rs {
+		if r.theme == m.nav.theme && (r.change < 0) == (m.nav.focus == onTheme) && (r.change < 0 || r.change == m.nav.change) {
+			return i
+		}
+	}
+	return 0
+}
+
+func (m *Model) move(d int) {
+	if m.nav.focus == inCode {
+		m.nav.scroll = clamp(m.nav.scroll+d, 0, len(m.codeLines(m.change()))-1)
+		return
+	}
+	rs := m.rows()
+	r := rs[clamp(m.cursorRow(rs)+d, 0, len(rs)-1)]
+	m.nav.theme = r.theme
+	if r.change < 0 {
+		m.nav.focus = onTheme
+	} else {
+		m.nav.focus, m.nav.change = onChange, r.change
+	}
+}
+
+func (m *Model) in() {
+	switch m.nav.focus {
+	case onTheme:
+		if !m.nav.open[m.nav.theme] {
+			m.nav.open[m.nav.theme] = true
+		} else if len(m.review.Themes[m.nav.theme].ChangeIDs) > 0 {
+			m.nav.focus, m.nav.change = onChange, 0
+		}
+	case onChange:
+		m.nav.focus, m.nav.scroll = inCode, 0
+	}
+}
+
+func (m *Model) out() {
+	switch m.nav.focus {
+	case inCode:
+		m.nav.focus = onChange
+	case onChange:
+		m.nav.focus = onTheme
+	default:
+		m.nav.open[m.nav.theme] = false
+	}
+}
+
+func (m *Model) change() *analysis.Change {
+	t := m.review.Themes[m.nav.theme]
+	return m.review.Changes[t.ChangeIDs[m.nav.change]]
+}
+
+func clamp(v, lo, hi int) int { return max(lo, min(v, hi)) }
+
+func (m *Model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	return v
+}
+
+func (m *Model) render() string {
+	if m.w == 0 {
+		return ""
+	}
+	lw := clamp(m.w*36/100, 30, 56)
+	bodyH := m.h - 3
+	var left, right []string
+	switch {
+	case m.err != nil:
+		left = wrap("Could not open the PR: "+m.err.Error(), lw-2)
+	case m.review == nil:
+		left = []string{dim.Render(fmt.Sprintf("Fetching pull/%d/head…", m.pr.Number))}
+	case len(m.review.Themes) == 0:
+		left = []string{dim.Render("This PR changes nothing.")}
+	default:
+		rs := m.rows()
+		cr := m.cursorRow(rs)
+		for i, r := range rs {
+			t := m.review.Themes[r.theme]
+			var label string
+			if r.change < 0 {
+				arrow := "▸ "
+				if m.nav.open[r.theme] {
+					arrow = "▾ "
+				}
+				label = arrow + t.Title + dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs)))
+			} else {
+				label = "    " + m.review.Changes[t.ChangeIDs[r.change]].Symbol
+			}
+			left = append(left, cursor(i == cr && m.nav.focus != inCode, label))
+		}
+		left = window(left, cr, bodyH-2)
+		if m.nav.focus == onTheme {
+			right = m.themeOverview(m.review.Themes[m.nav.theme])
+		} else {
+			right = m.codeLines(m.change())
+			if m.nav.focus == inCode {
+				right = right[m.nav.scroll:]
+			}
+		}
+	}
+	return lipgloss.JoinVertical(lipgloss.Left,
+		m.header(), m.goalLine(),
+		lipgloss.JoinHorizontal(lipgloss.Top,
+			box(left, lw, bodyH, m.nav.focus != inCode),
+			box(right, m.w-lw, bodyH, m.nav.focus == inCode)),
+		m.status())
+}
+
+func (m *Model) header() string {
+	return ansi.Truncate(bold.Render(fmt.Sprintf(" #%d %s ", m.pr.Number, m.pr.Title))+
+		dim.Render(fmt.Sprintf(" @%s · +%d -%d · %d files", m.pr.Author, m.pr.Additions, m.pr.Deletions, m.pr.Files)), m.w, "…")
+}
+
+func (m *Model) goalLine() string {
+	goal := m.pr.Title
+	if m.review != nil && m.review.Goal != "" {
+		goal = m.review.Goal
+	}
+	return ansi.Truncate(goalTag.Render(" GOAL ")+" "+goal, m.w, "…")
+}
+
+func (m *Model) status() string {
+	return dim.Render(ansi.Truncate(" j/k move · l/enter in · h/esc out · q quit", m.w, "…"))
+}
+
+func (m *Model) themeOverview(t analysis.Theme) []string {
+	out := []string{bold.Render(t.Title)}
+	if t.Why != "" {
+		out = append(out, dim.Render(t.Why))
+	}
+	out = append(out, "")
+	for _, id := range t.ChangeIDs {
+		c := m.review.Changes[id]
+		out = append(out, c.Symbol, "    "+dim.Render(c.File+" · "+c.Kind))
+	}
+	return out
+}
+
+func (m *Model) codeLines(c *analysis.Change) []string {
+	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind), ""}
+	num := func(n int) string {
+		if n == 0 {
+			return "    "
+		}
+		return fmt.Sprintf("%4d", n)
+	}
+	for _, l := range c.Lines {
+		nums := dim.Render(num(l.Old) + " " + num(l.New))
+		code := m.highlight(c.File, l.Text)
+		switch l.Kind {
+		case '+':
+			out = append(out, nums+addSty.Render(" ▌+ ")+code)
+		case '-':
+			out = append(out, nums+delSty.Render(" ▌- ")+code)
+		default:
+			out = append(out, nums+"    "+code)
+		}
+	}
+	return out
+}
+
+// highlight colours one line of code. Tabs become spaces so that every cell
+// is counted and boxes keep their exact width.
+func (m *Model) highlight(file, text string) string {
+	text = strings.ReplaceAll(text, "\t", "    ")
+	k := file + "\x00" + text
+	if s, ok := m.hl[k]; ok {
+		return s
+	}
+	lx := lexers.Match(file)
+	if lx == nil {
+		lx = lexers.Fallback
+	}
+	s := text
+	if it, err := lx.Tokenise(text); err == nil {
+		var b strings.Builder
+		if formatters.Get("terminal16m").Format(&b, styles.Get("monokai"), it) == nil {
+			s = strings.TrimRight(b.String(), "\n")
+		}
+	}
+	m.hl[k] = s
+	return s
+}
+
+func cursor(on bool, s string) string {
+	if on {
+		return accent.Render("▶ ") + bold.Render(s)
+	}
+	return "  " + s
+}
+
+func wrap(s string, w int) []string {
+	return strings.Split(lipgloss.NewStyle().Width(max(1, w)).Render(s), "\n")
+}
+
+// window keeps the cursor row visible in a pane h rows tall.
+func window(lines []string, cursor, h int) []string {
+	if cursor >= h {
+		return lines[cursor-h+1:]
+	}
+	return lines
+}
+
+// box renders lines in a rounded border of exactly w×h cells.
+func box(lines []string, w, h int, focused bool) string {
+	iw, ih := w-2, h-2
+	if iw < 1 || ih < 1 {
+		return ""
+	}
+	out := make([]string, ih)
+	for i := range out {
+		if i < len(lines) {
+			out[i] = ansi.Truncate(lines[i], iw, "…")
+		}
+	}
+	c := lipgloss.Color("238")
+	if focused {
+		c = lipgloss.Color("212")
+	}
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(c).
+		Width(w).Height(h).Render(strings.Join(out, "\n"))
+}
