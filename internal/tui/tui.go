@@ -72,6 +72,7 @@ type Model struct {
 	expand map[string]int // Change ID -> 0 hunk, 1 context lines, 2 whole file
 	note   string         // one-off status message
 	wt     repo.Worktree
+	rd     reviewedState   // Reviewed marks: see reviewed.go
 	vis    [2]int          // code rows highlighted lazily: first, last
 	pos    map[string]*pos // code-pane cursor per Change ID
 }
@@ -222,11 +223,18 @@ type row struct{ theme, change int }
 func (m *Model) rows() []row {
 	var rs []row
 	for ti, t := range m.review.Themes {
+		var cs []row
+		for ci, id := range t.ChangeIDs {
+			if !m.hidden(id) {
+				cs = append(cs, row{ti, ci})
+			}
+		}
+		if len(cs) == 0 && len(t.ChangeIDs) > 0 {
+			continue // the filter left the Theme empty
+		}
 		rs = append(rs, row{ti, -1})
 		if m.nav.open[ti] {
-			for ci := range t.ChangeIDs {
-				rs = append(rs, row{ti, ci})
-			}
+			rs = append(rs, cs...)
 		}
 	}
 	return rs
@@ -323,10 +331,10 @@ func (m *Model) render() string {
 				if m.nav.open[r.theme] {
 					arrow = "▾ "
 				}
-				label = arrow + t.Title + dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs)))
+				label = arrow + t.Title + dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs))) + m.progressTag(t.ChangeIDs)
 			} else {
 				c := m.review.Changes[t.ChangeIDs[r.change]]
-				label = "    " + c.Symbol + m.threadBadge(c)
+				label = "    " + c.Symbol + m.threadBadge(c) + m.reviewedTag(c.ID)
 			}
 			left = append(left, cursor(i == cr && m.nav.focus != inCode, label))
 		}
@@ -361,7 +369,7 @@ func (m *Model) render() string {
 
 func (m *Model) header() string {
 	return ansi.Truncate(bold.Render(fmt.Sprintf(" #%d %s ", m.pr.Number, m.pr.Title))+
-		dim.Render(fmt.Sprintf(" @%s · +%d -%d · %d files", m.pr.Author, m.pr.Additions, m.pr.Deletions, m.pr.Files)), m.w, "…")
+		dim.Render(fmt.Sprintf(" @%s · +%d -%d · %d files", m.pr.Author, m.pr.Additions, m.pr.Deletions, m.pr.Files))+m.headerProgress(), m.w, "…")
 }
 
 func (m *Model) goalLine() string {
