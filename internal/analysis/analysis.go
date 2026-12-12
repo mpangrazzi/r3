@@ -41,6 +41,9 @@ type Change struct {
 	// Risk names the sensitive area the Change touches (see riskRules), or "".
 	Risk  string
 	Lines []Line
+	// Signals are the function's metrics before and after; none for a
+	// deleted symbol or for anything that is not a function.
+	Signals []Signal
 }
 
 type Theme struct {
