@@ -184,3 +184,25 @@ func expect(t *testing.T, frame string, want, notWant []string) {
 func calledWith(calls []apptest.Call, args ...string) bool {
 	return slices.ContainsFunc(calls, func(c apptest.Call) bool { return slices.Equal(c.Args, args) })
 }
+
+func TestNoiseIsLastCollapsedWithSummaryAndFullDiffOnOneKey(t *testing.T) {
+	h := apptest.New(t, apptest.PR{
+		Number: 8, Title: "Bump",
+		Base: map[string]string{"a/a.go": "package a\n", "go.sum": "x v1 h1:a\n", "gen.txt": "old\n"},
+		Head: map[string]string{
+			"a/a.go":  "package a\n\nvar A = 1\n",
+			"go.sum":  "x v1 h1:a\nx v2 h1:b\n",
+			"gen.txt": "new\n", ".gitattributes": "gen.txt linguist-generated\n",
+		},
+	})
+	s := h.Open("8", 100, 30)
+
+	expect(t, s.Frame(), []string{"▸ a", "▸ Noise  2"}, nil)
+
+	s.Keys("j", "j", "j", "l")
+	expect(t, s.Frame(), []string{"▾ Noise", "go.sum · lockfile · modified +1 -0", "gen.txt · generated · modified +1 -1"}, []string{"▌+ new"})
+	s.Keys("l", "l")
+	expect(t, s.Frame(), []string{"press d for the full diff"}, []string{"▌+ new"})
+	s.Keys("d")
+	expect(t, s.Frame(), []string{"▌+ new"}, []string{"press d"})
+}

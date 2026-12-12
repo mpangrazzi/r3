@@ -57,6 +57,7 @@ type Model struct {
 	nav    nav
 	hl     map[string]string
 	th     threadState
+	full   map[string]bool // Noise Change IDs whose full diff is shown
 }
 
 var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
@@ -89,7 +90,7 @@ func Open(dir, arg string) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Model{repo: r, pr: pr, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}}, nil
+	return &Model{repo: r, pr: pr, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, full: map[string]bool{}}, nil
 }
 
 type loadedMsg struct {
@@ -108,7 +109,11 @@ func (m *Model) Init() tea.Cmd {
 		if err != nil {
 			return loadedMsg{err: err}
 		}
-		review, err := analysis.Analyze(diff)
+		in, err := r.NoiseInput(wt)
+		if err != nil {
+			return loadedMsg{err: err}
+		}
+		review, err := analysis.Analyze(diff, in)
 		return loadedMsg{review: review, err: err}
 	})
 }
@@ -139,6 +144,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.in()
 		case "h", "esc", "left":
 			m.out()
+		case "d":
+			if m.nav.focus != onTheme {
+				id := m.review.Themes[m.nav.theme].ChangeIDs[m.nav.change]
+				m.full[id] = !m.full[id]
+			}
 		}
 	}
 	return m, nil
@@ -287,7 +297,7 @@ func (m *Model) status() string {
 	if s := m.threadStatus(); s != "" {
 		return s
 	}
-	return dim.Render(ansi.Truncate(" j/k move · l/enter in · h/esc out · q quit", m.w, "…"))
+	return dim.Render(ansi.Truncate(" j/k move · l/enter in · h/esc out · d full diff of Noise · q quit", m.w, "…"))
 }
 
 func (m *Model) themeOverview(t analysis.Theme) []string {
@@ -298,6 +308,10 @@ func (m *Model) themeOverview(t analysis.Theme) []string {
 	out = append(out, "")
 	for _, id := range t.ChangeIDs {
 		c := m.review.Changes[id]
+		if t.Noise {
+			out = append(out, noiseSummary(c))
+			continue
+		}
 		out = append(out, c.Symbol, "    "+dim.Render(c.File+" · "+c.Kind))
 	}
 	return out
@@ -313,6 +327,9 @@ func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread) {
 	var owner []*github.Thread
 	pl := m.place(c)
 	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind), ""}
+	if c.Noise != "" && !m.full[c.ID] {
+		return append(out, noiseSummary(c), "", dim.Render("press d for the full diff"))
+	}
 	num := func(n int) string {
 		if n == 0 {
 			return "    "
@@ -405,4 +422,18 @@ func box(lines []string, w, h int, focused bool) string {
 	}
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(c).
 		Width(w).Height(h).Render(strings.Join(out, "\n"))
+}
+
+// noiseSummary is the one line a Noise Change shows instead of its diff.
+func noiseSummary(c *analysis.Change) string {
+	add, del := 0, 0
+	for _, l := range c.Lines {
+		switch l.Kind {
+		case '+':
+			add++
+		case '-':
+			del++
+		}
+	}
+	return fmt.Sprintf("%s · %s · %s +%d -%d", c.File, c.Noise, c.Kind, add, del)
 }

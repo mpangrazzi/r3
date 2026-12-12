@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/mpangrazzi/r3/internal/analysis"
 )
 
 // Repo is a local clone of a GitHub repository.
@@ -97,6 +99,28 @@ func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
 func (r *Repo) Diff(w Worktree) (string, error) {
 	return gitRaw(r.Dir, "diff", "--no-color", "--no-ext-diff", "--find-renames",
 		"--src-prefix=a/", "--dst-prefix=b/", w.Base, w.Head)
+}
+
+// NoiseInput reads what Noise detection needs: the head's root .gitattributes
+// and the first lines of each changed file's head blob.
+func (r *Repo) NoiseInput(w Worktree) (analysis.Input, error) {
+	in := analysis.Input{Heads: map[string]string{}}
+	// A missing .gitattributes is normal.
+	in.Attributes, _ = gitRaw(r.Dir, "show", w.Head+":.gitattributes")
+	names, err := gitRaw(r.Dir, "diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", w.Base, w.Head)
+	if err != nil {
+		return in, err
+	}
+	for _, f := range strings.Split(names, "\x00") {
+		if f == "" {
+			continue
+		}
+		if body, err := gitRaw(r.Dir, "show", w.Head+":"+f); err == nil {
+			lines := strings.SplitN(body, "\n", 6)
+			in.Heads[f] = strings.Join(lines[:min(5, len(lines))], "\n")
+		}
+	}
+	return in, nil
 }
 
 func git(dir string, args ...string) (string, error) {

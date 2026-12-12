@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Analysis-seam table covers every Noise category plus negatives (a hand-written file named `generated.go` without the header is not Noise).
 - [ ] Noise is always the last Theme and is skipped by "next unreviewed".
