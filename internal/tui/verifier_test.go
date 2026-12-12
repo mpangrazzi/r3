@@ -63,3 +63,15 @@ func TestComposingHintBeatsKeptSearchStatus(t *testing.T) {
 		t.Errorf("status = %q", got)
 	}
 }
+
+func TestHelpListsEveryKey(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("7", 120, 50)
+	s.Keys("?")
+	f := s.Frame()
+	for _, row := range []string{"c ", "v ", "space ", "e ", "r/R ", "x ", "n ", "N ", "u ", "P ", "+ ", "d ", "o ", "s "} {
+		if !strings.Contains(f, "│ "+row) && !strings.Contains(f, "│"+row) {
+			t.Errorf("help lacks a row for %q:\n%s", row, f)
+		}
+	}
+}
