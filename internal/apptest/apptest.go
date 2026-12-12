@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unsafe"
 
 	tea "charm.land/bubbletea/v2"
@@ -32,17 +33,20 @@ type PR struct {
 	Base, Head    map[string]string
 }
 
-// Reply is a canned answer a fake tool gives when its args start with Args.
+// Reply is a canned answer a fake tool gives when its args start with Args,
+// after waiting Delay.
 type Reply struct {
 	Args           []string
 	Stdout, Stderr string
 	Code           int
+	Delay          time.Duration
 }
 
 // Call is one recorded invocation of a fake tool.
 type Call struct {
 	Args  []string
 	Stdin string
+	Dir   string // the working directory it ran in
 }
 
 type Harness struct {
@@ -50,10 +54,12 @@ type Harness struct {
 	// Clone is the Reviewer's clone, where r3 runs.
 	Clone string
 	// Home is the temporary HOME; r3's cache and state live under it.
-	Home  string
-	fakes string
-	tools string
-	git   string
+	Home string
+	// Options are the command-line options r3 is started with.
+	Options tui.Options
+	fakes   string
+	tools   string
+	git     string
 	// origin, src and n: the fixture's remote, its working tree and PR number.
 	origin, src string
 	n           int
@@ -238,7 +244,7 @@ func (h *Harness) Start(arg string, w, ht int) (*Screen, error) {
 
 // StartIn is Start with r3 run from dir instead of the clone.
 func (h *Harness) StartIn(dir, arg string, w, ht int) (*Screen, error) {
-	m, err := tui.Open(dir, arg)
+	m, err := tui.Open(dir, arg, h.Options)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +255,7 @@ func (h *Harness) StartIn(dir, arg string, w, ht int) (*Screen, error) {
 
 // StartInbox opens r3 with no arguments in the clone, without settling.
 func (h *Harness) StartInbox(w, ht int) *Screen {
-	m, err := tui.OpenInbox(h.Clone)
+	m, err := tui.OpenInbox(h.Clone, h.Options)
 	if err != nil {
 		h.t.Fatal(err)
 	}

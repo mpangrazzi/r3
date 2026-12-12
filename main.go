@@ -3,6 +3,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 
@@ -12,8 +13,21 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 2 {
-		fmt.Fprintln(os.Stderr, "usage: r3 [number|url]")
+	var o tui.Options
+	flag.StringVar(&o.Model, "model", "", "claude model for the Goal and Themes (default $R3_MODEL, then sonnet)")
+	flag.BoolVar(&o.NoLLM, "no-llm", false, "never run claude; show the deterministic view")
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: r3 [--model m] [--no-llm] [number|url]")
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+	args := flag.Args()
+	if len(args) > 1 {
+		flag.CommandLine.Parse(args[1:]) // flags may also follow the PR
+		args = append(args[:1], flag.Args()...)
+	}
+	if len(args) > 1 {
+		flag.Usage()
 		os.Exit(2)
 	}
 	dir, err := os.Getwd()
@@ -21,16 +35,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, "r3:", err)
 		os.Exit(1)
 	}
-	open := func() (*tui.Model, error) { return tui.OpenInbox(dir) }
-	if len(os.Args) == 2 {
-		open = func() (*tui.Model, error) { return tui.Open(dir, os.Args[1]) }
+	open := func() (*tui.Model, error) { return tui.OpenInbox(dir, o) }
+	if len(args) == 1 {
+		open = func() (*tui.Model, error) { return tui.Open(dir, args[0], o) }
 	}
 	m, err := open()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "r3:", err)
 		os.Exit(1)
 	}
-	if _, err := tea.NewProgram(m).Run(); err != nil {
+	_, err = tea.NewProgram(m).Run()
+	m.Close()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "r3:", err)
 		os.Exit(1)
 	}

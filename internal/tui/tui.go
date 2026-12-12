@@ -76,6 +76,7 @@ type Model struct {
 	rd     reviewedState   // Reviewed marks: see reviewed.go
 	vis    [2]int          // code rows highlighted lazily: first, last
 	pos    map[string]*pos // code-pane cursor per Change ID
+	llm    llmState        // the Goal and Themes overlay: see overview.go
 }
 
 var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
@@ -83,7 +84,7 @@ var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`
 // Open checks the environment, finds the clone containing dir and reads the
 // metadata of the PR that arg (a number or a GitHub PR URL) names. The PR
 // head is fetched later, by the command Init returns.
-func Open(dir, arg string) (*Model, error) {
+func Open(dir, arg string, o Options) (*Model, error) {
 	if err := repo.Check(); err != nil {
 		return nil, err
 	}
@@ -108,7 +109,7 @@ func Open(dir, arg string) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Model{repo: r, pr: pr, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, full: map[string]bool{}, expand: map[string]int{}}, nil
+	return &Model{repo: r, pr: pr, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, full: map[string]bool{}, expand: map[string]int{}, llm: llmState{opts: o}}, nil
 }
 
 // loadedMsg carries the hunk-level Review, shown at once, and symbols, the
@@ -179,7 +180,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.review, m.err, m.wt, m.parsing = msg.review, msg.err, msg.wt, msg.symbols != nil
 		return m, msg.symbols
 	case symbolsMsg:
-		m.symbolsLoaded(msg)
+		return m, m.symbolsLoaded(msg)
+	case overviewMsg:
+		m.overviewLoaded(msg)
 	case editorDoneMsg:
 		if msg.err != nil {
 			m.note = "editor: " + msg.err.Error()
@@ -400,6 +403,9 @@ func (m *Model) status() string {
 	}
 	if m.parsing {
 		keys += " · parsing symbols…"
+	}
+	if m.llm.status != "" {
+		keys = " " + m.llm.status + " ·" + keys
 	}
 	return dim.Render(ansi.Truncate(keys, m.w, "…"))
 }

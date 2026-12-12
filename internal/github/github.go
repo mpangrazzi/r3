@@ -15,6 +15,7 @@ import (
 type PR struct {
 	Number    int
 	Title     string
+	Body      string
 	Author    string
 	Additions int
 	Deletions int
@@ -47,6 +48,7 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 	var raw struct {
 		Number       int
 		Title        string
+		Body         string
 		User         struct{ Login string }
 		Additions    int
 		Deletions    int
@@ -60,6 +62,7 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 	return PR{
 		Number:    raw.Number,
 		Title:     raw.Title,
+		Body:      raw.Body,
 		Author:    raw.User.Login,
 		Additions: raw.Additions,
 		Deletions: raw.Deletions,

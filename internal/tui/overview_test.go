@@ -1,0 +1,230 @@
+package tui_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mpangrazzi/r3/internal/apptest"
+)
+
+// sizes has three non-Noise Changes in two directories, plus a lockfile.
+var sizes = apptest.PR{
+	Number: 7,
+	Title:  "Add widget sizes",
+	Base: map[string]string{
+		"widget/size.go": "package widget\n\nfunc Small() int {\n\treturn 1\n}\n",
+		"api/api.go":     "package api\n",
+		"go.sum":         "x v1 h1:a\n",
+	},
+	Head: map[string]string{
+		"widget/size.go": "package widget\n\nfunc Small() int {\n\treturn 2\n}\n\nfunc Large() int {\n\treturn 99\n}\n",
+		"api/api.go":     "package api\n\nfunc Serve() {}\n",
+		"go.sum":         "x v1 h1:a\nx v2 h1:b\n",
+	},
+}
+
+var digestEntry = regexp.MustCompile(`(?m)^## (\S+) (\S+)$`)
+
+// changeIDs opens the PR once, with claude failing, and reads the Change IDs
+// r3 sent in the Overview digest, by symbol.
+func changeIDs(t *testing.T, h *apptest.Harness) map[string]string {
+	t.Helper()
+	h.Open("7", 120, 30)
+	calls := h.Calls("claude")
+	if len(calls) == 0 {
+		t.Fatal("no Overview run")
+	}
+	ids := map[string]string{}
+	for _, m := range digestEntry.FindAllStringSubmatch(prompt(calls[len(calls)-1]), -1) {
+		ids[m[2]] = m[1]
+	}
+	return ids
+}
+
+func prompt(c apptest.Call) string {
+	if i := slices.Index(c.Args, "-p"); i >= 0 && i+1 < len(c.Args) {
+		return c.Args[i+1]
+	}
+	return ""
+}
+
+func arg(c apptest.Call, flag string) string {
+	if i := slices.Index(c.Args, flag); i >= 0 && i+1 < len(c.Args) {
+		return c.Args[i+1]
+	}
+	return ""
+}
+
+// overviewReply is what claude prints for a successful Overview run.
+func overviewReply(goal string, themes ...map[string]any) apptest.Reply {
+	out, _ := json.Marshal(map[string]any{
+		"type": "result", "subtype": "success", "is_error": false, "result": "{}",
+		"structured_output": map[string]any{"goal": goal, "themes": themes},
+	})
+	return apptest.Reply{Args: []string{"-p"}, Stdout: string(out)}
+}
+
+func theme(title, why string, ids ...string) map[string]any {
+	return map[string]any{"title": title, "why": why, "change_ids": ids}
+}
+
+func TestOverviewRunsIsolatedInTheWorktreeAndFillsGoalAndThemes(t *testing.T) {
+	h := apptest.New(t, sizes)
+	ids := changeIDs(t, h)
+	h.Reply("claude", overviewReply("Let callers pick a widget size",
+		theme("Size API", "New public sizes", ids["Small"], ids["Large"]),
+		theme("Serving", "Exposes sizes", ids["Serve"])))
+
+	s := h.Open("7", 120, 30)
+
+	f := s.Frame()
+	expect(t, f, []string{"GOAL  Let callers pick a widget size", "▾ Size API  2", "▸ Serving  1", "▸ Noise  1", "New public sizes"}, []string{"▸ widget", "▸ api"})
+	if strings.Index(f, "    Large") > strings.Index(f, "    Small") {
+		t.Errorf("Changes in a Theme should be in rank order, Large before Small:\n%s", f)
+	}
+	calls := h.Calls("claude")
+	c := calls[len(calls)-1]
+	for _, flags := range [][]string{
+		{"--setting-sources", "user"}, {"--strict-mcp-config"}, {"--output-format", "json"},
+		{"--allowedTools", "Read,Grep,Glob"}, {"--model", "sonnet"},
+	} {
+		if i := slices.Index(c.Args, flags[0]); i < 0 || !slices.Equal(c.Args[i:min(i+len(flags), len(c.Args))], flags) {
+			t.Errorf("claude args lack %v: %q", flags, c.Args)
+		}
+	}
+	for _, banned := range []string{"Bash", "Edit", "Write", "acceptEdits"} {
+		if strings.Contains(strings.Join(c.Args[2:], " "), banned) {
+			t.Errorf("Overview run allows %s: %q", banned, c.Args)
+		}
+	}
+	var schema map[string]any
+	if err := json.Unmarshal([]byte(arg(c, "--json-schema")), &schema); err != nil || schema["required"] == nil {
+		t.Errorf("--json-schema is not the Overview schema: %q (%v)", arg(c, "--json-schema"), err)
+	}
+	cache, _ := os.UserCacheDir()
+	wt, _ := filepath.EvalSymlinks(filepath.Join(cache, "r3", "worktrees", "acme", "widgets", "7"))
+	if dir, _ := filepath.EvalSymlinks(c.Dir); dir != wt {
+		t.Errorf("claude ran in %q, want the PR worktree %q", c.Dir, wt)
+	}
+	if p := prompt(c); !strings.Contains(p, "Add widget sizes") || strings.Contains(p, "go.sum") {
+		t.Errorf("digest should carry the PR title and leave Noise out:\n%s", p)
+	}
+}
+
+func TestReviewIsInteractiveWhileTheOverviewRunsAndKeepsTheCursorOnItsChange(t *testing.T) {
+	h := apptest.New(t, sizes)
+	ids := changeIDs(t, h)
+	slow := overviewReply("Let callers pick a widget size",
+		theme("Serving", "Exposes sizes", ids["Serve"]),
+		theme("Size API", "New public sizes", ids["Large"], ids["Small"]))
+	slow.Delay = 2 * time.Second
+	h.Reply("claude", slow)
+	s, err := h.Start("7", 120, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for !strings.Contains(s.Frame(), "claude is writing the Goal and Themes") {
+		if !s.Step() {
+			t.Fatalf("the Overview never started:\n%s", s.Frame())
+		}
+	}
+
+	start := time.Now()
+	s.Keys("j", "l")
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("keys took %v: they waited for the Overview", d)
+	}
+	expect(t, s.Frame(), []string{"GOAL  Add widget sizes", "Large  widget/size.go · added", "▾ widget"}, []string{"Size API"})
+
+	s.Settle()
+	expect(t, s.Frame(), []string{"GOAL  Let callers pick a widget size", "Large  widget/size.go · added", "▾ Size API", "▸ Serving"}, []string{"▾ widget", "claude is writing"})
+	s.Keys("h")
+	expect(t, s.Frame(), []string{"▶     Large"}, nil)
+	s.Keys("j")
+	expect(t, s.Frame(), []string{"▶     Small"}, nil)
+}
+
+func TestOverviewIsAPartitionOfTheChanges(t *testing.T) {
+	h := apptest.New(t, sizes)
+	ids := changeIDs(t, h)
+	h.Reply("claude", overviewReply("Sizes",
+		theme("Size API", "New public sizes", ids["Large"], "deadbeefdeadbeef", ids["Large"]),
+		theme("Tweaks", "Changed defaults", ids["Large"], ids["Small"]),
+		theme("Ghosts", "Only unknown IDs", "0000000000000000")))
+
+	s := h.Open("7", 120, 30)
+
+	f := s.Frame()
+	expect(t, f, []string{"▾ Size API  1", "▸ Tweaks  1", "▸ Other  1"}, []string{"Ghosts", "deadbeef"})
+	order := []int{strings.Index(f, "Size API"), strings.Index(f, "Tweaks"), strings.Index(f, "Other"), strings.Index(f, "Noise  1")}
+	if !slices.IsSorted(order) || order[0] < 0 {
+		t.Errorf("want Size API, Tweaks, Other, then Noise: %v\n%s", order, f)
+	}
+	s.Keys("j", "j", "j", "l") // open Other
+	expect(t, s.Frame(), []string{"▾ Other  1", "      Serve"}, nil)
+}
+
+func TestOverviewIsCachedByHeadSHA(t *testing.T) {
+	h := apptest.New(t, sizes)
+	ids := changeIDs(t, h)
+	h.Reply("claude", overviewReply("Let callers pick a widget size", theme("Size API", "New public sizes", ids["Large"])))
+	h.Open("7", 120, 30)
+	before := len(h.Calls("claude"))
+
+	s := h.Open("7", 120, 30)
+
+	expect(t, s.Frame(), []string{"GOAL  Let callers pick a widget size", "▾ Size API  1"}, []string{"claude is writing"})
+	if n := len(h.Calls("claude")); n != before {
+		t.Errorf("reopening at the same head ran claude %d more times", n-before)
+	}
+}
+
+func TestDeterministicViewStaysWhenTheOverviewCannotRun(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		setup  func(h *apptest.Harness)
+		reason string
+	}{
+		{"without claude", func(h *apptest.Harness) { h.Remove("claude") }, "Goal and Themes off: claude is not installed"},
+		{"with --no-llm", func(h *apptest.Harness) { h.Options.NoLLM = true }, "Goal and Themes off (--no-llm)"},
+		{"no structured output", func(h *apptest.Harness) {
+			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Stdout: `{"type":"result","subtype":"success","is_error":false,"result":"I could not group these."}`})
+		}, "Goal and Themes failed: claude: no_structured_output: I could not group these."},
+		{"a failed run", func(h *apptest.Harness) {
+			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1, Stdout: `{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["too many turns"]}`})
+		}, "Goal and Themes failed: claude: error_max_turns: too many turns"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := apptest.New(t, sizes)
+			tc.setup(h)
+
+			s := h.Open("7", 160, 30)
+
+			expect(t, s.Frame(), []string{tc.reason, "GOAL  Add widget sizes", "▾ widget", "▸ api"}, nil)
+			s.Keys("j", "j")
+			expect(t, s.Frame(), []string{"▶     Small", tc.reason}, nil)
+			if tc.name == "with --no-llm" && len(h.Calls("claude")) > 0 {
+				t.Errorf("--no-llm ran claude: %v", h.Calls("claude"))
+			}
+		})
+	}
+}
+
+func TestModelComesFromTheFlagThenR3Model(t *testing.T) {
+	h := apptest.New(t, sizes)
+	t.Setenv("R3_MODEL", "haiku")
+	h.Open("7", 120, 30)
+	h.Options.Model = "opus"
+	h.Open("7", 120, 30)
+
+	calls := h.Calls("claude")
+	if len(calls) != 2 || arg(calls[0], "--model") != "haiku" || arg(calls[1], "--model") != "opus" {
+		t.Errorf("want --model haiku from R3_MODEL, then opus from --model: %v", calls)
+	}
+}
