@@ -36,6 +36,8 @@ func TestNoiseCategories(t *testing.T) {
 		{"generated.go without header", edit("generated.go", "a", "b"), analysis.Input{Heads: map[string]string{"generated.go": "package x\n"}}, ""},
 		{"pure rename", pureRename, analysis.Input{}, "rename"},
 		{"whitespace only", edit("a.go", "\tx := 1", "    x  := 1"), analysis.Input{}, "whitespace"},
+		{"yaml reindent is config", edit(".github/dependabot.yml", "  a: 1", "    a: 1"), analysis.Input{}, ""},
+		{"python reindent is code", edit("a.py", "  x = 1", "    x = 1"), analysis.Input{}, ""},
 		{"real edit", edit("a.go", "x := 1", "x := 2"), analysis.Input{}, ""},
 	}
 	for _, tt := range tests {
