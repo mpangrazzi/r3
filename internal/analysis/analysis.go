@@ -29,6 +29,7 @@ type Change struct {
 	Symbol string
 	File   string
 	Kind   string // added | modified | deleted | renamed
+	Noise  string // category (lockfile, generated, …) when the Change is Noise, else ""
 	Lines  []Line
 }
 
@@ -47,7 +48,7 @@ type Review struct {
 // Analyze builds a Review from a git patch. For now each diff hunk is a
 // Change and each directory a Theme; a file with no hunks (binary, mode-only,
 // pure rename) is one Change with no lines, so that nothing goes unlisted.
-func Analyze(diff string) (*Review, error) {
+func Analyze(diff string, in ...Input) (*Review, error) {
 	files, _, err := gitdiff.Parse(strings.NewReader(diff))
 	if err != nil {
 		return nil, fmt.Errorf("parsing diff: %w", err)
@@ -98,6 +99,9 @@ func Analyze(diff string) (*Review, error) {
 		r.Themes = append(r.Themes, *t)
 	}
 	sort.Slice(r.Themes, func(i, j int) bool { return r.Themes[i].Title < r.Themes[j].Title })
+	if len(in) > 0 {
+		applyNoise(r, in[0])
+	}
 	return r, nil
 }
 
