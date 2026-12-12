@@ -165,3 +165,62 @@ func TestOverviewIsAPartitionOfTheChanges(t *testing.T) {
 	s.Keys("j", "j", "j", "l") // open Other
 	expect(t, s.Frame(), []string{"▾ Other  1", "      Serve"}, nil)
 }
+
+func TestOverviewIsCachedByHeadSHA(t *testing.T) {
+	h := apptest.New(t, sizes)
+	ids := changeIDs(t, h)
+	h.Reply("claude", overviewReply("Let callers pick a widget size", theme("Size API", "New public sizes", ids["Large"])))
+	h.Open("7", 120, 30)
+	before := len(h.Calls("claude"))
+
+	s := h.Open("7", 120, 30)
+
+	expect(t, s.Frame(), []string{"GOAL  Let callers pick a widget size", "▾ Size API  1"}, []string{"claude is writing"})
+	if n := len(h.Calls("claude")); n != before {
+		t.Errorf("reopening at the same head ran claude %d more times", n-before)
+	}
+}
+
+func TestDeterministicViewStaysWhenTheOverviewCannotRun(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		setup  func(h *apptest.Harness)
+		reason string
+	}{
+		{"without claude", func(h *apptest.Harness) { h.Remove("claude") }, "Goal and Themes off: claude is not installed"},
+		{"with --no-llm", func(h *apptest.Harness) { h.Options.NoLLM = true }, "Goal and Themes off (--no-llm)"},
+		{"no structured output", func(h *apptest.Harness) {
+			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Stdout: `{"type":"result","subtype":"success","is_error":false,"result":"I could not group these."}`})
+		}, "Goal and Themes failed: claude: no_structured_output: I could not group these."},
+		{"a failed run", func(h *apptest.Harness) {
+			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1, Stdout: `{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["too many turns"]}`})
+		}, "Goal and Themes failed: claude: error_max_turns: too many turns"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := apptest.New(t, sizes)
+			tc.setup(h)
+
+			s := h.Open("7", 160, 30)
+
+			expect(t, s.Frame(), []string{tc.reason, "GOAL  Add widget sizes", "▾ api", "▸ widget"}, nil)
+			s.Keys("j", "j", "l", "j")
+			expect(t, s.Frame(), []string{"▶     Small", tc.reason}, nil)
+			if tc.name == "with --no-llm" && len(h.Calls("claude")) > 0 {
+				t.Errorf("--no-llm ran claude: %v", h.Calls("claude"))
+			}
+		})
+	}
+}
+
+func TestModelComesFromTheFlagThenR3Model(t *testing.T) {
+	h := apptest.New(t, sizes)
+	t.Setenv("R3_MODEL", "haiku")
+	h.Open("7", 120, 30)
+	h.Options.Model = "opus"
+	h.Open("7", 120, 30)
+
+	calls := h.Calls("claude")
+	if len(calls) != 2 || arg(calls[0], "--model") != "haiku" || arg(calls[1], "--model") != "opus" {
+		t.Errorf("want --model haiku from R3_MODEL, then opus from --model: %v", calls)
+	}
+}
