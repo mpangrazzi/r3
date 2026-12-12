@@ -270,6 +270,14 @@ func (s *Screen) send(msg tea.Msg) {
 
 // Settle runs scheduled commands, feeding their messages back, until none remain.
 func (s *Screen) Settle() {
+	for s.Step() {
+	}
+}
+
+// Step runs scheduled commands until one delivers a message, so that a test
+// can look at r3 while later work is still pending. It reports whether a
+// message was delivered.
+func (s *Screen) Step() bool {
 	for len(s.pending) > 0 {
 		cmd := s.pending[0]
 		s.pending = s.pending[1:]
@@ -286,8 +294,10 @@ func (s *Screen) Settle() {
 				continue
 			}
 			s.send(msg)
+			return true
 		}
 	}
+	return false
 }
 
 // runExec runs what tea.Exec scheduled (Bubble Tea keeps its message type
@@ -307,7 +317,8 @@ func runExec(msg tea.Msg) (tea.Msg, bool) {
 	return field(1).(tea.ExecCallback)(err), true
 }
 
-// Keys presses each key in turn ("j", "enter", "esc", ...) and settles.
+// Keys presses each key in turn ("j", "enter", "esc", ...) and settles the
+// commands each key schedules. Work pending from before stays pending.
 func (s *Screen) Keys(keys ...string) {
 	for _, k := range keys {
 		var msg tea.KeyPressMsg
@@ -323,9 +334,17 @@ func (s *Screen) Keys(keys ...string) {
 			}
 			msg = tea.KeyPressMsg{Code: r[0], Text: k}
 		}
+		before := s.pending
+		s.pending = nil
 		s.send(msg)
 		s.Settle()
+		s.pending = before
 	}
+}
+
+// Styled is the current view with its ANSI styling.
+func (s *Screen) Styled() string {
+	return s.m.View().Content
 }
 
 // Frame is the current view as plain text, colour stripped.

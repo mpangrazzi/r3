@@ -101,6 +101,16 @@ func (r *Repo) Diff(w Worktree) (string, error) {
 		"--src-prefix=a/", "--dst-prefix=b/", w.Base, w.Head)
 }
 
+// Blob is path's content at rev, or nil where rev has no such file.
+// ponytail: one git process per blob; batch through `git cat-file --batch` if large PRs need it.
+func (r *Repo) Blob(rev, path string) []byte {
+	out, err := gitRaw(r.Dir, "cat-file", "blob", rev+":"+path)
+	if err != nil {
+		return nil
+	}
+	return []byte(out)
+}
+
 // NoiseInput reads what Noise detection needs: the head's root .gitattributes
 // and the first lines of each changed file's head blob.
 func (r *Repo) NoiseInput(w Worktree) (analysis.Input, error) {

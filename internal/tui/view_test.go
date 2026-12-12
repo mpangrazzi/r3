@@ -91,7 +91,7 @@ func TestSearchNStepsThroughMatches(t *testing.T) {
 	expect(t, s.Frame(), []string{"1/", "n/N next/prev"}, nil)
 	expect(t, s.Frame(), []string{"Now with sizes."}, nil)
 	s.Keys("n")
-	expect(t, s.Frame(), []string{"2/2", "widget/size.go · modified"}, nil)
+	expect(t, s.Frame(), []string{"2/2", "widget/size.go · added"}, nil)
 	s.Keys("N")
 	expect(t, s.Frame(), []string{"1/2", "Now with sizes."}, nil)
 }
@@ -119,13 +119,13 @@ func TestOOpensEditorAtWorktreeFileAndLineAndTUIResumes(t *testing.T) {
 	}
 	cache, _ := os.UserCacheDir()
 	wt := filepath.Join(cache, "r3", "worktrees", "acme", "widgets", "7")
-	if want := wt + " -w +3 widget/size.go\n"; string(got) != want {
+	if want := wt + " -w +6 widget/size.go\n"; string(got) != want {
 		t.Errorf("editor ran as %q, want %q", got, want)
 	}
 	s.Keys("j", "j", "j")
 	s.Keys("o")
 	got, _ = os.ReadFile(log)
-	if !strings.Contains(string(got), " +6 ") {
+	if !strings.Contains(string(got), " +9 ") {
 		t.Errorf("o in code did not use the line under the cursor: %q", got)
 	}
 	expect(t, s.Frame(), []string{"▌+ func Large() int {"}, nil)

@@ -40,11 +40,10 @@ func stdinJSON(t *testing.T, c apptest.Call) map[string]any {
 
 // twoDrafts writes a single-line comment and a three-line range comment.
 func twoDrafts(s *apptest.Screen) {
-	s.Keys("j", "j", "j") // header rows scroll away, top row is "func Large"
-	s.Keys("c")
+	s.Keys("c") // cursor starts on the first line, 6
 	typeText(s, "one")
 	s.Keys("enter")
-	s.Keys("v", "j", "j", "c")
+	s.Keys("j", "j", "v", "j", "j", "c") // past the draft row, then lines 7..9
 	typeText(s, "range")
 	s.Keys("enter")
 }

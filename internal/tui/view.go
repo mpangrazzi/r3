@@ -60,11 +60,11 @@ func (m *Model) ctxRow(c *analysis.Change, l analysis.Line, row int) string {
 }
 
 // sideRows renders c as old | new columns. Threads are not shown here.
-// ponytail: deletions pair with additions in order; no intra-line diff.
+// Deletions pair with additions in order, as their changed words do.
 func (m *Model) sideRows(c *analysis.Change) ([]string, []int) {
 	half := (m.w - m.leftW() - 2) / 2
-	cell := func(n int, mark, text string, sty func(...string) string) string {
-		s := dim.Render(fmt.Sprintf("%4d ", n)) + sty(mark) + m.highlight(c.File, text)
+	cell := func(n int, mark string, l analysis.Line, sty func(...string) string) string {
+		s := dim.Render(fmt.Sprintf("%4d ", n)) + sty(mark) + m.highlightLine(c.File, l)
 		if n == 0 {
 			s = ""
 		}
@@ -80,7 +80,7 @@ func (m *Model) sideRows(c *analysis.Change) ([]string, []int) {
 		if c.Lines[i].Kind == ' ' {
 			l := c.Lines[i]
 			rowOf[i] = len(out)
-			out = append(out, cell(l.Old, " ", l.Text, same)+"│"+cell(l.New, " ", l.Text, same))
+			out = append(out, cell(l.Old, " ", l, same)+"│"+cell(l.New, " ", l, same))
 			i++
 			continue
 		}
@@ -97,10 +97,10 @@ func (m *Model) sideRows(c *analysis.Change) ([]string, []int) {
 		for j := 0; j < max(len(ds), len(as)); j++ {
 			l, r := strings.Repeat(" ", half), strings.Repeat(" ", half)
 			if j < len(ds) {
-				l = cell(ds[j].Old, "-", ds[j].Text, del)
+				l = cell(ds[j].Old, "-", ds[j], del)
 			}
 			if j < len(as) {
-				r = cell(as[j].New, "+", as[j].Text, add)
+				r = cell(as[j].New, "+", as[j], add)
 			}
 			out = append(out, l+"│"+r)
 		}

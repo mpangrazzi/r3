@@ -52,13 +52,13 @@ func TestNavigateThemesAndChangesByKeys(t *testing.T) {
 	expect(t, s.Frame(), []string{"▾ (root)", "README.md:1", "▸ widget"}, []string{"size.go"})
 
 	s.Keys("j", "j", "l", "j", "l")
-	expect(t, s.Frame(), []string{"▾ widget", "size.go:3", "▌+ func Large() int {", "▌+     return 99", "widget/size.go · modified"}, nil)
+	expect(t, s.Frame(), []string{"▾ widget", "Large", "▌+ func Large() int {", "▌+     return 99", "widget/size.go · added"}, nil)
 
 	s.Keys("j", "j")
-	expect(t, s.Frame(), []string{"│      size.go:3", "▌+ func Large() int {", "▶  5"}, nil)
+	expect(t, s.Frame(), []string{"│      Large", "▌+ func Large() int {", "▶"}, nil)
 
 	s.Keys("h", "h", "h")
-	expect(t, s.Frame(), []string{"▸ widget"}, []string{"│      size.go:3"})
+	expect(t, s.Frame(), []string{"▸ widget"}, []string{"│      Large"})
 
 	gh := h.Calls("gh")
 	if len(gh) != 3 || !calledWith(gh, "auth", "status", "--hostname", "github.com") || !calledWith(gh, "api", "repos/acme/widgets/pulls/7") {

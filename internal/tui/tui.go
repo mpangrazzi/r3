@@ -61,6 +61,8 @@ type Model struct {
 	screen screen
 	inbox  *inboxState
 	full   map[string]bool // Noise Change IDs whose full diff is shown
+	// parsing is true while review holds hunks and symbols are being parsed.
+	parsing bool
 	// view extras: see keys.go and view.go.
 	ov     overlay
 	q      input // the palette's query
@@ -107,10 +109,13 @@ func Open(dir, arg string) (*Model, error) {
 	return &Model{repo: r, pr: pr, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, full: map[string]bool{}, expand: map[string]int{}}, nil
 }
 
+// loadedMsg carries the hunk-level Review, shown at once, and symbols, the
+// command that parses both sides into the symbol-level Review.
 type loadedMsg struct {
-	review *analysis.Review
-	err    error
-	wt     repo.Worktree
+	review  *analysis.Review
+	symbols tea.Cmd
+	err     error
+	wt      repo.Worktree
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -131,8 +136,20 @@ func (m *Model) Init() tea.Cmd {
 		if err != nil {
 			return loadedMsg{err: err}
 		}
-		review, err := analysis.Analyze(diff, in)
-		return loadedMsg{review: review, err: err, wt: wt}
+		hunks, err := analysis.Analyze(diff, in)
+		if err != nil {
+			return loadedMsg{err: err}
+		}
+		in.Blob = func(side analysis.Side, path string) []byte {
+			if side == analysis.Base {
+				return r.Blob(wt.Base, path)
+			}
+			return r.Blob(wt.Head, path)
+		}
+		return loadedMsg{review: hunks, wt: wt, symbols: func() tea.Msg {
+			review, _ := analysis.Analyze(diff, in) // the diff already parsed once
+			return symbolsMsg{hunks: hunks, review: review}
+		}}
 	})
 }
 
@@ -157,7 +174,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 	case loadedMsg:
-		m.review, m.err, m.wt = msg.review, msg.err, msg.wt
+		m.review, m.err, m.wt, m.parsing = msg.review, msg.err, msg.wt, msg.symbols != nil
+		return m, msg.symbols
+	case symbolsMsg:
+		m.symbolsLoaded(msg)
 	case editorDoneMsg:
 		if msg.err != nil {
 			m.note = "editor: " + msg.err.Error()
@@ -365,10 +385,14 @@ func (m *Model) status() string {
 	if s := m.threadStatus(); s != "" {
 		return s
 	}
+	keys := " j/k move · l/enter in · h/esc out · d full diff of Noise · q quit"
 	if m.nav.focus == inCode {
-		return dim.Render(ansi.Truncate(fmt.Sprintf(" c comment · v select range · P pending review (%d) · h out", len(m.rv.draft.Comments)), m.w, "…"))
+		keys = fmt.Sprintf(" c comment · v select range · P pending review (%d) · h out", len(m.rv.draft.Comments))
 	}
-	return dim.Render(ansi.Truncate(" j/k move · l/enter in · h/esc out · d full diff of Noise · q quit", m.w, "…"))
+	if m.parsing {
+		keys += " · parsing symbols…"
+	}
+	return dim.Render(ansi.Truncate(keys, m.w, "…"))
 }
 
 func (m *Model) themeOverview(t analysis.Theme) []string {
@@ -424,7 +448,7 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 			nums = accent.Render(num(l.Old) + " " + num(l.New)) // inside the visual selection
 		}
 		rowOf = append(rowOf, len(out))
-		code := m.highlight(c.File, l.Text)
+		code := m.highlightLine(c.File, l)
 		switch l.Kind {
 		case '+':
 			out = append(out, nums+addSty.Render(" ▌+ ")+code)

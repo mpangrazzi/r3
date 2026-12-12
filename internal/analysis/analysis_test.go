@@ -48,7 +48,7 @@ Binary files a/img/logo.png and b/img/logo.png differ
 type change struct{ Symbol, File, Kind string }
 
 func TestEveryHunkIsAChangeInItsDirectorysTheme(t *testing.T) {
-	r, err := analysis.Analyze(twoDirs)
+	r, err := analysis.Analyze(twoDirs, analysis.Input{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,8 +66,8 @@ func TestEveryHunkIsAChangeInItsDirectorysTheme(t *testing.T) {
 		"pkg": {
 			{"a.go:2 package pkg", "pkg/a.go", "modified"},
 			{"a.go:20 func B() {", "pkg/a.go", "modified"},
-			{"new.go", "pkg/new.go", "renamed"},
 		},
+		"Noise": {{"new.go", "pkg/new.go", "renamed"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("themes:\n got %v\nwant %v", got, want)
@@ -76,7 +76,7 @@ func TestEveryHunkIsAChangeInItsDirectorysTheme(t *testing.T) {
 	for _, th := range r.Themes {
 		titles = append(titles, th.Title)
 	}
-	if strings.Join(titles, ",") != "(root),img,old,pkg" {
+	if strings.Join(titles, ",") != "(root),img,old,pkg,Noise" {
 		t.Errorf("theme order %v", titles)
 	}
 	if len(r.Changes) != 6 {
@@ -85,7 +85,7 @@ func TestEveryHunkIsAChangeInItsDirectorysTheme(t *testing.T) {
 }
 
 func TestChangeLinesCarryBothLineNumbers(t *testing.T) {
-	r, err := analysis.Analyze(twoDirs)
+	r, err := analysis.Analyze(twoDirs, analysis.Input{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func hunk(at int, added string) string {
 
 func TestChangeIDIsAContentHash(t *testing.T) {
 	id := func(diff string) string {
-		r, err := analysis.Analyze(diff)
+		r, err := analysis.Analyze(diff, analysis.Input{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -121,7 +121,7 @@ func TestChangeIDIsAContentHash(t *testing.T) {
 	}
 
 	twice := hunk(1, "x") + "@@ -5,1 +6,2 @@\n ctx\n+x\n"
-	r, err := analysis.Analyze(twice)
+	r, err := analysis.Analyze(twice, analysis.Input{})
 	if err != nil {
 		t.Fatal(err)
 	}
