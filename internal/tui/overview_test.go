@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mpangrazzi/r3/internal/apptest"
 )
@@ -110,4 +111,37 @@ func TestOverviewRunsIsolatedInTheWorktreeAndFillsGoalAndThemes(t *testing.T) {
 	if p := prompt(c); !strings.Contains(p, "Add widget sizes") || strings.Contains(p, "go.sum") {
 		t.Errorf("digest should carry the PR title and leave Noise out:\n%s", p)
 	}
+}
+
+func TestReviewIsInteractiveWhileTheOverviewRunsAndKeepsTheCursorOnItsChange(t *testing.T) {
+	h := apptest.New(t, sizes)
+	ids := changeIDs(t, h)
+	slow := overviewReply("Let callers pick a widget size",
+		theme("Serving", "Exposes sizes", ids["Serve"]),
+		theme("Size API", "New public sizes", ids["Large"], ids["Small"]))
+	slow.Delay = 2 * time.Second
+	h.Reply("claude", slow)
+	s, err := h.Start("7", 120, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for !strings.Contains(s.Frame(), "claude is writing the Goal and Themes") {
+		if !s.Step() {
+			t.Fatalf("the Overview never started:\n%s", s.Frame())
+		}
+	}
+
+	start := time.Now()
+	s.Keys("j", "j", "l", "j", "j", "l")
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("keys took %v: they waited for the Overview", d)
+	}
+	expect(t, s.Frame(), []string{"GOAL  Add widget sizes", "Large  widget/size.go · added", "▾ widget"}, []string{"Size API"})
+
+	s.Settle()
+	expect(t, s.Frame(), []string{"GOAL  Let callers pick a widget size", "Large  widget/size.go · added", "▾ Size API", "▸ Serving"}, []string{"▾ widget", "claude is writing"})
+	s.Keys("h")
+	expect(t, s.Frame(), []string{"▶     Large"}, nil)
+	s.Keys("j")
+	expect(t, s.Frame(), []string{"▶     Small"}, nil)
 }
