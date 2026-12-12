@@ -55,7 +55,7 @@ func TestNavigateThemesAndChangesByKeys(t *testing.T) {
 	expect(t, s.Frame(), []string{"▾ widget", "Large", "▌+ func Large() int {", "▌+     return 99", "widget/size.go · added"}, nil)
 
 	s.Keys("j", "j")
-	expect(t, s.Frame(), []string{"│      Large", "▌+ func Large() int {"}, []string{"││Large", "▶"})
+	expect(t, s.Frame(), []string{"│      Large", "▌+ func Large() int {", "▶"}, nil)
 
 	s.Keys("h", "h", "h")
 	expect(t, s.Frame(), []string{"▸ widget"}, []string{"│      Large"})

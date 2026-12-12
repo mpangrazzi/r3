@@ -20,6 +20,7 @@ func (m *Model) symbolsLoaded(msg symbolsMsg) tea.Cmd {
 		return nil
 	}
 	m.review, m.parsing = msg.review, false
+	m.loadReviewed()
 	ts := m.review.Themes
 	if len(ts) == 0 {
 		m.nav.focus, m.nav.theme = onTheme, 0
@@ -27,9 +28,6 @@ func (m *Model) symbolsLoaded(msg symbolsMsg) tea.Cmd {
 	}
 	m.nav.theme = min(m.nav.theme, len(ts)-1)
 	m.nav.change = min(m.nav.change, len(ts[m.nav.theme].ChangeIDs)-1)
-	if m.nav.focus == inCode {
-		m.nav.scroll = min(m.nav.scroll, len(m.codeLines(m.change()))-1)
-	}
 	return m.startOverview()
 }
 

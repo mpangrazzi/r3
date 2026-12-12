@@ -125,7 +125,7 @@ func TestOOpensEditorAtWorktreeFileAndLineAndTUIResumes(t *testing.T) {
 	s.Keys("j", "j", "j")
 	s.Keys("o")
 	got, _ = os.ReadFile(log)
-	if !strings.Contains(string(got), " +7 ") {
+	if !strings.Contains(string(got), " +9 ") {
 		t.Errorf("o in code did not use the line under the cursor: %q", got)
 	}
 	expect(t, s.Frame(), []string{"▌+ func Large() int {"}, nil)

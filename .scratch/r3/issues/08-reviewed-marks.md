@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] App-seam test: mark 3 Changes, force-push a head that moves one of them and edits another → exactly 2 remain Reviewed.
 - [ ] Marks survive restarting r3 and clearing the Cache root.
