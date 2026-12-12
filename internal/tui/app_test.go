@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/mpangrazzi/r3/internal/apptest"
 )
 
@@ -91,6 +93,40 @@ func TestHeadIsCheckedOutInACachedWorktreeAndReused(t *testing.T) {
 	}
 	if hd := h.Git(h.Clone, "rev-parse", "HEAD"); hd != userHead {
 		t.Errorf("user's HEAD moved from %s to %s", userHead, hd)
+	}
+}
+
+func TestSplitLayoutFillsTheTerminalExactly(t *testing.T) {
+	pr := widgets
+	pr.Head = map[string]string{
+		"widget/size.go": widgets.Head["widget/size.go"] + "\n\t\t// " + strings.Repeat("a very long comment ", 20) + "\n\tvar ünïcode = \"日本語\"\n",
+	}
+	for _, size := range [][2]int{{100, 30}, {160, 45}} {
+		h := apptest.New(t, pr)
+		w, ht := size[0], size[1]
+		s, err := h.Start("7", w, ht)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkSize(t, "loading", s.Frame(), w, ht)
+		s.Settle()
+		checkSize(t, "tree", s.Frame(), w, ht)
+		s.Keys("l", "j", "l")
+		checkSize(t, "code", s.Frame(), w, ht)
+		expect(t, s.Frame(), []string{"日本語", "a very long comment"}, nil)
+	}
+}
+
+func checkSize(t *testing.T, name, frame string, w, h int) {
+	t.Helper()
+	lines := strings.Split(frame, "\n")
+	if len(lines) != h {
+		t.Errorf("%s frame at %dx%d has %d lines:\n%s", name, w, h, len(lines), frame)
+	}
+	for i, l := range lines {
+		if got := ansi.StringWidth(l); got != w {
+			t.Errorf("%s frame at %dx%d: line %d is %d cells wide: %q", name, w, h, i, got, l)
+		}
 	}
 }
 
