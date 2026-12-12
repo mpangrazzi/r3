@@ -386,7 +386,7 @@ func (m *Model) goalLine() string {
 }
 
 func (m *Model) status() string {
-	if s := m.searchStatus(); s != "" {
+	if s := m.searchStatus(); s != "" && m.rv.phase != composing {
 		return s
 	}
 	if m.note != "" {
@@ -410,6 +410,9 @@ func (m *Model) status() string {
 	}
 	if m.llm.status != "" {
 		keys = " " + m.llm.status + " ·" + keys
+	}
+	if m.rd.only {
+		keys = " new only ·" + keys
 	}
 	return dim.Render(ansi.Truncate(keys, m.w, "…"))
 }

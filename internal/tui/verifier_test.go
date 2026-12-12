@@ -39,3 +39,27 @@ func TestSideBySideShowsThreadsAndDrafts(t *testing.T) {
 	s.Keys("enter", "s")
 	expect(t, s.Frame(), []string{"│", "why 99?", "✎ draft: my draft", "◆ 1"}, nil)
 }
+
+func lastLine(f string) string {
+	ls := strings.Split(strings.TrimRight(f, "\n"), "\n")
+	return ls[len(ls)-1]
+}
+
+func TestNewOnlyFilterShowsInHeaderAndStatus(t *testing.T) {
+	h := apptest.New(t, fourFuncs)
+	s := h.Open("7", 100, 30)
+	s.Keys("u")
+	f := s.Frame()
+	if !strings.Contains(strings.SplitN(f, "\n", 2)[0], "new only") || !strings.Contains(lastLine(f), "new only") {
+		t.Errorf("want new only in the header and the status line:\n%s", f)
+	}
+}
+
+func TestComposingHintBeatsKeptSearchStatus(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("7", 120, 40)
+	s.Keys("/", "L", "a", "r", "g", "e", "enter", "l", "c")
+	if got := lastLine(s.Frame()); !strings.Contains(got, "comment · enter save") || strings.Contains(got, "n/N") {
+		t.Errorf("status = %q", got)
+	}
+}
