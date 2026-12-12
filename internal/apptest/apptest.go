@@ -337,23 +337,33 @@ func runExec(msg tea.Msg) (tea.Msg, bool) {
 	return field(1).(tea.ExecCallback)(err), true
 }
 
+// Press is Keys without settling: what a key schedules stays pending, as a
+// background job that has not finished yet, until Settle or Step runs it.
+func (s *Screen) Press(keys ...string) {
+	for _, k := range keys {
+		s.send(keyMsg(s.t, k))
+	}
+}
+
+func keyMsg(t testing.TB, k string) tea.KeyPressMsg {
+	switch k {
+	case "enter":
+		return tea.KeyPressMsg{Code: tea.KeyEnter}
+	case "esc":
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
+	}
+	r := []rune(k)
+	if len(r) != 1 {
+		t.Fatalf("apptest: unknown key %q", k)
+	}
+	return tea.KeyPressMsg{Code: r[0], Text: k}
+}
+
 // Keys presses each key in turn ("j", "enter", "esc", ...) and settles the
 // commands each key schedules. Work pending from before stays pending.
 func (s *Screen) Keys(keys ...string) {
 	for _, k := range keys {
-		var msg tea.KeyPressMsg
-		switch k {
-		case "enter":
-			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
-		case "esc":
-			msg = tea.KeyPressMsg{Code: tea.KeyEscape}
-		default:
-			r := []rune(k)
-			if len(r) != 1 {
-				s.t.Fatalf("apptest: unknown key %q", k)
-			}
-			msg = tea.KeyPressMsg{Code: r[0], Text: k}
-		}
+		msg := keyMsg(s.t, k)
 		before := s.pending
 		s.pending = nil
 		s.send(msg)

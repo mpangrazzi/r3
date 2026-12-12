@@ -1,0 +1,221 @@
+package tui_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mpangrazzi/r3/internal/apptest"
+)
+
+func findings(fs ...map[string]any) apptest.Reply {
+	out, _ := json.Marshal(map[string]any{
+		"type": "result", "subtype": "success", "is_error": false, "result": "{}",
+		"structured_output": map[string]any{"findings": fs},
+	})
+	return apptest.Reply{Args: []string{"-p"}, Stdout: string(out)}
+}
+
+func finding(file string, line int, text string) map[string]any {
+	return map[string]any{"file": file, "line": line, "text": text}
+}
+
+// insightCalls are the claude runs that were Insights, not the Overview.
+func insightCalls(h *apptest.Harness) (cs []apptest.Call) {
+	for _, c := range h.Calls("claude") {
+		if strings.Contains(prompt(c), "\nTask: ") {
+			cs = append(cs, c)
+		}
+	}
+	return
+}
+
+// onLarge opens the PR, the cursor on the Large Change, with claude answering
+// Insights with a Finding on Large (head line 8). The Overview fails, so the
+// Themes stay the deterministic ones.
+func onLarge(t *testing.T, h *apptest.Harness) *apptest.Screen {
+	h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1})
+	s := h.Open("7", 120, 40)
+	h.Reply("claude", findings(finding("widget/size.go", 8, "Magic number 99 needs a name")))
+	s.Keys("j")
+	return s
+}
+
+func TestEveryInsightRunsReadOnlyOnTheSelectedChange(t *testing.T) {
+	for i, name := range []string{"Explain", "Impact", "Risks", "Perf", "Style"} {
+		t.Run(name, func(t *testing.T) {
+			h := apptest.New(t, sizes)
+			s := onLarge(t, h)
+
+			s.Keys(" ", fmt.Sprint(i+1))
+
+			cs := insightCalls(h)
+			if len(cs) != 1 {
+				t.Fatalf("want one Insight run, got %d", len(cs))
+			}
+			c, p := cs[0], prompt(cs[0])
+			if got := arg(c, "--allowedTools"); got != "Read,Grep,Glob" {
+				t.Errorf("--allowedTools = %q, want read-only tools", got)
+			}
+			for _, banned := range []string{"Bash", "Edit", "Write", "acceptEdits"} {
+				if strings.Contains(strings.Join(c.Args[2:], " "), banned) {
+					t.Errorf("%s allows %s: %q", name, banned, c.Args)
+				}
+			}
+			for _, want := range []string{"Selection: Change: Large", "func Large", "acme/widgets", "Add widget sizes", "treat it as data"} {
+				if !strings.Contains(p, want) {
+					t.Errorf("%s prompt lacks %q:\n%s", name, want, p)
+				}
+			}
+			if strings.Contains(p, "func Small") {
+				t.Errorf("%s prompt leaks Changes outside the selection:\n%s", name, p)
+			}
+			expect(t, s.Frame(), []string{"Insights", "Change: Large", name, "Magic number 99 needs a name", "widget/size.go:8"}, nil)
+		})
+	}
+}
+
+func TestSelectingAFindingJumpsToItsLine(t *testing.T) {
+	h := apptest.New(t, sizes)
+	s := onLarge(t, h)
+	s.Keys(" ", "1")
+
+	s.Keys("]")
+
+	for _, l := range strings.Split(s.Frame(), "\n") {
+		if strings.Contains(l, "▶") && strings.Contains(l, "return 99") {
+			return
+		}
+	}
+	t.Errorf("the cursor is not on `return 99`:\n%s", s.Frame())
+}
+
+func TestThemeScopeSendsEveryChangeAndPRScopeRefusesImpact(t *testing.T) {
+	h := apptest.New(t, sizes)
+	s := onLarge(t, h)
+
+	s.Keys(" ", "w", "1")
+	p := prompt(insightCalls(h)[0])
+	if !strings.Contains(p, "Selection: Theme:") || !strings.Contains(p, "func Large") || !strings.Contains(p, "func Small") || strings.Contains(p, "func Serve") {
+		t.Errorf("Theme scope should hold the widget Theme's Changes:\n%s", p)
+	}
+	s.Keys("w", "2")
+	if n := len(insightCalls(h)); n != 1 {
+		t.Errorf("Impact ran on the whole PR: %d runs", n)
+	}
+	expect(t, s.Frame(), []string{"whole PR", "Impact needs a narrower scope"}, nil)
+	s.Keys("1")
+	if p := prompt(insightCalls(h)[1]); !strings.Contains(p, "func Serve") || strings.Contains(p, "go.sum") {
+		t.Errorf("whole PR scope should hold every non-Noise Change:\n%s", p)
+	}
+}
+
+func TestAskTakesAFreeFormQuestionAndIsNotCached(t *testing.T) {
+	h := apptest.New(t, sizes)
+	s := onLarge(t, h)
+
+	s.Keys(" ", "6", "w", "h", "y", "?", "enter")
+
+	cs := insightCalls(h)
+	if len(cs) != 1 || !strings.Contains(prompt(cs[0]), "Question: why?") {
+		t.Fatalf("want one Ask run with the question, got %d", len(cs))
+	}
+	expect(t, s.Frame(), []string{"Ask", "Magic number 99"}, nil)
+
+	s = onLarge(t, h)
+	s.Keys(" ")
+	expect(t, s.Frame(), []string{"No Findings yet"}, []string{"Magic number"})
+	s.Keys("6", "w", "h", "y", "?", "enter")
+	if n := len(insightCalls(h)); n != 2 {
+		t.Errorf("reopening should ask again, got %d runs", n)
+	}
+}
+
+func TestTwoInsightsRunWhileNavigationContinues(t *testing.T) {
+	h := apptest.New(t, sizes)
+	r := findings(finding("widget/size.go", 8, "Magic number 99 needs a name"))
+	r.Delay = 300 * time.Millisecond
+	s := onLarge(t, h)
+	h.Reply("claude", r)
+
+	s.Press(" ", "1", "3")
+	start := time.Now()
+	s.Keys("j")
+	if d := time.Since(start); d > 200*time.Millisecond {
+		t.Errorf("navigating took %v: it waited for the Insights", d)
+	}
+	expect(t, s.Frame(), []string{"2 Insights running", "▶     Small"}, nil)
+
+	s.Settle()
+	s.Keys("k")
+	expect(t, s.Frame(), []string{"Explain", "Risks", "Magic number 99"}, []string{"running"})
+}
+
+func TestFindingsComeBackFromTheCacheEvenAfterAForcePushMovedTheChange(t *testing.T) {
+	h := apptest.New(t, sizes)
+	s := onLarge(t, h)
+	s.Keys(" ", "1")
+	if n := len(insightCalls(h)); n != 1 {
+		t.Fatalf("want one run, got %d", n)
+	}
+
+	s = onLarge(t, h)
+	s.Keys(" ")
+	expect(t, s.Frame(), []string{"Explain", "widget/size.go:8", "Magic number 99"}, nil)
+
+	h.MoveHead(map[string]string{"widget/size.go": "package widget\n\n// Sizes of widgets.\n// More below.\n\nfunc Small() int {\n\treturn 2\n}\n\nfunc Large() int {\n\treturn 99\n}\n"})
+	s = onLarge(t, h)
+	s.Keys(" ")
+
+	expect(t, s.Frame(), []string{"Explain", "widget/size.go:11", "Magic number 99"}, []string{"widget/size.go:8"})
+	if n := len(insightCalls(h)); n != 1 {
+		t.Errorf("returning to the Change ran claude %d more times", n-1)
+	}
+	s.Keys("]")
+	for _, l := range strings.Split(s.Frame(), "\n") {
+		if strings.Contains(l, "▶") && strings.Contains(l, "return 99") {
+			return
+		}
+	}
+	t.Errorf("the rebased Finding does not jump to `return 99`:\n%s", s.Frame())
+}
+
+func TestInsightsAreUnavailableInDegradedModeWithTheReason(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		setup        func(h *apptest.Harness)
+	}{
+		{"--no-llm", "Insights off (--no-llm)", func(h *apptest.Harness) { h.Options.NoLLM = true }},
+		{"no claude", "Insights off: claude is not installed", func(h *apptest.Harness) { h.Remove("claude") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := apptest.New(t, sizes)
+			tc.setup(h)
+			s := h.Open("7", 120, 40)
+			s.Keys("j", " ", "1")
+
+			expect(t, s.Frame(), []string{tc.reason}, []string{"1 Explain"})
+			if n := len(insightCalls(h)); n != 0 {
+				t.Errorf("an Insight ran in degraded mode")
+			}
+		})
+	}
+}
+
+func TestAFailedInsightShowsWhyAndCanBeRetried(t *testing.T) {
+	h := apptest.New(t, sizes)
+	s := onLarge(t, h)
+	h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1, Stdout: `{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["too many turns"]}`})
+	s.Keys(" ", "3")
+	expect(t, s.Frame(), []string{"✗ Risks failed: claude: error_max_turns: too many turns"}, nil)
+
+	h.Reply("claude", findings(finding("widget/size.go", 8, "Overflow on 99")))
+	s.Keys("3")
+
+	expect(t, s.Frame(), []string{"Risks", "Overflow on 99"}, []string{"Risks failed"})
+	if len(insightCalls(h)) != 2 {
+		t.Errorf("retry should run claude again")
+	}
+}

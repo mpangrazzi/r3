@@ -38,7 +38,7 @@ type overviewMsg struct {
 // startOverview overlays the Goal and Themes on the symbol-level Review,
 // from the cache when this head was seen before, else from claude.
 func (m *Model) startOverview() tea.Cmd {
-	m.Close()
+	m.stopOverview()
 	if m.llm.opts.NoLLM {
 		m.llm.status = "Goal and Themes off (--no-llm)"
 		return nil
@@ -116,6 +116,11 @@ func (m *Model) overviewLoaded(msg overviewMsg) {
 
 // Close stops any agent run still going.
 func (m *Model) Close() {
+	m.stopInsights()
+	m.stopOverview()
+}
+
+func (m *Model) stopOverview() {
 	if m.llm.cancel != nil {
 		m.llm.cancel()
 	}
