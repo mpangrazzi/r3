@@ -31,7 +31,7 @@ type keyDef struct {
 }
 
 func keyTable() []keyDef {
-	return []keyDef{
+	return append([]keyDef{
 		{"j/k", "move", "move down / up", nil},
 		{"l/enter", "in", "go in", nil},
 		{"h/esc", "out", "go out", nil},
@@ -54,7 +54,7 @@ func keyTable() []keyDef {
 		}},
 		{"", "signals", "explain this Change's Signals (palette)", func(m *Model) tea.Cmd { m.openSignals(); return nil }},
 		{"q", "quit", "quit (back to the inbox when opened from it)", nil},
-	}
+	}, insightKeys()...)
 }
 
 // search is the state of `/`: while typing (ov == searchOverlay) and after

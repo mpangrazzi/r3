@@ -77,6 +77,7 @@ type Model struct {
 	vis    [2]int          // code rows highlighted lazily: first, last
 	pos    map[string]*pos // code-pane cursor per Change ID
 	llm    llmState        // the Goal and Themes overlay: see overview.go
+	ins    insightState    // the Insight drawer: see insight.go
 }
 
 var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
@@ -166,6 +167,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if cmd, ok := m.viewKey(k); ok {
 			return m, cmd
 		}
+	}
+	if cmd, ok := m.insightUpdate(msg); ok {
+		return m, cmd
 	}
 	if cmd, ok := m.reviewUpdate(msg); ok {
 		return m, cmd
@@ -315,7 +319,7 @@ func (m *Model) render() string {
 		return m.reviewView()
 	}
 	lw := m.leftW()
-	bodyH := m.h - 3
+	bodyH := m.h - 3 - m.drawerH()
 	var left, right []string
 	switch {
 	case m.err != nil:
@@ -363,12 +367,13 @@ func (m *Model) render() string {
 	if m.ov == helpOverlay || m.ov == paletteOverlay || m.ov == signalsOverlay {
 		return lipgloss.JoinVertical(lipgloss.Left, m.header(), m.goalLine(), m.overlayView(bodyH), m.status())
 	}
-	return lipgloss.JoinVertical(lipgloss.Left,
-		m.header(), m.goalLine(),
-		lipgloss.JoinHorizontal(lipgloss.Top,
-			box(left, lw, bodyH, m.nav.focus != inCode),
-			box(right, m.w-lw, bodyH, m.nav.focus == inCode)),
-		m.status())
+	parts := []string{m.header(), m.goalLine(), lipgloss.JoinHorizontal(lipgloss.Top,
+		box(left, lw, bodyH, m.nav.focus != inCode),
+		box(right, m.w-lw, bodyH, m.nav.focus == inCode))}
+	if m.drawerH() > 0 {
+		parts = append(parts, m.drawerView())
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, append(parts, m.status())...)
 }
 
 func (m *Model) header() string {
@@ -403,6 +408,9 @@ func (m *Model) status() string {
 	}
 	if m.parsing {
 		keys += " · parsing symbols…"
+	}
+	if n := m.runningCount(); n > 0 {
+		keys = fmt.Sprintf(" %d Insights running ·", n) + keys
 	}
 	if m.llm.status != "" {
 		keys = " " + m.llm.status + " ·" + keys
