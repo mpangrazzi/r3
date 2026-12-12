@@ -22,7 +22,7 @@ func main() {
 	}
 	flag.Parse()
 	args := flag.Args()
-	if len(args) == 1 {
+	if len(args) > 1 {
 		flag.CommandLine.Parse(args[1:]) // flags may also follow the PR
 		args = append(args[:1], flag.Args()...)
 	}
