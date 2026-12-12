@@ -28,6 +28,7 @@ var (
 	accent  = lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Bold(true)
 	addSty  = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
 	delSty  = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
+	warn    = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
 	goalTag = lipgloss.NewStyle().Background(lipgloss.Color("212")).Foreground(lipgloss.Color("0")).Bold(true)
 )
 
@@ -323,10 +324,10 @@ func (m *Model) render() string {
 				if m.nav.open[r.theme] {
 					arrow = "▾ "
 				}
-				label = arrow + t.Title + dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs)))
+				label = arrow + t.Title + dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs))) + riskMark(m.review.Risky(t), "risk")
 			} else {
 				c := m.review.Changes[t.ChangeIDs[r.change]]
-				label = "    " + c.Symbol + m.threadBadge(c)
+				label = "    " + c.Symbol + riskMark(c.Risk != "", "") + m.threadBadge(c)
 			}
 			left = append(left, cursor(i == cr && m.nav.focus != inCode, label))
 		}
@@ -417,7 +418,7 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 	var owner []*github.Thread
 	var drafts, rowOf []int
 	pl := m.place(c)
-	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind), ""}
+	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind) + riskMark(c.Risk != "", c.Risk), ""}
 	if c.Noise != "" && !m.full[c.ID] {
 		return codeView{rows: append(out, noiseSummary(c), "", dim.Render("press d for the full diff"))}
 	}

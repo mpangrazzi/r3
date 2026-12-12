@@ -76,7 +76,7 @@ func TestEveryHunkIsAChangeInItsDirectorysTheme(t *testing.T) {
 	for _, th := range r.Themes {
 		titles = append(titles, th.Title)
 	}
-	if strings.Join(titles, ",") != "(root),img,old,pkg,Noise" {
+	if strings.Join(titles, ",") != "pkg,img,(root),old,Noise" {
 		t.Errorf("theme order %v", titles)
 	}
 	if len(r.Changes) != 6 {
@@ -89,7 +89,7 @@ func TestChangeLinesCarryBothLineNumbers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := r.Changes[r.Themes[3].ChangeIDs[1]]
+	c := r.Changes[r.Themes[0].ChangeIDs[1]]
 	want := []analysis.Line{
 		{Kind: ' ', Old: 20, New: 20, Text: "\tx := 1"},
 		{Kind: '+', New: 21, Text: "\ty := 2"},

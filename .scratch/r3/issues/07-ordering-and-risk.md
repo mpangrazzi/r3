@@ -4,7 +4,7 @@
 
 **Blocked by:** 04, 05
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Analysis-seam test: a fixture with one exported signature change, one internal logic change, one test, one doc change and one lockfile orders them in that sequence.
 - [ ] The risk rules are a small, readable table; tests cover the path-based and symbol-based hits and a non-hit.

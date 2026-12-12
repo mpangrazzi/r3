@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/bluekeyes/go-gitdiff/gitdiff"
 
@@ -26,6 +28,9 @@ type grammar struct {
 	// doc lists the prefixes of lines (comments, decorators) that belong to
 	// the symbol directly below them.
 	doc []string
+	// exported says whether a symbol is public API in this language. name is
+	// qualified by its parents; nested says it has any.
+	exported func(n *sitter.Node, name string, nested bool) bool
 }
 
 var (
@@ -44,11 +49,11 @@ var (
 	})
 	jsDoc = []string{"//", "/*", "*", "@"}
 
-	golang     = &grammar{sitter.NewLanguage(tsgo.Language()), map[string]namer{"function_declaration": byName, "method_declaration": goMethod, "type_spec": byName}, []string{"//"}}
-	python     = &grammar{sitter.NewLanguage(tspy.Language()), map[string]namer{"function_definition": byName, "class_definition": byName}, []string{"#", "@"}}
-	javascript = &grammar{sitter.NewLanguage(tsjs.Language()), jsSymbols, jsDoc}
-	typescript = &grammar{sitter.NewLanguage(tsts.LanguageTypescript()), tsSymbols, jsDoc}
-	tsx        = &grammar{sitter.NewLanguage(tsts.LanguageTSX()), tsSymbols, jsDoc}
+	golang     = &grammar{sitter.NewLanguage(tsgo.Language()), map[string]namer{"function_declaration": byName, "method_declaration": goMethod, "type_spec": byName}, []string{"//"}, goExported}
+	python     = &grammar{sitter.NewLanguage(tspy.Language()), map[string]namer{"function_definition": byName, "class_definition": byName}, []string{"#", "@"}, pyExported}
+	javascript = &grammar{sitter.NewLanguage(tsjs.Language()), jsSymbols, jsDoc, jsExported}
+	typescript = &grammar{sitter.NewLanguage(tsts.LanguageTypescript()), tsSymbols, jsDoc, jsExported}
+	tsx        = &grammar{sitter.NewLanguage(tsts.LanguageTSX()), tsSymbols, jsDoc, jsExported}
 
 	// grammars is keyed by file extension.
 	grammars = map[string]*grammar{
@@ -107,10 +112,34 @@ func jsFunctionValue(n *sitter.Node, src []byte) string {
 	return ""
 }
 
+func goExported(_ *sitter.Node, name string, _ bool) bool {
+	name = name[strings.LastIndex(name, ".")+1:]
+	r, _ := utf8.DecodeRuneInString(name)
+	return unicode.IsUpper(r)
+}
+
+func pyExported(_ *sitter.Node, name string, nested bool) bool {
+	return !nested && !strings.HasPrefix(name, "_")
+}
+
+// jsExported: the symbol, or a class around it, sits in an export statement.
+func jsExported(n *sitter.Node, _ string, _ bool) bool {
+	for ; n != nil; n = n.Parent() {
+		if n.Kind() == "export_statement" {
+			return true
+		}
+	}
+	return false
+}
+
 // symbol is a named range of 1-based lines.
 type symbol struct {
 	name       string
 	start, end int
+	exported   bool
+	// decl..sigEnd are the lines of its signature: up to where the body starts,
+	// or all of it for a symbol without a body (a type).
+	decl, sigEnd int
 }
 
 // symbols are in pre-order, so the last one containing a line is the
@@ -126,6 +155,16 @@ func (ss symbols) at(line int) string {
 		}
 	}
 	return name
+}
+
+// sigLine reports whether line is in the signature of an exported symbol name.
+func (ss symbols) sigLine(name string, line int) bool {
+	for _, s := range ss {
+		if s.name == name && s.exported && s.decl <= line && line <= s.sigEnd {
+			return true
+		}
+	}
+	return false
 }
 
 func (ss symbols) has(name string) bool {
@@ -163,7 +202,17 @@ func parseSymbols(file string, src []byte) symbols {
 				if parent != "" {
 					s = parent + "." + s
 				}
-				out = append(out, symbol{s, int(n.StartPosition().Row) + 1, int(n.EndPosition().Row) + 1})
+				sym := symbol{name: s, start: int(n.StartPosition().Row) + 1, end: int(n.EndPosition().Row) + 1}
+				sym.decl, sym.sigEnd = sym.start, sym.end
+				fn := n
+				if v := n.ChildByFieldName("value"); v != nil && n.Kind() == "variable_declarator" {
+					fn = v
+				}
+				if b := fn.ChildByFieldName("body"); b != nil {
+					sym.sigEnd = int(b.StartPosition().Row) + 1
+				}
+				sym.exported = g.exported(n, s, parent != "")
+				out = append(out, sym)
 				parent = s
 			}
 		}
@@ -288,6 +337,9 @@ func fileChanges(f *gitdiff.File, blob func(Side, string) []byte) []*Change {
 			out = append(out, c)
 		}
 		c.Lines = append(c.Lines, l.Line)
+		if l.Kind == '+' && head.sigLine(l.key, l.New) || l.Kind == '-' && base.sigLine(l.key, l.Old) {
+			c.Public = true
+		}
 	}
 	for key, c := range byKey {
 		if hunkName[key] != "" {
