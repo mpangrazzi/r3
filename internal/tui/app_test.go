@@ -1,6 +1,8 @@
 package tui_test
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -38,6 +40,71 @@ func TestMetadataShowsWhileHeadIsFetched(t *testing.T) {
 	}
 	if !calledWith(h.Calls("gh"), "api", "repos/acme/widgets/pulls/7") {
 		t.Errorf("no PR metadata call; gh calls: %v", h.Calls("gh"))
+	}
+}
+
+func TestNavigateThemesAndChangesByKeys(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("7", 100, 30)
+
+	expect(t, s.Frame(), []string{"▾ (root)", "README.md:1", "▸ widget"}, []string{"size.go"})
+
+	s.Keys("j", "j", "l", "j", "l")
+	expect(t, s.Frame(), []string{"▾ widget", "size.go:3", "▌+ func Large() int {", "▌+     return 99", "widget/size.go · modified"}, nil)
+
+	s.Keys("j", "j")
+	expect(t, s.Frame(), []string{"│      size.go:3", "▌+ func Large() int {"}, []string{"││size.go:3", "▶"})
+
+	s.Keys("h", "h", "h")
+	expect(t, s.Frame(), []string{"▸ widget"}, []string{"│      size.go:3"})
+
+	gh := h.Calls("gh")
+	if len(gh) != 2 || !calledWith(gh, "auth", "status", "--hostname", "github.com") || !calledWith(gh, "api", "repos/acme/widgets/pulls/7") {
+		t.Errorf("want exactly the auth check and the PR metadata call, got %v", gh)
+	}
+}
+
+func TestHeadIsCheckedOutInACachedWorktreeAndReused(t *testing.T) {
+	h := apptest.New(t, widgets)
+	userHead := h.Git(h.Clone, "rev-parse", "HEAD")
+
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	headFile := filepath.Join(cache, "r3", "worktrees", "acme", "widgets", "7", "widget", "size.go")
+	for range 2 {
+		h.Open("7", 100, 30)
+		got, err := os.ReadFile(headFile)
+		if err != nil || string(got) != widgets.Head["widget/size.go"] {
+			t.Errorf("worktree does not hold the PR head: %q, %v", got, err)
+		}
+	}
+	if n := strings.Count(h.Git(h.Clone, "worktree", "list", "--porcelain"), "worktree "); n != 2 {
+		t.Errorf("want the clone plus one PR worktree, got %d worktrees", n)
+	}
+	if b := h.Git(h.Clone, "branch", "--show-current"); b != "main" {
+		t.Errorf("user's branch changed to %q", b)
+	}
+	if st := h.Git(h.Clone, "status", "--porcelain"); st != "" {
+		t.Errorf("user's working tree changed:\n%s", st)
+	}
+	if hd := h.Git(h.Clone, "rev-parse", "HEAD"); hd != userHead {
+		t.Errorf("user's HEAD moved from %s to %s", userHead, hd)
+	}
+}
+
+func expect(t *testing.T, frame string, want, notWant []string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(frame, w) {
+			t.Errorf("frame lacks %q:\n%s", w, frame)
+		}
+	}
+	for _, w := range notWant {
+		if strings.Contains(frame, w) {
+			t.Errorf("frame has %q:\n%s", w, frame)
+		}
 	}
 }
 
