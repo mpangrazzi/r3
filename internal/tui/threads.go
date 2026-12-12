@@ -98,7 +98,7 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 // threadAtScroll is the thread the top line of the code pane is in, or the
 // one directly under that line.
 func (m *Model) threadAtScroll() *github.Thread {
-	_, owner := m.codeRows(m.change())
+	_, owner, _ := m.codeRows(m.change())
 	for _, i := range []int{m.nav.scroll, m.nav.scroll + 1} {
 		if i < len(owner) && owner[i] != nil {
 			return owner[i]

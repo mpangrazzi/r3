@@ -215,13 +215,15 @@ func (m *Model) findHits(q string) []hit {
 }
 
 // jump moves to a hit: scroll < 0 selects the Change, else its diff line.
-// ponytail: the code row is line+2 (the header); thread rows above shift it.
 func (m *Model) jump(h hit) {
 	m.nav.open[h.theme] = true
 	m.nav.theme, m.nav.change = h.theme, h.change
 	m.nav.focus, m.nav.scroll = onChange, 0
 	if h.scroll >= 0 {
-		m.nav.focus, m.nav.scroll = inCode, h.scroll+2
+		m.nav.focus, m.nav.scroll = inCode, h.scroll+2 // side-by-side has no rowOf
+		if _, _, rowOf := m.codeRows(m.change()); h.scroll < len(rowOf) {
+			m.nav.scroll = rowOf[h.scroll]
+		}
 	}
 }
 
@@ -255,8 +257,13 @@ func (m *Model) openEditor() tea.Cmd {
 	c := m.change()
 	line := 0
 	from := 0
-	if m.nav.focus == inCode && m.expand[c.ID] == 0 {
-		from = clamp(m.nav.scroll-2, 0, len(c.Lines))
+	if _, _, rowOf := m.codeRows(c); m.nav.focus == inCode {
+		for i, r := range rowOf {
+			if r >= m.nav.scroll {
+				from = i
+				break
+			}
+		}
 	}
 	for _, l := range append(c.Lines[from:], c.Lines[:from]...) {
 		if l.New > 0 {

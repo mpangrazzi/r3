@@ -57,6 +57,7 @@ type Model struct {
 	nav    nav
 	hl     map[string]string
 	th     threadState
+	rv     reviewState // Draft Comments and submit: see review.go
 	// screen and inbox: see inbox.go. inbox is nil when r3 opened a PR directly.
 	screen screen
 	inbox  *inboxState
@@ -145,6 +146,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if cmd, ok := m.viewKey(k); ok {
 			return m, cmd
 		}
+	}
+	if cmd, ok := m.reviewUpdate(msg); ok {
+		return m, cmd
 	}
 	if cmd, ok := m.threadUpdate(msg); ok {
 		return m, cmd
@@ -275,6 +279,9 @@ func (m *Model) render() string {
 	if m.screen == inboxScreen {
 		return m.inboxView()
 	}
+	if m.rv.phase >= reviewing || m.rv.phase == composing && m.rv.edit >= 0 {
+		return m.reviewView()
+	}
 	lw := m.leftW()
 	bodyH := m.h - 3
 	var left, right []string
@@ -348,8 +355,14 @@ func (m *Model) status() string {
 	if m.note != "" {
 		return dim.Render(ansi.Truncate(" "+m.note, m.w, "…"))
 	}
+	if s := m.reviewStatus(); s != "" {
+		return s
+	}
 	if s := m.threadStatus(); s != "" {
 		return s
+	}
+	if m.nav.focus == inCode {
+		return dim.Render(ansi.Truncate(fmt.Sprintf(" c comment · v select range · P pending review (%d) · h out", len(m.rv.draft.Comments)), m.w, "…"))
 	}
 	return dim.Render(ansi.Truncate(" j/k move · l/enter in · h/esc out · d full diff of Noise · q quit", m.w, "…"))
 }
@@ -372,20 +385,23 @@ func (m *Model) themeOverview(t analysis.Theme) []string {
 }
 
 func (m *Model) codeLines(c *analysis.Change) []string {
-	out, _ := m.codeRows(c)
+	out, _, _ := m.codeRows(c)
 	return out
 }
 
-// codeRows is codeLines plus, for each row, the review thread it belongs to.
-func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread) {
+// codeRows is codeLines plus, for each row, the review thread it belongs to,
+// and the row each diff line starts at.
+func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread, []int) {
 	var owner []*github.Thread
+	var rowOf []int
+	cur := -1 // first line at or below the top row of the pane
 	pl := m.place(c)
 	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind), ""}
 	if c.Noise != "" && !m.full[c.ID] {
-		return append(out, noiseSummary(c), "", dim.Render("press d for the full diff")), nil
+		return append(out, noiseSummary(c), "", dim.Render("press d for the full diff")), nil, nil
 	}
 	if m.side && m.w >= sideMinWidth {
-		return m.sideRows(c), nil
+		return m.sideRows(c), nil, nil
 	}
 	before, after := m.context(c)
 	for _, l := range before {
@@ -402,6 +418,13 @@ func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread) {
 	}
 	for i, l := range c.Lines {
 		nums := dim.Render(num(l.Old) + " " + num(l.New))
+		if cur < 0 && len(out) >= m.nav.scroll {
+			cur = i
+		}
+		if m.rv.phase == selecting && (cur < 0 && i >= m.rv.anchor || cur >= 0 && (i == cur || i <= m.rv.anchor)) {
+			nums = accent.Render(num(l.Old) + " " + num(l.New)) // inside the visual selection
+		}
+		rowOf = append(rowOf, len(out))
 		code := m.highlight(c.File, l.Text)
 		switch l.Kind {
 		case '+':
@@ -412,6 +435,7 @@ func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread) {
 			out = append(out, nums+"    "+code)
 		}
 		out, owner = m.threadRows(out, owner, pl.at[i])
+		out = append(out, m.draftRows(c, i)...)
 	}
 	for _, l := range after {
 		out = append(out, m.ctxRow(c, l, len(out)))
@@ -423,7 +447,7 @@ func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread) {
 	for len(owner) < len(out) {
 		owner = append(owner, nil)
 	}
-	return out, owner
+	return out, owner, rowOf
 }
 
 // highlight colours one line of code. Tabs become spaces so that every cell
