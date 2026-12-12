@@ -164,7 +164,7 @@ type Review struct{ Goal string; Themes []Theme; Changes map[string]*Change }
 | Nesting | 5 (revive max-control-nesting) | 5 (pylint) | 4 (eslint `max-depth`) |
 | Parameters | 8 (revive argument-limit) | 5 (pylint max-args) | 3 (eslint `max-params`) |
 
-**Counting rules** follow the standard tool per language (gocyclo, funlen, revive for Go; ruff C901 and pylint for Python; eslint for TS/JS). Cognitive complexity uses the SonarSource model everywhere. The precise per-tool rules are in the research file §1b. A Signal is "over" when After > Threshold.
+**Counting rules** follow the standard tool per language (gocyclo, funlen, revive for Go; ruff C901 and pylint for Python; eslint for TS/JS). Cognitive complexity uses the SonarSource model everywhere. The precise per-tool rules are in the research file §1b. A Signal is "over" when After > Threshold. It is flagged prominently in the tree and counted on its Theme only when the PR *raised* it: over and After > Before. A function that was already over by the same amount stays quiet in the tree and dim in the code pane header, so the Reviewer is never asked about complexity this PR did not cause.
 
 **Suggestion eligibility**: a single file, contiguous lines, all within the PR diff on the RIGHT side. Exact GitHub behaviour is to be confirmed by a spike. Otherwise the Edit can only be delivered as a Commit.
 

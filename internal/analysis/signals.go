@@ -16,6 +16,10 @@ type Signal struct {
 
 func (s Signal) Over() bool { return s.After > s.Threshold }
 
+// Raised reports that the PR put s over its threshold or made it worse there,
+// as opposed to touching a function that was already over by the same amount.
+func (s Signal) Raised() bool { return s.Over() && s.After > s.Before }
+
 // Metric is one row of the registry: how a language counts a metric, what it
 // is judged against, and the text `?` shows. Counting and help share the row.
 type Metric struct {
