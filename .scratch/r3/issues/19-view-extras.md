@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] App-seam tests for each key: the frame shows the expected overlay or view at 100 and 180 columns.
 - [ ] `o` runs `$EDITOR` with the worktree file and line (recorded via a fake editor) and the TUI is restored afterwards.

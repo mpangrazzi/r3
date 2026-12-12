@@ -61,6 +61,16 @@ type Model struct {
 	screen screen
 	inbox  *inboxState
 	full   map[string]bool // Noise Change IDs whose full diff is shown
+	// view extras: see keys.go and view.go.
+	ov     overlay
+	q      input // the palette's query
+	sel    int   // palette selection
+	sr     search
+	side   bool
+	expand map[string]int // Change ID -> 0 hunk, 1 context lines, 2 whole file
+	note   string         // one-off status message
+	wt     repo.Worktree
+	vis    [2]int // code rows highlighted lazily: first, last
 }
 
 var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
@@ -93,12 +103,13 @@ func Open(dir, arg string) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Model{repo: r, pr: pr, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, full: map[string]bool{}}, nil
+	return &Model{repo: r, pr: pr, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, full: map[string]bool{}, expand: map[string]int{}}, nil
 }
 
 type loadedMsg struct {
 	review *analysis.Review
 	err    error
+	wt     repo.Worktree
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -120,13 +131,18 @@ func (m *Model) Init() tea.Cmd {
 			return loadedMsg{err: err}
 		}
 		review, err := analysis.Analyze(diff, in)
-		return loadedMsg{review: review, err: err}
+		return loadedMsg{review: review, err: err, wt: wt}
 	})
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.inbox != nil {
 		if cmd, ok := m.updateInbox(msg); ok {
+			return m, cmd
+		}
+	}
+	if k, ok := msg.(tea.KeyPressMsg); ok && m.ov != noOverlay {
+		if cmd, ok := m.viewKey(k); ok {
 			return m, cmd
 		}
 	}
@@ -137,8 +153,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 	case loadedMsg:
-		m.review, m.err = msg.review, msg.err
+		m.review, m.err, m.wt = msg.review, msg.err, msg.wt
+	case editorDoneMsg:
+		if msg.err != nil {
+			m.note = "editor: " + msg.err.Error()
+		}
 	case tea.KeyPressMsg:
+		if cmd, ok := m.viewKey(msg); ok {
+			return m, cmd
+		}
 		switch msg.String() {
 		case "q", "ctrl+c":
 			if m.inbox != nil && msg.String() == "q" {
@@ -252,7 +275,7 @@ func (m *Model) render() string {
 	if m.screen == inboxScreen {
 		return m.inboxView()
 	}
-	lw := clamp(m.w*36/100, 30, 56)
+	lw := m.leftW()
 	bodyH := m.h - 3
 	var left, right []string
 	switch {
@@ -284,11 +307,18 @@ func (m *Model) render() string {
 		if m.nav.focus == onTheme {
 			right = m.themeOverview(m.review.Themes[m.nav.theme])
 		} else {
+			m.vis = [2]int{0, bodyH}
+			if m.nav.focus == inCode {
+				m.vis = [2]int{m.nav.scroll, m.nav.scroll + bodyH}
+			}
 			right = m.codeLines(m.change())
 			if m.nav.focus == inCode {
 				right = right[m.nav.scroll:]
 			}
 		}
+	}
+	if m.ov == helpOverlay || m.ov == paletteOverlay {
+		return lipgloss.JoinVertical(lipgloss.Left, m.header(), m.goalLine(), m.overlayView(bodyH), m.status())
 	}
 	return lipgloss.JoinVertical(lipgloss.Left,
 		m.header(), m.goalLine(),
@@ -312,6 +342,12 @@ func (m *Model) goalLine() string {
 }
 
 func (m *Model) status() string {
+	if s := m.searchStatus(); s != "" {
+		return s
+	}
+	if m.note != "" {
+		return dim.Render(ansi.Truncate(" "+m.note, m.w, "…"))
+	}
 	if s := m.threadStatus(); s != "" {
 		return s
 	}
@@ -348,6 +384,16 @@ func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread) {
 	if c.Noise != "" && !m.full[c.ID] {
 		return append(out, noiseSummary(c), "", dim.Render("press d for the full diff")), nil
 	}
+	if m.side && m.w >= sideMinWidth {
+		return m.sideRows(c), nil
+	}
+	before, after := m.context(c)
+	for _, l := range before {
+		out = append(out, m.ctxRow(c, l, len(out)))
+	}
+	if len(before) > 0 {
+		owner = append(owner, make([]*github.Thread, len(out)-len(owner))...)
+	}
 	num := func(n int) string {
 		if n == 0 {
 			return "    "
@@ -366,6 +412,9 @@ func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread) {
 			out = append(out, nums+"    "+code)
 		}
 		out, owner = m.threadRows(out, owner, pl.at[i])
+	}
+	for _, l := range after {
+		out = append(out, m.ctxRow(c, l, len(out)))
 	}
 	if len(pl.elsewhere) > 0 {
 		out = append(out, "", dim.Render("    elsewhere in "+c.File))
