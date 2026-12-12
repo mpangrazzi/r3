@@ -17,6 +17,7 @@ const (
 	noOverlay overlay = iota
 	helpOverlay
 	paletteOverlay
+	signalsOverlay
 	searchOverlay
 )
 
@@ -40,7 +41,14 @@ func keyTable() []keyDef {
 		{"o", "open in editor", "open the current line in $EDITOR in the PR worktree", (*Model).openEditor},
 		{"/", "search", "search symbols, paths and diff text; n/N next/prev, esc back", (*Model).startSearch},
 		{":", "palette", "command palette", func(m *Model) tea.Cmd { m.ov, m.q = paletteOverlay, input{on: true}; m.sel = 0; return nil }},
-		{"?", "help", "this help", func(m *Model) tea.Cmd { m.ov = helpOverlay; return nil }},
+		{"?", "help", "this help; on a Change with a Signal over its threshold, explains the Signal", func(m *Model) tea.Cmd {
+			m.ov = helpOverlay
+			if m.onSignals() {
+				m.ov = signalsOverlay
+			}
+			return nil
+		}},
+		{"", "signals", "explain this Change's Signals (palette)", func(m *Model) tea.Cmd { m.openSignals(); return nil }},
 		{"q", "quit", "quit (back to the inbox when opened from it)", nil},
 	}
 }
@@ -67,7 +75,7 @@ func (m *Model) viewKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	}
 	m.note = ""
 	switch m.ov {
-	case helpOverlay:
+	case helpOverlay, signalsOverlay:
 		if k == "esc" || k == "q" || k == "?" {
 			m.ov = noOverlay
 		}
@@ -292,8 +300,12 @@ func (m *Model) overlayView(h int) string {
 	case helpOverlay:
 		lines = []string{bold.Render("Keys") + dim.Render("  (esc closes)"), ""}
 		for _, d := range keyTable() {
-			lines = append(lines, fmt.Sprintf("%s  %s", accent.Render(fmt.Sprintf("%-8s", d.key)), d.help))
+			if d.key != "" {
+				lines = append(lines, fmt.Sprintf("%s  %s", accent.Render(fmt.Sprintf("%-8s", d.key)), d.help))
+			}
 		}
+	case signalsOverlay:
+		lines = m.signalOverlay()
 	case paletteOverlay:
 		lines = []string{": " + m.q.text + "▏", ""}
 		for i, d := range m.paletteMatches() {

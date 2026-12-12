@@ -323,10 +323,10 @@ func (m *Model) render() string {
 				if m.nav.open[r.theme] {
 					arrow = "▾ "
 				}
-				label = arrow + t.Title + dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs)))
+				label = arrow + t.Title + dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs))) + m.themeOver(t)
 			} else {
 				c := m.review.Changes[t.ChangeIDs[r.change]]
-				label = "    " + c.Symbol + m.threadBadge(c)
+				label = "    " + c.Symbol + m.threadBadge(c) + overBadge(c)
 			}
 			left = append(left, cursor(i == cr && m.nav.focus != inCode, label))
 		}
@@ -344,7 +344,7 @@ func (m *Model) render() string {
 			}
 		}
 	}
-	if m.ov == helpOverlay || m.ov == paletteOverlay {
+	if m.ov == helpOverlay || m.ov == paletteOverlay || m.ov == signalsOverlay {
 		return lipgloss.JoinVertical(lipgloss.Left, m.header(), m.goalLine(), m.overlayView(bodyH), m.status())
 	}
 	return lipgloss.JoinVertical(lipgloss.Left,
@@ -420,7 +420,7 @@ func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread, []int)
 	var rowOf []int
 	cur := -1 // first line at or below the top row of the pane
 	pl := m.place(c)
-	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind), ""}
+	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind), signalBadges(c, true)}
 	if c.Noise != "" && !m.full[c.ID] {
 		return append(out, noiseSummary(c), "", dim.Render("press d for the full diff")), nil, nil
 	}
