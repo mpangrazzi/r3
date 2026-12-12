@@ -9,3 +9,5 @@ Integration branch: `r3-v1` (from `main` d0bf85b). Flow: /implement-spec (ask-ma
 | 2026-12-12 | Held 03 | It creates a scratch repo on the user's GitHub account; it only gates 16 |
 | 2026-12-12 | One implementer per ticket rather than an arena | The data shapes and seams are fixed by the spec and ADRs, so there is no shape fork to bake off; keeps concurrency at or below 4 agents |
 | 2026-12-12 | Merged 02; ADR 0003 now adds `--disallowedTools Bash` for Edits | The spike showed `acceptEdits` runs `touch`/`mv`/`cp` without Bash being allowed. I did not adopt the spike's "refuse untested CLI versions" idea: the re-check script is the safeguard, and a version gate would block every CLI upgrade |
+| 2026-12-12 | Merged 01 after re-running vet and tests and reading the real frame from bubbletea PR #1929 | Shapes match the spec. Wrote a shared implementer brief so later prompts are short pointers |
+| 2026-12-12 | Started 04 (Opus), 05, 13 and 17 (Sonnet); 19 waits | Four agents at once. 04 is on the critical path (06, 07, 08, 09) and its cgo work is the hardest. Then 05, which gates 07 and 09; 13, which starts the comments chain; and 17 |

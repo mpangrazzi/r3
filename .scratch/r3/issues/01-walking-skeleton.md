@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Go module on Go ≥ 1.26 with Bubble Tea v2, Lip Gloss v2 (`charm.land/...`), chroma v3 and go-gitdiff.
 - [ ] `r3 123` and `r3 https://github.com/o/r/pull/123` both open the PR when run inside its clone. Outside a clone, a clear error.
