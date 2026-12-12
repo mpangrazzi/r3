@@ -37,6 +37,9 @@ type Change struct {
 	Kind   string // added | modified | deleted | renamed
 	Noise  string // category (lockfile, generated, …) when the Change is Noise, else ""
 	Lines  []Line
+	// Signals are the function's metrics before and after; none for a
+	// deleted symbol or for anything that is not a function.
+	Signals []Signal
 }
 
 type Theme struct {

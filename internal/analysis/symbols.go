@@ -26,6 +26,8 @@ type grammar struct {
 	// doc lists the prefixes of lines (comments, decorators) that belong to
 	// the symbol directly below them.
 	doc []string
+	// metrics is the registry for the language's functions.
+	metrics []Metric
 }
 
 var (
@@ -44,11 +46,11 @@ var (
 	})
 	jsDoc = []string{"//", "/*", "*", "@"}
 
-	golang     = &grammar{sitter.NewLanguage(tsgo.Language()), map[string]namer{"function_declaration": byName, "method_declaration": goMethod, "type_spec": byName}, []string{"//"}}
-	python     = &grammar{sitter.NewLanguage(tspy.Language()), map[string]namer{"function_definition": byName, "class_definition": byName}, []string{"#", "@"}}
-	javascript = &grammar{sitter.NewLanguage(tsjs.Language()), jsSymbols, jsDoc}
-	typescript = &grammar{sitter.NewLanguage(tsts.LanguageTypescript()), tsSymbols, jsDoc}
-	tsx        = &grammar{sitter.NewLanguage(tsts.LanguageTSX()), tsSymbols, jsDoc}
+	golang     = &grammar{sitter.NewLanguage(tsgo.Language()), map[string]namer{"function_declaration": byName, "method_declaration": goMethod, "type_spec": byName}, []string{"//"}, goMetrics}
+	python     = &grammar{sitter.NewLanguage(tspy.Language()), map[string]namer{"function_definition": byName, "class_definition": byName}, []string{"#", "@"}, pyMetrics}
+	javascript = &grammar{sitter.NewLanguage(tsjs.Language()), jsSymbols, jsDoc, jsMetrics}
+	typescript = &grammar{sitter.NewLanguage(tsts.LanguageTypescript()), tsSymbols, jsDoc, jsMetrics}
+	tsx        = &grammar{sitter.NewLanguage(tsts.LanguageTSX()), tsSymbols, jsDoc, jsMetrics}
 
 	// grammars is keyed by file extension.
 	grammars = map[string]*grammar{
@@ -111,6 +113,8 @@ func jsFunctionValue(n *sitter.Node, src []byte) string {
 type symbol struct {
 	name       string
 	start, end int
+	// measures are the metrics of a function, computed while its tree is open.
+	measures map[string]int
 }
 
 // symbols are in pre-order, so the last one containing a line is the
@@ -128,13 +132,15 @@ func (ss symbols) at(line int) string {
 	return name
 }
 
-func (ss symbols) has(name string) bool {
-	for _, s := range ss {
-		if s.name == name {
-			return true
+func (ss symbols) has(name string) bool { return ss.find(name) != nil }
+
+func (ss symbols) find(name string) *symbol {
+	for i := range ss {
+		if ss[i].name == name {
+			return &ss[i]
 		}
 	}
-	return false
+	return nil
 }
 
 // parseSymbols lists the symbols of src, the content of file. Nested
@@ -163,7 +169,11 @@ func parseSymbols(file string, src []byte) symbols {
 				if parent != "" {
 					s = parent + "." + s
 				}
-				out = append(out, symbol{s, int(n.StartPosition().Row) + 1, int(n.EndPosition().Row) + 1})
+				var m map[string]int
+				if fn := funcNode(n); fn != nil {
+					m = g.measure(fn, src)
+				}
+				out = append(out, symbol{s, int(n.StartPosition().Row) + 1, int(n.EndPosition().Row) + 1, m})
 				parent = s
 			}
 		}
@@ -294,6 +304,9 @@ func fileChanges(f *gitdiff.File, blob func(Side, string) []byte) []*Change {
 			key = "" // a hunk's position is not part of its identity
 		}
 		c.ID = contentID(c, key)
+		if hunkName[key] == "" {
+			c.Signals = changeSignals(file, c.Kind, base.find(key), head.find(key))
+		}
 	}
 	return out
 }
