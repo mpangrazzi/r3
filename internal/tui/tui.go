@@ -57,6 +57,9 @@ type Model struct {
 	nav    nav
 	hl     map[string]string
 	th     threadState
+	// screen and inbox: see inbox.go. inbox is nil when r3 opened a PR directly.
+	screen screen
+	inbox  *inboxState
 	full   map[string]bool // Noise Change IDs whose full diff is shown
 }
 
@@ -99,6 +102,9 @@ type loadedMsg struct {
 }
 
 func (m *Model) Init() tea.Cmd {
+	if m.screen == inboxScreen {
+		return m.initInbox()
+	}
 	r, pr := m.repo, m.pr
 	return tea.Batch(m.loadThreads(), func() tea.Msg {
 		wt, err := r.Checkout(pr.Number, pr.BaseRef)
@@ -119,6 +125,11 @@ func (m *Model) Init() tea.Cmd {
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.inbox != nil {
+		if cmd, ok := m.updateInbox(msg); ok {
+			return m, cmd
+		}
+	}
 	if cmd, ok := m.threadUpdate(msg); ok {
 		return m, cmd
 	}
@@ -130,6 +141,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "q", "ctrl+c":
+			if m.inbox != nil && msg.String() == "q" {
+				m.screen = inboxScreen
+				return m, nil
+			}
 			return m, tea.Quit
 		}
 		if m.review == nil || len(m.review.Themes) == 0 {
@@ -233,6 +248,9 @@ func (m *Model) View() tea.View {
 func (m *Model) render() string {
 	if m.w == 0 {
 		return ""
+	}
+	if m.screen == inboxScreen {
+		return m.inboxView()
 	}
 	lw := clamp(m.w*36/100, 30, 56)
 	bodyH := m.h - 3

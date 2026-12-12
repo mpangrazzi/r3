@@ -141,3 +141,34 @@ func gitRaw(dir string, args ...string) (string, error) {
 	}
 	return string(out), nil
 }
+
+// Prune removes the cached worktrees, and their refs/r3/pull/N/* refs, of the
+// given PRs. PRs without a cached worktree are skipped. State is not touched.
+func (r *Repo) Prune(numbers []int) error {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, n := range numbers {
+		path := filepath.Join(cache, "r3", "worktrees", r.Owner, r.Name, strconv.Itoa(n))
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		if _, err := git(r.Dir, "worktree", "remove", "--force", path); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		refs, err := git(r.Dir, "for-each-ref", "--format=%(refname)", fmt.Sprintf("refs/r3/pull/%d/", n))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for ref := range strings.FieldsSeq(refs) {
+			if _, err := git(r.Dir, "update-ref", "-d", ref); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}

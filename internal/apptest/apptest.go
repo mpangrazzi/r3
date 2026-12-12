@@ -231,6 +231,17 @@ func (h *Harness) StartIn(dir, arg string, w, ht int) (*Screen, error) {
 	return s, nil
 }
 
+// StartInbox opens r3 with no arguments in the clone, without settling.
+func (h *Harness) StartInbox(w, ht int) *Screen {
+	m, err := tui.OpenInbox(h.Clone)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	s := &Screen{t: h.t, m: m, pending: []tea.Cmd{m.Init()}}
+	s.send(tea.WindowSizeMsg{Width: w, Height: ht})
+	return s
+}
+
 // Open is Start followed by Settle; it fails the test if r3 refuses to open.
 func (h *Harness) Open(arg string, w, ht int) *Screen {
 	h.t.Helper()
