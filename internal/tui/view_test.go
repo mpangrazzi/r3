@@ -14,7 +14,7 @@ import (
 // inLarge opens the PR and enters the code of widget/size.go's Change.
 func inLarge(h *apptest.Harness, w int) *apptest.Screen {
 	s := h.Open("7", w, 40)
-	s.Keys("j", "j", "l", "j", "l")
+	s.Keys("l", "l")
 	return s
 }
 
@@ -29,7 +29,7 @@ func TestHelpListsEveryKeyAtBothWidths(t *testing.T) {
 		checkSize(t, "help", fr, w, 40)
 		expect(t, fr, []string{"Keys", "side-by-side", "open the current line in $EDITOR", "search symbols", "command palette", "expand"}, []string{"Add widget sizes\n"})
 		sc.Keys("esc")
-		expect(t, sc.Frame(), []string{"▸ widget"}, []string{"Keys"})
+		expect(t, sc.Frame(), []string{"▾ widget"}, []string{"Keys"})
 	}
 }
 
@@ -89,11 +89,11 @@ func TestSearchNStepsThroughMatches(t *testing.T) {
 	s := h.Open("7", 120, 30)
 	s.Keys("/", "i", "z", "e", "enter")
 	expect(t, s.Frame(), []string{"1/", "n/N next/prev"}, nil)
-	expect(t, s.Frame(), []string{"Now with sizes."}, nil)
+	expect(t, s.Frame(), []string{"widget/size.go · added"}, nil)
 	s.Keys("n")
-	expect(t, s.Frame(), []string{"2/2", "widget/size.go · added"}, nil)
+	expect(t, s.Frame(), []string{"2/2", "Now with sizes."}, nil)
 	s.Keys("N")
-	expect(t, s.Frame(), []string{"1/2", "Now with sizes."}, nil)
+	expect(t, s.Frame(), []string{"1/2", "widget/size.go · added"}, nil)
 }
 
 func fakeEditor(t *testing.T) (log string) {

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,7 +87,13 @@ func symbols(r *analysis.Review) []sym {
 			out = append(out, sym{c.Symbol, c.Kind})
 		}
 	}
-	return out
+	return sorted(out)
+}
+
+// sorted makes Symbol lists comparable regardless of review order.
+func sorted(ss []sym) []sym {
+	slices.SortFunc(ss, func(a, b sym) int { return strings.Compare(a.Symbol+a.Kind, b.Symbol+b.Kind) })
+	return ss
 }
 
 func TestChangesAreTheSymbolsEachHunkTouches(t *testing.T) {
@@ -133,7 +140,7 @@ func TestChangesAreTheSymbolsEachHunkTouches(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := analyze(t, map[string]string{tc.file: tc.base}, map[string]string{tc.file: tc.head})
-			if got := symbols(r); !reflect.DeepEqual(got, tc.want) {
+			if got := symbols(r); !reflect.DeepEqual(got, sorted(tc.want)) {
 				t.Errorf("Changes:\n got %v\nwant %v", got, tc.want)
 			}
 		})
@@ -168,7 +175,7 @@ func TestAddedAndDeletedFilesAreSymbolsToo(t *testing.T) {
 		map[string]string{"old.py": "def gone():\n    pass\n"},
 		map[string]string{"old.py": "", "new.go": "package n\n\nfunc Fresh() {}\n"})
 	want := []sym{{"new.go:1", "added"}, {"Fresh", "added"}, {"gone", "deleted"}}
-	if got := symbols(r); !reflect.DeepEqual(got, want) {
+	if got := symbols(r); !reflect.DeepEqual(got, sorted(want)) {
 		t.Errorf("Changes:\n got %v\nwant %v", got, want)
 	}
 }
