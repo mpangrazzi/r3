@@ -8,3 +8,4 @@ Integration branch: `r3-v1` (from `main` d0bf85b). Flow: /implement-spec (ask-ma
 | 2026-12-12 | Started 01 (Opus, worktree) and 02 (Sonnet, worktree) in parallel | They gate everything else; 01 is foundational, 02 is a cheap spike |
 | 2026-12-12 | Held 03 | It creates a scratch repo on the user's GitHub account; it only gates 16 |
 | 2026-12-12 | One implementer per ticket rather than an arena | The data shapes and seams are fixed by the spec and ADRs, so there is no shape fork to bake off; keeps concurrency at or below 4 agents |
+| 2026-12-12 | Merged 02; ADR 0003 now adds `--disallowedTools Bash` for Edits | The spike showed `acceptEdits` runs `touch`/`mv`/`cp` without Bash being allowed. I did not adopt the spike's "refuse untested CLI versions" idea: the re-check script is the safeguard, and a version gate would block every CLI upgrade |
