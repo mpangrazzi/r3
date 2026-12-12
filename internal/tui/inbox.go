@@ -53,7 +53,7 @@ type openedMsg struct {
 // the clone containing dir.
 // gh is checked by the Init command, because `gh auth status` takes ~350 ms
 // and the first frame must not wait for it.
-func OpenInbox(dir string) (*Model, error) {
+func OpenInbox(dir string, o Options) (*Model, error) {
 	if err := repo.Check(); err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func OpenInbox(dir string) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Model{repo: r, screen: inboxScreen, inbox: &inboxState{}, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}}, nil
+	return &Model{repo: r, screen: inboxScreen, inbox: &inboxState{}, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, llm: llmState{opts: o}}, nil
 }
 
 // initInbox searches and prunes concurrently. Pruning is best effort.
@@ -145,6 +145,7 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 			s.err = msg.err
 			return nil, true
 		}
+		m.Close()
 		m.pr, m.review, m.err, m.screen = msg.pr, nil, nil, reviewScreen
 		m.th, m.full = threadState{}, map[string]bool{}
 		m.nav = nav{open: map[int]bool{0: true}}

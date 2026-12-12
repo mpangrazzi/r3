@@ -4,7 +4,7 @@
 
 **Blocked by:** 09
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] App-seam tests: each Insight's recorded `claude` invocation uses read-only tools and the right scope. Canned Findings render and jump to their lines.
 - [ ] Two Insights can run at once while navigation continues.
