@@ -18,6 +18,7 @@ func (m *Model) symbolsLoaded(msg symbolsMsg) {
 		return
 	}
 	m.review, m.parsing = msg.review, false
+	m.loadReviewed()
 	ts := m.review.Themes
 	if len(ts) == 0 {
 		m.nav.focus, m.nav.theme = onTheme, 0
