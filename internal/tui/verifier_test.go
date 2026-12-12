@@ -29,3 +29,13 @@ func TestNoiseOverviewListsOneRowPerFile(t *testing.T) {
 		t.Errorf("want one go.sum row, got %d:\n%s", n, f)
 	}
 }
+
+func TestSideBySideShowsThreadsAndDrafts(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("gh", threads(node("T1", "widget/size.go", "RIGHT", 8, false, false, "why 99?")))
+	s := h.Open("7", 170, 40)
+	s.Keys("l", "l", "c")
+	typeText(s, "my draft")
+	s.Keys("enter", "s")
+	expect(t, s.Frame(), []string{"│", "why 99?", "✎ draft: my draft", "◆ 1"}, nil)
+}

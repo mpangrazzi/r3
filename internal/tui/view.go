@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/github"
 )
 
 const sideMinWidth = 160
@@ -59,9 +60,10 @@ func (m *Model) ctxRow(c *analysis.Change, l analysis.Line, row int) string {
 	return fmt.Sprintf("     %4d     %s", l.New, code)
 }
 
-// sideRows renders c as old | new columns. Threads are not shown here.
+// sideRows renders c as old | new columns. Threads and drafts follow the
+// block of lines they belong to, across both columns.
 // Deletions pair with additions in order, as their changed words do.
-func (m *Model) sideRows(c *analysis.Change) ([]string, []int) {
+func (m *Model) sideRows(c *analysis.Change) codeView {
 	half := (m.w - m.leftW() - 2) / 2
 	cell := func(n int, mark string, l analysis.Line, sty func(...string) string) string {
 		s := dim.Render(fmt.Sprintf("%4d ", n)) + sty(mark) + m.highlightLine(c.File, l)
@@ -76,15 +78,28 @@ func (m *Model) sideRows(c *analysis.Change) ([]string, []int) {
 	add := func(s ...string) string { return addSty.Render(strings.Join(s, "")) }
 	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind), signalBadges(c, true)}
 	rowOf := make([]int, len(c.Lines))
+	var owner []*github.Thread
+	var drafts []int
+	pl := m.place(c)
+	attach := func(i int) {
+		out, owner = m.threadRows(out, owner, pl.at[i])
+		rows, ks := m.draftRows(c, i)
+		for len(drafts) < len(out) {
+			drafts = append(drafts, -1)
+		}
+		out, drafts = append(out, rows...), append(drafts, ks...)
+	}
 	for i := 0; i < len(c.Lines); {
 		if c.Lines[i].Kind == ' ' {
 			l := c.Lines[i]
 			rowOf[i] = len(out)
 			out = append(out, cell(l.Old, " ", l, same)+"│"+cell(l.New, " ", l, same))
+			attach(i)
 			i++
 			continue
 		}
 		var ds, as []analysis.Line
+		first := i
 		for ; i < len(c.Lines) && c.Lines[i].Kind != ' '; i++ {
 			if c.Lines[i].Kind == '-' {
 				rowOf[i] = len(out) + len(ds)
@@ -104,6 +119,13 @@ func (m *Model) sideRows(c *analysis.Change) ([]string, []int) {
 			}
 			out = append(out, l+"│"+r)
 		}
+		for k := first; k < i; k++ {
+			attach(k)
+		}
 	}
-	return out, rowOf
+	if len(pl.elsewhere) > 0 {
+		out = append(out, "", dim.Render("    elsewhere in "+c.File))
+		out, owner = m.threadRows(out, owner, pl.elsewhere)
+	}
+	return codeView{out, owner, drafts, rowOf}
 }

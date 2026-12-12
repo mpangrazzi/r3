@@ -440,8 +440,7 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 		return codeView{rows: append(out, noiseSummary(c), "", dim.Render("press d for the full diff"))}
 	}
 	if m.side && m.w >= sideMinWidth {
-		rows, rowOf := m.sideRows(c)
-		return codeView{rows: rows, rowOf: rowOf}
+		return m.sideRows(c)
 	}
 	lo, hi := m.posOf(c.ID).line, m.posOf(c.ID).line
 	if m.rv.phase == selecting {
