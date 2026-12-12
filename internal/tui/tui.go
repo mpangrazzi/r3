@@ -56,13 +56,10 @@ type Model struct {
 	w, h   int
 	nav    nav
 	hl     map[string]string
-<<<<<<< HEAD
 	th     threadState
-=======
 	// screen and inbox: see inbox.go. inbox is nil when r3 opened a PR directly.
 	screen screen
 	inbox  *inboxState
->>>>>>> worktree-agent-ab6a632e3cf645be7
 	full   map[string]bool // Noise Change IDs whose full diff is shown
 }
 
@@ -128,15 +125,13 @@ func (m *Model) Init() tea.Cmd {
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-<<<<<<< HEAD
-	if cmd, ok := m.threadUpdate(msg); ok {
-		return m, cmd
-=======
 	if m.inbox != nil {
 		if cmd, ok := m.updateInbox(msg); ok {
 			return m, cmd
 		}
->>>>>>> worktree-agent-ab6a632e3cf645be7
+	}
+	if cmd, ok := m.threadUpdate(msg); ok {
+		return m, cmd
 	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
