@@ -1,0 +1,113 @@
+package tui_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mpangrazzi/r3/internal/apptest"
+)
+
+// sizes has three non-Noise Changes in two directories, plus a lockfile.
+var sizes = apptest.PR{
+	Number: 7,
+	Title:  "Add widget sizes",
+	Base: map[string]string{
+		"widget/size.go": "package widget\n\nfunc Small() int {\n\treturn 1\n}\n",
+		"api/api.go":     "package api\n",
+		"go.sum":         "x v1 h1:a\n",
+	},
+	Head: map[string]string{
+		"widget/size.go": "package widget\n\nfunc Small() int {\n\treturn 2\n}\n\nfunc Large() int {\n\treturn 99\n}\n",
+		"api/api.go":     "package api\n\nfunc Serve() {}\n",
+		"go.sum":         "x v1 h1:a\nx v2 h1:b\n",
+	},
+}
+
+var digestEntry = regexp.MustCompile(`(?m)^## (\S+) (\S+)$`)
+
+// changeIDs opens the PR once, with claude failing, and reads the Change IDs
+// r3 sent in the Overview digest, by symbol.
+func changeIDs(t *testing.T, h *apptest.Harness) map[string]string {
+	t.Helper()
+	h.Open("7", 120, 30)
+	calls := h.Calls("claude")
+	if len(calls) == 0 {
+		t.Fatal("no Overview run")
+	}
+	ids := map[string]string{}
+	for _, m := range digestEntry.FindAllStringSubmatch(prompt(calls[len(calls)-1]), -1) {
+		ids[m[2]] = m[1]
+	}
+	return ids
+}
+
+func prompt(c apptest.Call) string {
+	if i := slices.Index(c.Args, "-p"); i >= 0 && i+1 < len(c.Args) {
+		return c.Args[i+1]
+	}
+	return ""
+}
+
+func arg(c apptest.Call, flag string) string {
+	if i := slices.Index(c.Args, flag); i >= 0 && i+1 < len(c.Args) {
+		return c.Args[i+1]
+	}
+	return ""
+}
+
+// overviewReply is what claude prints for a successful Overview run.
+func overviewReply(goal string, themes ...map[string]any) apptest.Reply {
+	out, _ := json.Marshal(map[string]any{
+		"type": "result", "subtype": "success", "is_error": false, "result": "{}",
+		"structured_output": map[string]any{"goal": goal, "themes": themes},
+	})
+	return apptest.Reply{Args: []string{"-p"}, Stdout: string(out)}
+}
+
+func theme(title, why string, ids ...string) map[string]any {
+	return map[string]any{"title": title, "why": why, "change_ids": ids}
+}
+
+func TestOverviewRunsIsolatedInTheWorktreeAndFillsGoalAndThemes(t *testing.T) {
+	h := apptest.New(t, sizes)
+	ids := changeIDs(t, h)
+	h.Reply("claude", overviewReply("Let callers pick a widget size",
+		theme("Size API", "New public sizes", ids["Large"], ids["Small"]),
+		theme("Serving", "Exposes sizes", ids["Serve"])))
+
+	s := h.Open("7", 120, 30)
+
+	expect(t, s.Frame(), []string{"GOAL  Let callers pick a widget size", "▾ Size API  2", "▸ Serving  1", "▸ Noise  1", "New public sizes"}, []string{"▸ widget", "▸ api"})
+	calls := h.Calls("claude")
+	c := calls[len(calls)-1]
+	for _, flags := range [][]string{
+		{"--setting-sources", "user"}, {"--strict-mcp-config"}, {"--output-format", "json"},
+		{"--allowedTools", "Read,Grep,Glob"}, {"--model", "sonnet"},
+	} {
+		if i := slices.Index(c.Args, flags[0]); i < 0 || !slices.Equal(c.Args[i:min(i+len(flags), len(c.Args))], flags) {
+			t.Errorf("claude args lack %v: %q", flags, c.Args)
+		}
+	}
+	for _, banned := range []string{"Bash", "Edit", "Write", "acceptEdits"} {
+		if strings.Contains(strings.Join(c.Args[2:], " "), banned) {
+			t.Errorf("Overview run allows %s: %q", banned, c.Args)
+		}
+	}
+	var schema map[string]any
+	if err := json.Unmarshal([]byte(arg(c, "--json-schema")), &schema); err != nil || schema["required"] == nil {
+		t.Errorf("--json-schema is not the Overview schema: %q (%v)", arg(c, "--json-schema"), err)
+	}
+	cache, _ := os.UserCacheDir()
+	wt, _ := filepath.EvalSymlinks(filepath.Join(cache, "r3", "worktrees", "acme", "widgets", "7"))
+	if dir, _ := filepath.EvalSymlinks(c.Dir); dir != wt {
+		t.Errorf("claude ran in %q, want the PR worktree %q", c.Dir, wt)
+	}
+	if p := prompt(c); !strings.Contains(p, "Add widget sizes") || strings.Contains(p, "go.sum") {
+		t.Errorf("digest should carry the PR title and leave Noise out:\n%s", p)
+	}
+}

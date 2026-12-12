@@ -1,7 +1,8 @@
 // Command fake stands in for an external tool (gh, claude) in App-seam tests.
-// It is installed under the tool's name. Each run appends its args and stdin
-// to $R3_FAKE_DIR/<name>.calls and answers with the first canned reply in
-// $R3_FAKE_DIR/<name>.replies whose Args are a prefix of its own args.
+// It is installed under the tool's name. Each run appends its args, stdin and
+// working directory to $R3_FAKE_DIR/<name>.calls and answers with the first
+// canned reply in $R3_FAKE_DIR/<name>.replies whose Args are a prefix of its
+// own args.
 package main
 
 import (
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 )
 
 type reply struct {
@@ -18,11 +20,13 @@ type reply struct {
 	Stdout string
 	Stderr string
 	Code   int
+	Delay  time.Duration
 }
 
 type call struct {
 	Args  []string
 	Stdin string
+	Dir   string
 }
 
 func main() {
@@ -34,7 +38,8 @@ func main() {
 	if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice == 0 {
 		stdin, _ = io.ReadAll(os.Stdin)
 	}
-	line, _ := json.Marshal(call{Args: args, Stdin: string(stdin)})
+	wd, _ := os.Getwd()
+	line, _ := json.Marshal(call{Args: args, Stdin: string(stdin), Dir: wd})
 	f, err := os.OpenFile(filepath.Join(dir, name+".calls"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fake:", err)
@@ -49,6 +54,7 @@ func main() {
 	}
 	for _, r := range replies {
 		if len(r.Args) <= len(args) && slices.Equal(r.Args, args[:len(r.Args)]) {
+			time.Sleep(r.Delay)
 			fmt.Fprint(os.Stdout, r.Stdout)
 			fmt.Fprint(os.Stderr, r.Stderr)
 			os.Exit(r.Code)
