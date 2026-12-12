@@ -61,8 +61,8 @@ func TestNavigateThemesAndChangesByKeys(t *testing.T) {
 	expect(t, s.Frame(), []string{"▸ widget"}, []string{"│      size.go:3"})
 
 	gh := h.Calls("gh")
-	if len(gh) != 2 || !calledWith(gh, "auth", "status", "--hostname", "github.com") || !calledWith(gh, "api", "repos/acme/widgets/pulls/7") {
-		t.Errorf("want exactly the auth check and the PR metadata call, got %v", gh)
+	if len(gh) != 3 || !calledWith(gh, "auth", "status", "--hostname", "github.com") || !calledWith(gh, "api", "repos/acme/widgets/pulls/7") {
+		t.Errorf("want exactly the auth check, the PR metadata call and the thread fetch, got %v", gh)
 	}
 }
 

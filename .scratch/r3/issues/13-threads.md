@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] App-seam tests with a fake `gh`: threads render at the right lines; reply and resolve send the expected GraphQL mutations.
 - [ ] Threads on lines outside every Change render under the closest Change, in an "elsewhere" block.

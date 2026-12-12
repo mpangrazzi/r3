@@ -56,6 +56,7 @@ type Model struct {
 	w, h   int
 	nav    nav
 	hl     map[string]string
+	th     threadState
 }
 
 var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
@@ -98,7 +99,7 @@ type loadedMsg struct {
 
 func (m *Model) Init() tea.Cmd {
 	r, pr := m.repo, m.pr
-	return func() tea.Msg {
+	return tea.Batch(m.loadThreads(), func() tea.Msg {
 		wt, err := r.Checkout(pr.Number, pr.BaseRef)
 		if err != nil {
 			return loadedMsg{err: err}
@@ -109,10 +110,13 @@ func (m *Model) Init() tea.Cmd {
 		}
 		review, err := analysis.Analyze(diff)
 		return loadedMsg{review: review, err: err}
-	}
+	})
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if cmd, ok := m.threadUpdate(msg); ok {
+		return m, cmd
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
@@ -243,7 +247,8 @@ func (m *Model) render() string {
 				}
 				label = arrow + t.Title + dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs)))
 			} else {
-				label = "    " + m.review.Changes[t.ChangeIDs[r.change]].Symbol
+				c := m.review.Changes[t.ChangeIDs[r.change]]
+				label = "    " + c.Symbol + m.threadBadge(c)
 			}
 			left = append(left, cursor(i == cr && m.nav.focus != inCode, label))
 		}
@@ -279,6 +284,9 @@ func (m *Model) goalLine() string {
 }
 
 func (m *Model) status() string {
+	if s := m.threadStatus(); s != "" {
+		return s
+	}
 	return dim.Render(ansi.Truncate(" j/k move · l/enter in · h/esc out · q quit", m.w, "…"))
 }
 
@@ -296,6 +304,14 @@ func (m *Model) themeOverview(t analysis.Theme) []string {
 }
 
 func (m *Model) codeLines(c *analysis.Change) []string {
+	out, _ := m.codeRows(c)
+	return out
+}
+
+// codeRows is codeLines plus, for each row, the review thread it belongs to.
+func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread) {
+	var owner []*github.Thread
+	pl := m.place(c)
 	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind), ""}
 	num := func(n int) string {
 		if n == 0 {
@@ -303,7 +319,7 @@ func (m *Model) codeLines(c *analysis.Change) []string {
 		}
 		return fmt.Sprintf("%4d", n)
 	}
-	for _, l := range c.Lines {
+	for i, l := range c.Lines {
 		nums := dim.Render(num(l.Old) + " " + num(l.New))
 		code := m.highlight(c.File, l.Text)
 		switch l.Kind {
@@ -314,8 +330,16 @@ func (m *Model) codeLines(c *analysis.Change) []string {
 		default:
 			out = append(out, nums+"    "+code)
 		}
+		out, owner = m.threadRows(out, owner, pl.at[i])
 	}
-	return out
+	if len(pl.elsewhere) > 0 {
+		out = append(out, "", dim.Render("    elsewhere in "+c.File))
+		out, owner = m.threadRows(out, owner, pl.elsewhere)
+	}
+	for len(owner) < len(out) {
+		owner = append(owner, nil)
+	}
+	return out, owner
 }
 
 // highlight colours one line of code. Tabs become spaces so that every cell

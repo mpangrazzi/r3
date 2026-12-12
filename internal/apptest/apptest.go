@@ -155,6 +155,7 @@ func New(t testing.TB, pr PR) *Harness {
 		"head": map[string]any{"ref": "feature", "sha": headSHA},
 	})
 	h.Reply("gh", Reply{Args: []string{"auth", "status"}})
+	h.Reply("gh", Reply{Args: []string{"api", "graphql"}, Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`})
 	h.Reply("gh", Reply{Args: []string{"api", fmt.Sprintf("repos/%s/%s/pulls/%d", Owner, Repo, pr.Number)}, Stdout: string(meta)})
 	return h
 }

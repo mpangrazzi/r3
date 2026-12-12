@@ -72,6 +72,7 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 func gh(args ...string) ([]byte, error) {
 	out, err := exec.Command("gh", args...).Output()
 	if err != nil {
+		args = args[:min(len(args), 2)] // a GraphQL query would drown the message
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			return nil, fmt.Errorf("gh %s: %s", strings.Join(args, " "), strings.TrimSpace(string(ee.Stderr)))
