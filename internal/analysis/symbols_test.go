@@ -210,8 +210,8 @@ func sprintf(format string, a ...string) string {
 
 func TestModifiedLinesCarryTheChangedWords(t *testing.T) {
 	r := analyze(t,
-		map[string]string{"w.go": "package w\n\nfunc W() int {\n\treturn width * 2\n}\n"},
-		map[string]string{"w.go": "package w\n\nfunc W() int {\n\treturn height * 2 // tall\n}\n"})
+		map[string]string{"w.go": "package w\n\nfunc W() int {\n\treturn width * 2\n\tpanic(1)\n}\n"},
+		map[string]string{"w.go": "package w\n\nfunc W() int {\n\treturn height * 2 // tall\n\tos.Exit(2)\n}\n"})
 	var got []string
 	for _, c := range r.Changes {
 		for _, l := range c.Lines {

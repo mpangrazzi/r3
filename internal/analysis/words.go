@@ -5,7 +5,10 @@ import "regexp"
 // Span is a byte range [Start, End) of a Line's Text.
 type Span struct{ Start, End int }
 
-var wordRe = regexp.MustCompile(`\w+|\s+|[^\w\s]`)
+var (
+	wordRe = regexp.MustCompile(`\w+|\s+|[^\w\s]`)
+	isWord = regexp.MustCompile(`^\w`)
+)
 
 // markWords sets Words on each deleted line paired with an added one: within
 // a hunk, the i-th line of a run of deletions pairs with the i-th line of
@@ -30,8 +33,9 @@ func markWords(ls []Line) {
 }
 
 // wordDiff returns the spans of del and add that are not in their longest
-// common subsequence of words. Lines with nothing in common get no spans:
-// highlighting all of both says nothing the line colour doesn't.
+// common subsequence of tokens. Lines with no word in common (only spaces
+// or punctuation) get no spans: highlighting all of both says nothing the
+// line colour doesn't.
 func wordDiff(del, add string) (dw, aw []Span) {
 	a, b := wordRe.FindAllStringIndex(del, -1), wordRe.FindAllStringIndex(add, -1)
 	// ponytail: O(n·m) LCS per line pair; skip very long (minified) lines rather than diff them.
@@ -52,9 +56,6 @@ func wordDiff(del, add string) (dw, aw []Span) {
 			}
 		}
 	}
-	if lcs[0][0] == 0 {
-		return nil, nil
-	}
 	mark := func(spans []Span, t []int) []Span {
 		if n := len(spans); n > 0 && spans[n-1].End == t[0] {
 			spans[n-1].End = t[1]
@@ -62,10 +63,11 @@ func wordDiff(del, add string) (dw, aw []Span) {
 		}
 		return append(spans, Span{t[0], t[1]})
 	}
-	i, j := 0, 0
+	i, j, common := 0, 0, false
 	for i < len(a) || j < len(b) {
 		switch {
 		case i < len(a) && j < len(b) && word(del, a[i]) == word(add, b[j]):
+			common = common || isWord.MatchString(word(del, a[i]))
 			i, j = i+1, j+1
 		case j == len(b) || i < len(a) && lcs[i+1][j] >= lcs[i][j+1]:
 			dw = mark(dw, a[i])
@@ -74,6 +76,9 @@ func wordDiff(del, add string) (dw, aw []Span) {
 			aw = mark(aw, b[j])
 			j++
 		}
+	}
+	if !common {
+		return nil, nil
 	}
 	return dw, aw
 }
