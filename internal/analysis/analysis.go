@@ -36,7 +36,11 @@ type Change struct {
 	File   string
 	Kind   string // added | modified | deleted | renamed
 	Noise  string // category (lockfile, generated, …) when the Change is Noise, else ""
-	Lines  []Line
+	// Public is set when an edit touches the signature of an exported symbol.
+	Public bool
+	// Risk names the sensitive area the Change touches (see riskRules), or "".
+	Risk  string
+	Lines []Line
 }
 
 type Theme struct {
@@ -120,6 +124,8 @@ func Analyze(diff string, in Input) (*Review, error) {
 	}
 	sort.Slice(r.Themes, func(i, j int) bool { return r.Themes[i].Title < r.Themes[j].Title })
 	applyNoise(r, in)
+	applyRisk(r)
+	Order(r)
 	return r, nil
 }
 

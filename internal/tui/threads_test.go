@@ -26,7 +26,7 @@ func threads(nodes ...string) apptest.Reply {
 // inSizeGo opens the PR and enters widget/size.go's code pane.
 func inSizeGo(h *apptest.Harness) *apptest.Screen {
 	s := h.Open("7", 120, 40)
-	s.Keys("j", "j", "l", "j", "l")
+	s.Keys("l", "l")
 	return s
 }
 

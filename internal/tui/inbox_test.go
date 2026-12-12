@@ -73,10 +73,10 @@ func TestInboxEnterOpensReviewAndQReturns(t *testing.T) {
 	s.Settle()
 
 	s.Keys("enter")
-	expect(t, s.Frame(), []string{"#7 Add widget sizes", "README.md:1"}, []string{"Requested from you"})
+	expect(t, s.Frame(), []string{"#7 Add widget sizes", "Large"}, []string{"Requested from you"})
 
 	s.Keys("q")
-	expect(t, s.Frame(), []string{"Requested from you  1"}, []string{"README.md:1"})
+	expect(t, s.Frame(), []string{"Requested from you  1"}, []string{"Large"})
 }
 
 func TestInboxPrunesClosedPRsAndKeepsOpenOnesAndState(t *testing.T) {
