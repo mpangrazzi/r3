@@ -81,7 +81,7 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		if msg.String() != "r" && msg.String() != "R" {
 			return nil, false
 		}
-		t := m.threadAtScroll()
+		t := m.cursorAt().thread
 		if t == nil {
 			return nil, true
 		}
@@ -95,18 +95,6 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// threadAtScroll is the thread the top line of the code pane is in, or the
-// one directly under that line.
-func (m *Model) threadAtScroll() *github.Thread {
-	_, owner, _ := m.codeRows(m.change())
-	for _, i := range []int{m.nav.scroll, m.nav.scroll + 1} {
-		if i < len(owner) && owner[i] != nil {
-			return owner[i]
-		}
-	}
-	return nil
-}
-
 // threadStatus replaces the status line while there is something to say.
 func (m *Model) threadStatus() string {
 	th := &m.th
@@ -114,7 +102,7 @@ func (m *Model) threadStatus() string {
 	switch {
 	case th.reply.on:
 		s = " reply · enter send · esc cancel"
-	case m.nav.focus == inCode && m.review != nil && m.threadAtScroll() != nil:
+	case m.nav.focus == inCode && m.review != nil && m.cursorAt().thread != nil:
 		s = " r reply · R resolve/unresolve · h out"
 	}
 	if th.err != nil {

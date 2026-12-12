@@ -80,21 +80,9 @@ func numOn(l analysis.Line, side string) int {
 	return l.New
 }
 
-// lineAtScroll is the index of the first diff line at or below the top row of
-// the code pane: the line `c` and `v` act on.
-func (m *Model) lineAtScroll() int {
-	_, _, rowOf := m.codeRows(m.change())
-	for i, r := range rowOf {
-		if r >= m.nav.scroll {
-			return i
-		}
-	}
-	return len(rowOf) - 1
-}
-
 // selection is the inclusive line range being selected.
 func (m *Model) selection() (lo, hi int) {
-	cur := m.lineAtScroll()
+	cur := m.cursorAt().line
 	return min(m.rv.anchor, cur), max(m.rv.anchor, cur)
 }
 
@@ -132,19 +120,18 @@ func (m *Model) draftsAt(c *analysis.Change, i int) (idx []int) {
 
 // draftRows are the rows shown under line i of c: its drafts, and the editor
 // when a new comment is being composed there.
-func (m *Model) draftRows(c *analysis.Change, i int) []string {
-	var out []string
+func (m *Model) draftRows(c *analysis.Change, i int) (out []string, idx []int) {
 	for _, k := range m.draftsAt(c, i) {
 		if m.rv.phase == composing && m.rv.edit == k {
 			continue
 		}
-		out = append(out, draftLine(m.rv.draft.Comments[k]))
+		out, idx = append(out, draftLine(m.rv.draft.Comments[k])), append(idx, k)
 	}
 	if m.rv.phase == composing && m.rv.edit < 0 && m.rv.target.Path == c.File &&
 		numOn(c.Lines[i], m.rv.target.Side) == m.rv.target.Line {
-		out = append(out, dim.Render("      ✎ ")+m.rv.in.view())
+		out, idx = append(out, dim.Render("      ✎ ")+m.rv.in.view()), append(idx, -1)
 	}
-	return out
+	return
 }
 
 func draftLine(d DraftComment) string {
@@ -242,9 +229,10 @@ func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 	case rv.phase == selecting && k == "esc":
 		rv.phase = reading
 	case rv.phase == reading && k == "v":
-		rv.anchor, rv.phase = m.lineAtScroll(), selecting
+		rv.anchor, rv.phase = m.cursorAt().line, selecting
 	case k == "c":
-		lo, hi := m.lineAtScroll(), m.lineAtScroll()
+		line := m.cursorAt().line
+		lo, hi := line, line
 		if rv.phase == selecting {
 			lo, hi = m.selection()
 		}
