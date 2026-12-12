@@ -117,6 +117,43 @@ func TestSplitLayoutFillsTheTerminalExactly(t *testing.T) {
 	}
 }
 
+func TestOpensAPRByURL(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("https://github.com/acme/widgets/pull/7", 100, 30)
+	expect(t, s.Frame(), []string{"#7 Add widget sizes", "README.md:1"}, nil)
+}
+
+func TestRefusesToOpen(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(h *apptest.Harness) (dir, arg string)
+		want  string
+	}{
+		{"outside a clone", func(h *apptest.Harness) (string, string) { return t.TempDir(), "7" }, "not inside a git clone"},
+		{"a PR of another repo", func(h *apptest.Harness) (string, string) {
+			return h.Clone, "https://github.com/other/thing/pull/7"
+		}, "other/thing"},
+		{"without git", func(h *apptest.Harness) (string, string) { h.Remove("git"); return h.Clone, "7" }, "git is not installed. Fix: "},
+		{"without gh", func(h *apptest.Harness) (string, string) { h.Remove("gh"); return h.Clone, "7" }, "gh is not installed. Fix: "},
+		{"with gh logged out", func(h *apptest.Harness) (string, string) {
+			h.Reply("gh", apptest.Reply{Args: []string{"auth", "status"}, Code: 1, Stderr: "You are not logged into any GitHub hosts."})
+			return h.Clone, "7"
+		}, "Fix: gh auth login"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := apptest.New(t, widgets)
+			dir, arg := tc.setup(h)
+			_, err := h.StartIn(dir, arg, 100, 30)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("want an error containing %q, got %v", tc.want, err)
+			}
+			if calledWith(h.Calls("gh"), "api", "repos/acme/widgets/pulls/7") {
+				t.Error("fetched PR metadata despite refusing to open")
+			}
+		})
+	}
+}
+
 func checkSize(t *testing.T, name, frame string, w, h int) {
 	t.Helper()
 	lines := strings.Split(frame, "\n")
