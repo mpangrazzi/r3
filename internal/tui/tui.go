@@ -335,11 +335,7 @@ func (m *Model) render() string {
 			t := m.review.Themes[r.theme]
 			var label string
 			if r.change < 0 {
-				arrow := "▸ "
-				if m.nav.open[r.theme] {
-					arrow = "▾ "
-				}
-				label = arrow + t.Title + dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs))) + riskMark(m.review.Risky(t), "risk") + m.themeOver(t) + m.progressTag(t.ChangeIDs)
+				label = m.themeLabel(r.theme, lw-4)
 			} else {
 				c := m.review.Changes[t.ChangeIDs[r.change]]
 				label = "    " + c.Symbol + riskMark(c.Risk != "", "") + m.threadBadge(c) + overBadge(c) + m.reviewedTag(c.ID)
@@ -424,12 +420,11 @@ func (m *Model) themeOverview(t analysis.Theme) []string {
 		out = append(out, dim.Render(t.Why))
 	}
 	out = append(out, "")
+	if t.Noise {
+		return append(out, m.noiseFiles(t)...)
+	}
 	for _, id := range t.ChangeIDs {
 		c := m.review.Changes[id]
-		if t.Noise {
-			out = append(out, noiseSummary(c))
-			continue
-		}
 		out = append(out, c.Symbol, "    "+dim.Render(c.File+" · "+c.Kind))
 	}
 	return out
