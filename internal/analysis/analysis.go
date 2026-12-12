@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/bluekeyes/go-gitdiff/gitdiff"
 )
@@ -20,11 +22,15 @@ type Line struct {
 	// line does not exist on that side.
 	Old, New int
 	Text     string
+	// Words are the spans of Text that differ from the line it replaced, or
+	// that replaced it; set only on paired deleted and added lines.
+	Words []Span
 }
 
 type Change struct {
-	// ID is a content hash of the file and the added and deleted lines, so it
-	// survives line moves and changes when the content does (ADR 0005).
+	// ID is a content hash of the file, symbol and the added and deleted
+	// lines, so it survives line moves and changes when the content does
+	// (ADR 0005).
 	ID     string
 	Symbol string
 	File   string
@@ -45,10 +51,30 @@ type Review struct {
 	Changes map[string]*Change
 }
 
-// Analyze builds a Review from a git patch. For now each diff hunk is a
-// Change and each directory a Theme; a file with no hunks (binary, mode-only,
-// pure rename) is one Change with no lines, so that nothing goes unlisted.
-func Analyze(diff string, in ...Input) (*Review, error) {
+// Side is one side of the PR: its base or its head.
+type Side int
+
+const (
+	Base Side = iota
+	Head
+)
+
+// Input is the repo data Analyze cannot read itself (it is pure).
+type Input struct {
+	// Attributes is the head's root .gitattributes.
+	Attributes string
+	// Heads maps a file to the first lines of its head blob.
+	Heads map[string]string
+	// Blob returns a file's content on one side, or nil if it is unavailable.
+	// A nil Blob makes every hunk a Change, without parsing anything.
+	Blob func(side Side, path string) []byte
+}
+
+// Analyze builds a Review from a git patch. Each Change is a symbol the diff
+// touches, or a hunk where none encloses the edit, and each directory is a
+// Theme. A file with no hunks (binary, mode-only, pure rename) is one Change
+// with no lines, so that nothing goes unlisted. Files are parsed in parallel.
+func Analyze(diff string, in Input) (*Review, error) {
 	files, _, err := gitdiff.Parse(strings.NewReader(diff))
 	if err != nil {
 		return nil, fmt.Errorf("parsing diff: %w", err)
@@ -56,7 +82,11 @@ func Analyze(diff string, in ...Input) (*Review, error) {
 	r := &Review{Changes: map[string]*Change{}}
 	byDir := map[string]*Theme{}
 	add := func(c *Change) {
-		c.ID = uniqueID(r.Changes, c)
+		// Identical content elsewhere in the same file gets a numeric suffix,
+		// so that both Changes stay listed.
+		for i, base := 2, c.ID; r.Changes[c.ID] != nil; i++ {
+			c.ID = fmt.Sprintf("%s-%d", base, i)
+		}
 		r.Changes[c.ID] = c
 		dir := path.Dir(c.File)
 		if dir == "." {
@@ -69,39 +99,27 @@ func Analyze(diff string, in ...Input) (*Review, error) {
 		}
 		t.ChangeIDs = append(t.ChangeIDs, c.ID)
 	}
-	for _, f := range files {
-		file, kind := f.NewName, "modified"
-		switch {
-		case f.IsNew:
-			kind = "added"
-		case f.IsDelete:
-			file, kind = f.OldName, "deleted"
-		case f.IsRename:
-			kind = "renamed"
-		}
-		if len(f.TextFragments) == 0 {
-			add(&Change{Symbol: path.Base(file), File: file, Kind: kind})
-			continue
-		}
-		for _, frag := range f.TextFragments {
-			start := frag.NewPosition
-			if f.IsDelete {
-				start = frag.OldPosition
-			}
-			sym := fmt.Sprintf("%s:%d", path.Base(file), start)
-			if frag.Comment != "" {
-				sym += " " + frag.Comment
-			}
-			add(&Change{Symbol: sym, File: file, Kind: kind, Lines: lines(frag)})
+	perFile := make([][]*Change, len(files))
+	var wg sync.WaitGroup
+	workers := make(chan struct{}, runtime.GOMAXPROCS(0))
+	for i, f := range files {
+		wg.Go(func() {
+			workers <- struct{}{}
+			perFile[i] = fileChanges(f, in.Blob)
+			<-workers
+		})
+	}
+	wg.Wait()
+	for _, cs := range perFile {
+		for _, c := range cs {
+			add(c)
 		}
 	}
 	for _, t := range byDir {
 		r.Themes = append(r.Themes, *t)
 	}
 	sort.Slice(r.Themes, func(i, j int) bool { return r.Themes[i].Title < r.Themes[j].Title })
-	if len(in) > 0 {
-		applyNoise(r, in[0])
-	}
+	applyNoise(r, in)
 	return r, nil
 }
 
@@ -122,22 +140,19 @@ func lines(frag *gitdiff.TextFragment) []Line {
 			o, n = o+1, n+1
 		}
 	}
+	markWords(out)
 	return out
 }
 
-// uniqueID hashes c's content; identical content elsewhere in the same file
-// gets a numeric suffix so both Changes stay listed.
-func uniqueID(seen map[string]*Change, c *Change) string {
+// contentID hashes the file, kind, identity (a symbol name, or "" for a hunk)
+// and edited lines of c. Line numbers are left out, so the ID survives moves.
+func contentID(c *Change, identity string) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00", c.File, c.Kind)
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00", c.File, c.Kind, identity)
 	for _, l := range c.Lines {
 		if l.Kind != ' ' {
 			fmt.Fprintf(h, "%c%s\n", l.Kind, l.Text)
 		}
 	}
-	id := hex.EncodeToString(h.Sum(nil))[:16]
-	for i, base := 2, id; seen[id] != nil; i++ {
-		id = fmt.Sprintf("%s-%d", base, i)
-	}
-	return id
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }

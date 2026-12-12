@@ -5,14 +5,6 @@ import (
 	"strings"
 )
 
-// Input is the repo data Analyze cannot read itself (it is pure).
-type Input struct {
-	// Attributes is the head's root .gitattributes.
-	Attributes string
-	// Heads maps a file to the first lines of its head blob.
-	Heads map[string]string
-}
-
 // lockfiles are matched on the base name.
 var lockfiles = map[string]bool{
 	"go.sum": true, "package-lock.json": true, "npm-shrinkwrap.json": true, "pnpm-lock.yaml": true,
