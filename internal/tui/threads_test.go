@@ -60,7 +60,7 @@ func TestReplySendsMutationAndRefetches(t *testing.T) {
 	h := apptest.New(t, widgets)
 	h.Reply("gh", threads(node("T1", "widget/size.go", "RIGHT", 8, false, false, "why 99?")))
 	s := inSizeGo(h)
-	s.Keys("j", "j", "j", "j", "j", "j", "j") // down to the thread
+	s.Keys("j", "j", "j", "j") // down to the thread
 	before := len(h.Calls("gh"))
 
 	s.Keys("r", "b", "q", " ", "o", "k")
@@ -83,7 +83,7 @@ func TestResolveAndUnresolveSendMutations(t *testing.T) {
 	h := apptest.New(t, widgets)
 	h.Reply("gh", threads(node("T1", "widget/size.go", "RIGHT", 8, false, false, "why 99?")))
 	s := inSizeGo(h)
-	s.Keys("j", "j", "j", "j", "j", "j", "j")
+	s.Keys("j", "j", "j", "j")
 	before := len(h.Calls("gh"))
 
 	h.Reply("gh", threads(node("T1", "widget/size.go", "RIGHT", 8, true, false, "why 99?")))
@@ -107,7 +107,7 @@ func TestFailedReplyShowsErrorAndKeepsText(t *testing.T) {
 	h := apptest.New(t, widgets)
 	h.Reply("gh", threads(node("T1", "widget/size.go", "RIGHT", 8, false, false, "why 99?")))
 	s := inSizeGo(h)
-	s.Keys("j", "j", "j", "j", "j", "j", "j")
+	s.Keys("j", "j", "j", "j")
 	h.Reply("gh", apptest.Reply{Args: []string{"api", "graphql", "-f", "threadId=T1"}, Code: 1, Stderr: "Resource not accessible"})
 
 	s.Keys("r", "h", "i", "enter")
