@@ -34,6 +34,7 @@ const (
 
 const instructions = `You are helping a code reviewer read a GitHub pull request in r3, a terminal review tool.
 r3 has split the PR into Changes: one per modified function, method or type, or one per diff hunk where no symbol applies.
+Each Change lists its file, kind and size, its signals (complexity, length, nesting and parameter counts before→after, against the language linter's threshold) and the start of its diff.
 Your job is the PR's overview:
 - goal: one sentence saying what the PR is trying to achieve, in your own words, not the author's title.
 - themes: about six groups of Changes that serve one purpose, which may cross files. Order them by how much reviewer attention they need, most first. Give each a short title and a one-line why: why it needs the reviewer's attention.
@@ -92,6 +93,17 @@ func entry(c *analysis.Change) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n## %s %s\n%s · %s · +%d -%d\n", c.ID, c.Symbol, c.File, c.Kind, add, del)
+	if len(c.Signals) > 0 {
+		sigs := make([]string, len(c.Signals))
+		for i, s := range c.Signals {
+			judge := "limit"
+			if s.Over() {
+				judge = "over"
+			}
+			sigs[i] = fmt.Sprintf("%s %d→%d (%s %d)", s.Metric, s.Before, s.After, judge, s.Threshold)
+		}
+		fmt.Fprintf(&b, "signals: %s\n", strings.Join(sigs, ", "))
+	}
 	for i, l := range c.Lines {
 		if i == diffLines {
 			fmt.Fprintf(&b, "[%d more lines]\n", len(c.Lines)-i)
