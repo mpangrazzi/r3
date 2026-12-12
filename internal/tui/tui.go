@@ -56,6 +56,9 @@ type Model struct {
 	w, h   int
 	nav    nav
 	hl     map[string]string
+	// screen and inbox: see inbox.go. inbox is nil when r3 opened a PR directly.
+	screen screen
+	inbox  *inboxState
 }
 
 var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
@@ -97,6 +100,9 @@ type loadedMsg struct {
 }
 
 func (m *Model) Init() tea.Cmd {
+	if m.screen == inboxScreen {
+		return m.initInbox()
+	}
 	r, pr := m.repo, m.pr
 	return func() tea.Msg {
 		wt, err := r.Checkout(pr.Number, pr.BaseRef)
@@ -113,6 +119,11 @@ func (m *Model) Init() tea.Cmd {
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.inbox != nil {
+		if cmd, ok := m.updateInbox(msg); ok {
+			return m, cmd
+		}
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
@@ -121,6 +132,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "q", "ctrl+c":
+			if m.inbox != nil && msg.String() == "q" {
+				m.screen = inboxScreen
+				return m, nil
+			}
 			return m, tea.Quit
 		}
 		if m.review == nil || len(m.review.Themes) == 0 {
@@ -219,6 +234,9 @@ func (m *Model) View() tea.View {
 func (m *Model) render() string {
 	if m.w == 0 {
 		return ""
+	}
+	if m.screen == inboxScreen {
+		return m.inboxView()
 	}
 	lw := clamp(m.w*36/100, 30, 56)
 	bodyH := m.h - 3
