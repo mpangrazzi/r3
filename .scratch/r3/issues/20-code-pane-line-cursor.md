@@ -4,7 +4,7 @@
 
 **Blocked by:** 14, 19
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] App-seam test: moving the cursor 5 lines down and pressing `c` creates a Draft Comment on that line, not the top row.
 - [ ] A range made with `v` plus `j/k` starts and ends exactly at the cursor positions.

@@ -54,6 +54,9 @@ type Harness struct {
 	fakes string
 	tools string
 	git   string
+	// origin, src and n: the fixture's remote, its working tree and PR number.
+	origin, src string
+	n           int
 }
 
 var (
@@ -125,6 +128,7 @@ func New(t testing.TB, pr PR) *Harness {
 
 	origin := filepath.Join(root, Owner, Repo+".git")
 	src := filepath.Join(root, "src")
+	h.origin, h.src, h.n = origin, src, pr.Number
 	h.Git(root, "init", "-q", "--bare", "-b", "main", origin)
 	h.Git(root, "init", "-q", "-b", "main", src)
 	writeTree(t, src, pr.Base)
@@ -160,6 +164,16 @@ func New(t testing.TB, pr PR) *Harness {
 	h.Reply("gh", Reply{Args: []string{"api", "graphql"}, Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`})
 	h.Reply("gh", Reply{Args: []string{"api", fmt.Sprintf("repos/%s/%s/pulls/%d", Owner, Repo, pr.Number)}, Stdout: string(meta)})
 	return h
+}
+
+// MoveHead force-pushes refs/pull/N/head to a new commit that applies files
+// (as in PR.Head) on top of the previous head, as an Author's push would.
+func (h *Harness) MoveHead(files map[string]string) {
+	h.t.Helper()
+	writeTree(h.t, h.src, files)
+	h.Git(h.src, "add", "-A")
+	h.Git(h.src, "commit", "-q", "--allow-empty", "-m", "push")
+	h.Git(h.src, "push", "-q", "-f", h.origin, fmt.Sprintf("HEAD:refs/pull/%d/head", h.n))
 }
 
 // Reply registers a canned answer for a fake tool. The newest matching reply wins.

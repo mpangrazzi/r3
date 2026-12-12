@@ -28,6 +28,7 @@ var (
 	accent  = lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Bold(true)
 	addSty  = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
 	delSty  = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
+	warn    = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
 	goalTag = lipgloss.NewStyle().Background(lipgloss.Color("212")).Foreground(lipgloss.Color("0")).Bold(true)
 )
 
@@ -40,11 +41,10 @@ const (
 )
 
 // nav is all navigation state. change is meaningful only when focus is
-// onChange or inCode; scroll only when inCode.
+// onChange or inCode. The code-pane cursor lives in Model.pos: see cursor.go.
 type nav struct {
 	focus         focus
 	theme, change int
-	scroll        int
 	open          map[int]bool
 }
 
@@ -73,7 +73,9 @@ type Model struct {
 	expand map[string]int // Change ID -> 0 hunk, 1 context lines, 2 whole file
 	note   string         // one-off status message
 	wt     repo.Worktree
-	vis    [2]int // code rows highlighted lazily: first, last
+	rd     reviewedState   // Reviewed marks: see reviewed.go
+	vis    [2]int          // code rows highlighted lazily: first, last
+	pos    map[string]*pos // code-pane cursor per Change ID
 }
 
 var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
@@ -222,11 +224,18 @@ type row struct{ theme, change int }
 func (m *Model) rows() []row {
 	var rs []row
 	for ti, t := range m.review.Themes {
+		var cs []row
+		for ci, id := range t.ChangeIDs {
+			if !m.hidden(id) {
+				cs = append(cs, row{ti, ci})
+			}
+		}
+		if len(cs) == 0 && len(t.ChangeIDs) > 0 {
+			continue // the filter left the Theme empty
+		}
 		rs = append(rs, row{ti, -1})
 		if m.nav.open[ti] {
-			for ci := range t.ChangeIDs {
-				rs = append(rs, row{ti, ci})
-			}
+			rs = append(rs, cs...)
 		}
 	}
 	return rs
@@ -242,7 +251,7 @@ func (m *Model) cursorRow(rs []row) int {
 
 func (m *Model) move(d int) {
 	if m.nav.focus == inCode {
-		m.nav.scroll = clamp(m.nav.scroll+d, 0, len(m.codeLines(m.change()))-1)
+		m.moveCursor(d)
 		return
 	}
 	rs := m.rows()
@@ -264,7 +273,7 @@ func (m *Model) in() {
 			m.nav.focus, m.nav.change = onChange, 0
 		}
 	case onChange:
-		m.nav.focus, m.nav.scroll = inCode, 0
+		m.nav.focus = inCode
 	}
 }
 
@@ -323,10 +332,10 @@ func (m *Model) render() string {
 				if m.nav.open[r.theme] {
 					arrow = "▾ "
 				}
-				label = arrow + t.Title + dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs))) + m.themeOver(t)
+				label = arrow + t.Title + dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs))) + riskMark(m.review.Risky(t), "risk") + m.themeOver(t) + m.progressTag(t.ChangeIDs)
 			} else {
 				c := m.review.Changes[t.ChangeIDs[r.change]]
-				label = "    " + c.Symbol + m.threadBadge(c) + overBadge(c)
+				label = "    " + c.Symbol + riskMark(c.Risk != "", "") + m.threadBadge(c) + overBadge(c) + m.reviewedTag(c.ID)
 			}
 			left = append(left, cursor(i == cr && m.nav.focus != inCode, label))
 		}
@@ -334,13 +343,17 @@ func (m *Model) render() string {
 		if m.nav.focus == onTheme {
 			right = m.themeOverview(m.review.Themes[m.nav.theme])
 		} else {
+			c := m.change()
 			m.vis = [2]int{0, bodyH}
+			v := m.codeRows(c)
 			if m.nav.focus == inCode {
-				m.vis = [2]int{m.nav.scroll, m.nav.scroll + bodyH}
-			}
-			right = m.codeLines(m.change())
-			if m.nav.focus == inCode {
-				right = right[m.nav.scroll:]
+				p := m.posOf(c.ID)
+				if m.follow(v, p, bodyH-2) {
+					v = m.codeRows(c) // rows near the new window are highlighted now
+				}
+				right = m.markCursor(v, m.cursorIn(v, p))[p.top:]
+			} else {
+				right = v.rows
 			}
 		}
 	}
@@ -357,7 +370,7 @@ func (m *Model) render() string {
 
 func (m *Model) header() string {
 	return ansi.Truncate(bold.Render(fmt.Sprintf(" #%d %s ", m.pr.Number, m.pr.Title))+
-		dim.Render(fmt.Sprintf(" @%s · +%d -%d · %d files", m.pr.Author, m.pr.Additions, m.pr.Deletions, m.pr.Files)), m.w, "…")
+		dim.Render(fmt.Sprintf(" @%s · +%d -%d · %d files", m.pr.Author, m.pr.Additions, m.pr.Deletions, m.pr.Files))+m.headerProgress(), m.w, "…")
 }
 
 func (m *Model) goalLine() string {
@@ -408,24 +421,22 @@ func (m *Model) themeOverview(t analysis.Theme) []string {
 	return out
 }
 
-func (m *Model) codeLines(c *analysis.Change) []string {
-	out, _, _ := m.codeRows(c)
-	return out
-}
-
-// codeRows is codeLines plus, for each row, the review thread it belongs to,
-// and the row each diff line starts at.
-func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread, []int) {
+// codeRows renders the code pane of c.
+func (m *Model) codeRows(c *analysis.Change) codeView {
 	var owner []*github.Thread
-	var rowOf []int
-	cur := -1 // first line at or below the top row of the pane
+	var drafts, rowOf []int
 	pl := m.place(c)
-	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind), signalBadges(c, true)}
+	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind) + riskMark(c.Risk != "", c.Risk), signalBadges(c, true)}
 	if c.Noise != "" && !m.full[c.ID] {
-		return append(out, noiseSummary(c), "", dim.Render("press d for the full diff")), nil, nil
+		return codeView{rows: append(out, noiseSummary(c), "", dim.Render("press d for the full diff"))}
 	}
 	if m.side && m.w >= sideMinWidth {
-		return m.sideRows(c), nil, nil
+		rows, rowOf := m.sideRows(c)
+		return codeView{rows: rows, rowOf: rowOf}
+	}
+	lo, hi := m.posOf(c.ID).line, m.posOf(c.ID).line
+	if m.rv.phase == selecting {
+		lo, hi = min(m.rv.anchor, lo), max(m.rv.anchor, hi)
 	}
 	before, after := m.context(c)
 	for _, l := range before {
@@ -442,10 +453,7 @@ func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread, []int)
 	}
 	for i, l := range c.Lines {
 		nums := dim.Render(num(l.Old) + " " + num(l.New))
-		if cur < 0 && len(out) >= m.nav.scroll {
-			cur = i
-		}
-		if m.rv.phase == selecting && (cur < 0 && i >= m.rv.anchor || cur >= 0 && (i == cur || i <= m.rv.anchor)) {
+		if m.rv.phase == selecting && i >= lo && i <= hi {
 			nums = accent.Render(num(l.Old) + " " + num(l.New)) // inside the visual selection
 		}
 		rowOf = append(rowOf, len(out))
@@ -459,7 +467,11 @@ func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread, []int)
 			out = append(out, nums+"    "+code)
 		}
 		out, owner = m.threadRows(out, owner, pl.at[i])
-		out = append(out, m.draftRows(c, i)...)
+		rows, ks := m.draftRows(c, i)
+		for len(drafts) < len(out) {
+			drafts = append(drafts, -1)
+		}
+		out, drafts = append(out, rows...), append(drafts, ks...)
 	}
 	for _, l := range after {
 		out = append(out, m.ctxRow(c, l, len(out)))
@@ -468,10 +480,7 @@ func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread, []int)
 		out = append(out, "", dim.Render("    elsewhere in "+c.File))
 		out, owner = m.threadRows(out, owner, pl.elsewhere)
 	}
-	for len(owner) < len(out) {
-		owner = append(owner, nil)
-	}
-	return out, owner, rowOf
+	return codeView{out, owner, drafts, rowOf}
 }
 
 // highlight colours one line of code. Tabs become spaces so that every cell

@@ -49,13 +49,13 @@ func TestNavigateThemesAndChangesByKeys(t *testing.T) {
 	h := apptest.New(t, widgets)
 	s := h.Open("7", 100, 30)
 
-	expect(t, s.Frame(), []string{"▾ (root)", "README.md:1", "▸ widget"}, []string{"size.go"})
+	expect(t, s.Frame(), []string{"▾ widget", "Large", "▸ (root)"}, []string{"README.md:1"})
 
-	s.Keys("j", "j", "l", "j", "l")
+	s.Keys("l", "l")
 	expect(t, s.Frame(), []string{"▾ widget", "Large", "▌+ func Large() int {", "▌+     return 99", "widget/size.go · added"}, nil)
 
 	s.Keys("j", "j")
-	expect(t, s.Frame(), []string{"│      Large", "▌+ func Large() int {"}, []string{"││Large", "▶"})
+	expect(t, s.Frame(), []string{"│      Large", "▌+ func Large() int {", "▶"}, nil)
 
 	s.Keys("h", "h", "h")
 	expect(t, s.Frame(), []string{"▸ widget"}, []string{"│      Large"})
@@ -120,7 +120,7 @@ func TestSplitLayoutFillsTheTerminalExactly(t *testing.T) {
 func TestOpensAPRByURL(t *testing.T) {
 	h := apptest.New(t, widgets)
 	s := h.Open("https://github.com/acme/widgets/pull/7", 100, 30)
-	expect(t, s.Frame(), []string{"#7 Add widget sizes", "README.md:1"}, nil)
+	expect(t, s.Frame(), []string{"#7 Add widget sizes", "Large"}, nil)
 }
 
 func TestRefusesToOpen(t *testing.T) {
@@ -197,7 +197,7 @@ func TestNoiseIsLastCollapsedWithSummaryAndFullDiffOnOneKey(t *testing.T) {
 	})
 	s := h.Open("8", 100, 30)
 
-	expect(t, s.Frame(), []string{"▸ a", "▸ Noise  2"}, nil)
+	expect(t, s.Frame(), []string{"▾ a", "▸ Noise  2"}, nil)
 
 	s.Keys("j", "j", "j", "l")
 	expect(t, s.Frame(), []string{"▾ Noise", "go.sum · lockfile · modified +1 -0", "gen.txt · generated · modified +1 -1"}, []string{"▌+ new"})

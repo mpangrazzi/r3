@@ -39,6 +39,10 @@ func keyTable() []keyDef {
 		{"+", "expand", "expand the Change: surrounding lines, whole file, back", (*Model).expandChange},
 		{"s", "side-by-side", "toggle side-by-side diff (needs 160+ columns)", (*Model).toggleSide},
 		{"o", "open in editor", "open the current line in $EDITOR in the PR worktree", (*Model).openEditor},
+		{"x", "mark reviewed", "toggle the Reviewed mark of the Change", (*Model).toggleReviewed},
+		{"n", "next unreviewed", "next unreviewed Change (n/N step search hits while a search is kept)", (*Model).nextUnreviewed},
+		{"N", "previous unreviewed", "previous unreviewed Change", (*Model).prevUnreviewed},
+		{"u", "new since my last review", "show only unreviewed Changes", (*Model).toggleNewOnly},
 		{"/", "search", "search symbols, paths and diff text; n/N next/prev, esc back", (*Model).startSearch},
 		{":", "palette", "command palette", func(m *Model) tea.Cmd { m.ov, m.q = paletteOverlay, input{on: true}; m.sel = 0; return nil }},
 		{"?", "help", "this help; on a Change with a Signal over its threshold, explains the Signal", func(m *Model) tea.Cmd {
@@ -63,7 +67,7 @@ type search struct {
 	kept  bool // enter pressed: n/N and esc belong to the search
 }
 
-type hit struct{ theme, change, scroll int }
+type hit struct{ theme, change, line int }
 
 type editorDoneMsg struct{ err error }
 
@@ -222,16 +226,15 @@ func (m *Model) findHits(q string) []hit {
 	return hs
 }
 
-// jump moves to a hit: scroll < 0 selects the Change, else its diff line.
+// jump moves to a hit: line < 0 selects the Change, else its diff line.
 func (m *Model) jump(h hit) {
 	m.nav.open[h.theme] = true
 	m.nav.theme, m.nav.change = h.theme, h.change
-	m.nav.focus, m.nav.scroll = onChange, 0
-	if h.scroll >= 0 {
-		m.nav.focus, m.nav.scroll = inCode, h.scroll+2 // side-by-side has no rowOf
-		if _, _, rowOf := m.codeRows(m.change()); h.scroll < len(rowOf) {
-			m.nav.scroll = rowOf[h.scroll]
-		}
+	m.nav.focus = onChange
+	if h.line >= 0 {
+		m.nav.focus = inCode
+		p := m.posOf(m.change().ID)
+		p.line, p.sub = h.line, 0
 	}
 }
 
@@ -263,15 +266,9 @@ func (m *Model) openEditor() tea.Cmd {
 		return nil
 	}
 	c := m.change()
-	line := 0
-	from := 0
-	if _, _, rowOf := m.codeRows(c); m.nav.focus == inCode {
-		for i, r := range rowOf {
-			if r >= m.nav.scroll {
-				from = i
-				break
-			}
-		}
+	line, from := 0, 0
+	if m.nav.focus == inCode {
+		from = max(0, m.cursorAt().line)
 	}
 	for _, l := range append(c.Lines[from:], c.Lines[:from]...) {
 		if l.New > 0 {
