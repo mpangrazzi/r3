@@ -145,3 +145,23 @@ func TestReviewIsInteractiveWhileTheOverviewRunsAndKeepsTheCursorOnItsChange(t *
 	s.Keys("j")
 	expect(t, s.Frame(), []string{"▶     Small"}, nil)
 }
+
+func TestOverviewIsAPartitionOfTheChanges(t *testing.T) {
+	h := apptest.New(t, sizes)
+	ids := changeIDs(t, h)
+	h.Reply("claude", overviewReply("Sizes",
+		theme("Size API", "New public sizes", ids["Large"], "deadbeefdeadbeef", ids["Large"]),
+		theme("Tweaks", "Changed defaults", ids["Large"], ids["Small"]),
+		theme("Ghosts", "Only unknown IDs", "0000000000000000")))
+
+	s := h.Open("7", 120, 30)
+
+	f := s.Frame()
+	expect(t, f, []string{"▾ Size API  1", "▸ Tweaks  1", "▸ Other  1"}, []string{"Ghosts", "deadbeef"})
+	order := []int{strings.Index(f, "Size API"), strings.Index(f, "Tweaks"), strings.Index(f, "Other"), strings.Index(f, "Noise  1")}
+	if !slices.IsSorted(order) || order[0] < 0 {
+		t.Errorf("want Size API, Tweaks, Other, then Noise: %v\n%s", order, f)
+	}
+	s.Keys("j", "j", "j", "l") // open Other
+	expect(t, s.Frame(), []string{"▾ Other  1", "      Serve"}, nil)
+}
