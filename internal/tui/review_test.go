@@ -1,0 +1,137 @@
+package tui_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mpangrazzi/r3/internal/apptest"
+)
+
+func typeText(s *apptest.Screen, text string) {
+	for _, r := range text {
+		s.Keys(string(r))
+	}
+}
+
+// reviewCalls are the gh calls that touch /reviews.
+func reviewCalls(h *apptest.Harness) (out []apptest.Call) {
+	for _, c := range h.Calls("gh") {
+		if len(c.Args) > 1 && strings.Contains(c.Args[1], "/reviews") {
+			out = append(out, c)
+		}
+	}
+	return
+}
+
+func draftFile(h *apptest.Harness) string {
+	return filepath.Join(h.Home, "Library", "Application Support", "r3", "drafts", "acme", "widgets", "7.json")
+}
+
+func stdinJSON(t *testing.T, c apptest.Call) map[string]any {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(c.Stdin), &m); err != nil {
+		t.Fatalf("stdin %q: %v", c.Stdin, err)
+	}
+	return m
+}
+
+// twoDrafts writes a single-line comment and a three-line range comment.
+func twoDrafts(s *apptest.Screen) {
+	s.Keys("j", "j", "j") // header rows scroll away, top row is "func Large"
+	s.Keys("c")
+	typeText(s, "one")
+	s.Keys("enter")
+	s.Keys("v", "j", "j", "c")
+	typeText(s, "range")
+	s.Keys("enter")
+}
+
+func TestDraftsSubmitAsOneReview(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews", "-X", "POST"}, Stdout: `{"id":55}`})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews/55/events"}})
+	s := inSizeGo(h)
+	twoDrafts(s)
+	expect(t, s.Frame(), []string{"✎ draft: range"}, nil)
+
+	s.Keys("P")
+	expect(t, s.Frame(), []string{"Pending review · 2 Draft Comments", "one", "range"}, nil)
+	s.Keys("s", "a", "enter")
+
+	calls := reviewCalls(h)
+	if len(calls) != 2 {
+		t.Fatalf("want create + submit, got %v", calls)
+	}
+	create := stdinJSON(t, calls[0])
+	if _, has := create["event"]; has {
+		t.Errorf("pending review must not carry an event: %v", create)
+	}
+	cs := create["comments"].([]any)
+	if len(cs) != 2 {
+		t.Fatalf("comments: %v", cs)
+	}
+	one, rng := cs[0].(map[string]any), cs[1].(map[string]any)
+	if one["path"] != "widget/size.go" || one["side"] != "RIGHT" || one["body"] != "one" || one["start_line"] != nil {
+		t.Errorf("single-line comment: %v", one)
+	}
+	if rng["body"] != "range" || rng["start_line"].(float64) >= rng["line"].(float64) || rng["start_side"] != "RIGHT" {
+		t.Errorf("range comment: %v", rng)
+	}
+	if strings.Join(calls[1].Args[:2], " ") != "api repos/acme/widgets/pulls/7/reviews/55/events" {
+		t.Errorf("submit call: %v", calls[1].Args)
+	}
+	if sub := stdinJSON(t, calls[1]); sub["event"] != "APPROVE" {
+		t.Errorf("submit body: %v", sub)
+	}
+	if _, err := os.Stat(draftFile(h)); err == nil {
+		t.Error("drafts were not cleared after a successful submit")
+	}
+	expect(t, s.Frame(), []string{"Review submitted"}, []string{"✎ draft"})
+}
+
+func TestDraftsSurviveARestartAndAFailedSubmit(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews"}, Stderr: "boom", Code: 1})
+	s := inSizeGo(h)
+	twoDrafts(s)
+
+	s2 := inSizeGo(h) // a fresh process reads the same State root
+	expect(t, s2.Frame(), []string{"✎ draft: range"}, nil)
+
+	s2.Keys("P", "s", "c")
+	typeText(s2, "ok")
+	s2.Keys("enter")
+	expect(t, s2.Frame(), []string{"boom", "Pending review · 2 Draft Comments"}, nil)
+	if _, err := os.Stat(draftFile(h)); err != nil {
+		t.Errorf("drafts lost after a failed submit: %v", err)
+	}
+}
+
+func TestVerdictNeedsASummaryExceptApprove(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := inSizeGo(h)
+	twoDrafts(s)
+	s.Keys("P", "s", "r", "enter")
+	expect(t, s.Frame(), []string{"requires a summary"}, nil)
+	if n := len(reviewCalls(h)); n != 0 {
+		t.Errorf("sent %d review calls without a summary", n)
+	}
+}
+
+func TestPendingScreenEditsAndDeletes(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := inSizeGo(h)
+	twoDrafts(s)
+	s.Keys("P", "e", "!", "enter")
+	expect(t, s.Frame(), []string{"one!"}, nil)
+	s.Keys("x")
+	f := s.Frame()
+	expect(t, f, []string{"1 Draft Comments", "range"}, []string{"one!"})
+	b, _ := os.ReadFile(draftFile(h))
+	if strings.Contains(string(b), "one!") || !strings.Contains(string(b), "range") {
+		t.Errorf("file not updated: %s", b)
+	}
+}

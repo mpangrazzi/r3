@@ -46,6 +46,8 @@ graph LR
   03[03 Spike: suggestion placement] --> 16[16 Edit delivery]
   15 --> 16
   06 --> 18[18 Large-PR perf]
+  14 --> 20[20 Code-pane cursor]
+  19 --> 20
   08 --> 18
 ```
 

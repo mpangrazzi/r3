@@ -1,0 +1,177 @@
+package tui_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mpangrazzi/r3/internal/apptest"
+)
+
+// inLarge opens the PR and enters the code of widget/size.go's Change.
+func inLarge(h *apptest.Harness, w int) *apptest.Screen {
+	s := h.Open("7", w, 40)
+	s.Keys("j", "j", "l", "j", "l")
+	return s
+}
+
+func TestHelpListsEveryKeyAtBothWidths(t *testing.T) {
+	for _, w := range []int{100, 180} {
+		s := apptest.New(t, widgets)
+		f := func() string { return "" }
+		_ = f
+		sc := s.Open("7", w, 40)
+		sc.Keys("?")
+		fr := sc.Frame()
+		checkSize(t, "help", fr, w, 40)
+		expect(t, fr, []string{"Keys", "side-by-side", "open the current line in $EDITOR", "search symbols", "command palette", "expand"}, []string{"Add widget sizes\n"})
+		sc.Keys("esc")
+		expect(t, sc.Frame(), []string{"▸ widget"}, []string{"Keys"})
+	}
+}
+
+func TestPaletteFuzzyRunsACommand(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("7", 100, 30)
+	s.Keys(":")
+	expect(t, s.Frame(), []string{": ▏", "search", "help"}, nil)
+	s.Keys("h", "l")
+	f := s.Frame()
+	expect(t, f, []string{"help"}, []string{"side-by-side"})
+	s.Keys("enter")
+	expect(t, s.Frame(), []string{"Keys"}, nil)
+}
+
+func TestSideBySideNeedsWidth(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := inLarge(h, 100)
+	s.Keys("s")
+	expect(t, s.Frame(), []string{"side-by-side needs 160+ columns; this terminal has 100"}, []string{"│ ▌"})
+
+	h = apptest.New(t, widgets)
+	s = inLarge(h, 180)
+	s.Keys("s")
+	f := s.Frame()
+	checkSize(t, "side", f, 180, 40)
+	if !strings.Contains(f, "│") || strings.Contains(f, "▌+") {
+		t.Errorf("not side by side:\n%s", f)
+	}
+	s.Keys("s")
+	expect(t, s.Frame(), []string{"▌+     return 99"}, nil)
+}
+
+func TestSearchFindsSymbolPathAndDiffTextAndEscReturns(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("7", 120, 30)
+	before := s.Frame()
+	for _, c := range []struct{ q, want string }{
+		{"large", "▌+ func Large() int {"}, // symbol/diff text
+		{"README", "README.md · modified"}, // path
+		{"now with", "▌+ Now with sizes."}, // diff text
+	} {
+		s.Keys("/")
+		for _, r := range c.q {
+			s.Keys(string(r))
+		}
+		expect(t, s.Frame(), []string{"/" + c.q + "▏", c.want}, nil)
+		s.Keys("esc")
+		if s.Frame() != before {
+			t.Errorf("esc after %q did not restore the prior position:\n%s", c.q, s.Frame())
+		}
+	}
+}
+
+func TestSearchNStepsThroughMatches(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("7", 120, 30)
+	s.Keys("/", "i", "z", "e", "enter")
+	expect(t, s.Frame(), []string{"1/", "n/N next/prev"}, nil)
+	expect(t, s.Frame(), []string{"Now with sizes."}, nil)
+	s.Keys("n")
+	expect(t, s.Frame(), []string{"2/2", "widget/size.go · added"}, nil)
+	s.Keys("N")
+	expect(t, s.Frame(), []string{"1/2", "Now with sizes."}, nil)
+}
+
+func fakeEditor(t *testing.T) (log string) {
+	dir := t.TempDir()
+	log = filepath.Join(dir, "log")
+	script := fmt.Sprintf("#!/bin/sh\necho \"$PWD $@\" > %s\n", log)
+	if err := os.WriteFile(filepath.Join(dir, "fakeed"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("EDITOR", "fakeed -w")
+	return log
+}
+
+func TestOOpensEditorAtWorktreeFileAndLineAndTUIResumes(t *testing.T) {
+	h := apptest.New(t, widgets)
+	log := fakeEditor(t)
+	s := inLarge(h, 120)
+	s.Keys("o")
+	got, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal("editor did not run:", err)
+	}
+	cache, _ := os.UserCacheDir()
+	wt := filepath.Join(cache, "r3", "worktrees", "acme", "widgets", "7")
+	if want := wt + " -w +6 widget/size.go\n"; string(got) != want {
+		t.Errorf("editor ran as %q, want %q", got, want)
+	}
+	s.Keys("j", "j", "j")
+	s.Keys("o")
+	got, _ = os.ReadFile(log)
+	if !strings.Contains(string(got), " +7 ") {
+		t.Errorf("o in code did not use the line under the cursor: %q", got)
+	}
+	expect(t, s.Frame(), []string{"▌+ func Large() int {"}, nil)
+}
+
+func TestOWithoutEditorSaysSo(t *testing.T) {
+	h := apptest.New(t, widgets)
+	t.Setenv("EDITOR", "")
+	s := inLarge(h, 120)
+	s.Keys("o")
+	expect(t, s.Frame(), []string{"set $EDITOR"}, nil)
+}
+
+func TestExpandReadsWorktreeFileAndIsFastOnBigFiles(t *testing.T) {
+	var base, head strings.Builder
+	for i := 1; i <= 5000; i++ {
+		fmt.Fprintf(&base, "line %d\n", i)
+		if i == 2500 {
+			head.WriteString("line changed 2500\n")
+		} else {
+			fmt.Fprintf(&head, "line %d\n", i)
+		}
+	}
+	pr := widgets
+	pr.Base = map[string]string{"big.txt": base.String()}
+	pr.Head = map[string]string{"big.txt": head.String()}
+	h := apptest.New(t, pr)
+	s := h.Open("7", 120, 40)
+	s.Keys("j", "l")
+	expect(t, s.Frame(), []string{"line changed 2500"}, []string{"line 2490"})
+	s.Keys("+")
+	expect(t, s.Frame(), []string{"line 2490", "line changed 2500"}, []string{"line 2400"})
+	start := time.Now()
+	s.Keys("+")
+	f := s.Frame()
+	if d := time.Since(start); d > 10*time.Millisecond {
+		t.Errorf("expanding a 5000-line file took %v", d)
+	} else {
+		t.Logf("expand took %v", d)
+	}
+	expect(t, f, []string{"whole file"}, nil)
+	s.Keys("l")
+	for range 4000 {
+		s.Keys("j")
+		break
+	}
+	s.Keys("+")
+	expect(t, s.Frame(), []string{"hunk only"}, nil)
+}

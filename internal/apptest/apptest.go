@@ -9,9 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"unsafe"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -287,11 +289,32 @@ func (s *Screen) Step() bool {
 		case tea.BatchMsg:
 			s.pending = append(s.pending, msg...)
 		default:
+			if e, ok := runExec(msg); ok {
+				s.send(e)
+				continue
+			}
 			s.send(msg)
 			return true
 		}
 	}
 	return false
+}
+
+// runExec runs what tea.Exec scheduled (Bubble Tea keeps its message type
+// private, hence reflection) and returns the callback's message.
+func runExec(msg tea.Msg) (tea.Msg, bool) {
+	v := reflect.ValueOf(msg)
+	if v.Kind() != reflect.Struct || v.Type().Name() != "execMsg" {
+		return nil, false
+	}
+	field := func(i int) any {
+		f := reflect.New(v.Type()).Elem()
+		f.Set(v)
+		f = f.Field(i)
+		return reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Interface()
+	}
+	err := field(0).(tea.ExecCommand).Run()
+	return field(1).(tea.ExecCallback)(err), true
 }
 
 // Keys presses each key in turn ("j", "enter", "esc", ...) and settles the

@@ -4,7 +4,7 @@
 
 **Blocked by:** 13
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] App-seam test: 2 Draft Comments (one single-line, one multi-line) → exactly one review creation with the correct `line`/`start_line`/`side` values, then one submit call.
 - [ ] Killing r3 mid-review and reopening shows the unsent Draft Comments.

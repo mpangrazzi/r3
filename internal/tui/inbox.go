@@ -146,6 +146,7 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 			return nil, true
 		}
 		m.pr, m.review, m.err, m.screen = msg.pr, nil, nil, reviewScreen
+		m.th, m.full = threadState{}, map[string]bool{}
 		m.nav = nav{open: map[int]bool{0: true}}
 		return m.Init(), true
 	case tea.KeyPressMsg:

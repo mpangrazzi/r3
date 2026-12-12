@@ -57,12 +57,23 @@ type Model struct {
 	nav    nav
 	hl     map[string]string
 	th     threadState
+	rv     reviewState // Draft Comments and submit: see review.go
 	// screen and inbox: see inbox.go. inbox is nil when r3 opened a PR directly.
 	screen screen
 	inbox  *inboxState
 	full   map[string]bool // Noise Change IDs whose full diff is shown
 	// parsing is true while review holds hunks and symbols are being parsed.
 	parsing bool
+	// view extras: see keys.go and view.go.
+	ov     overlay
+	q      input // the palette's query
+	sel    int   // palette selection
+	sr     search
+	side   bool
+	expand map[string]int // Change ID -> 0 hunk, 1 context lines, 2 whole file
+	note   string         // one-off status message
+	wt     repo.Worktree
+	vis    [2]int // code rows highlighted lazily: first, last
 }
 
 var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
@@ -95,7 +106,7 @@ func Open(dir, arg string) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Model{repo: r, pr: pr, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, full: map[string]bool{}}, nil
+	return &Model{repo: r, pr: pr, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, full: map[string]bool{}, expand: map[string]int{}}, nil
 }
 
 // loadedMsg carries the hunk-level Review, shown at once, and symbols, the
@@ -104,6 +115,7 @@ type loadedMsg struct {
 	review  *analysis.Review
 	symbols tea.Cmd
 	err     error
+	wt      repo.Worktree
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -134,7 +146,7 @@ func (m *Model) Init() tea.Cmd {
 			}
 			return r.Blob(wt.Head, path)
 		}
-		return loadedMsg{review: hunks, symbols: func() tea.Msg {
+		return loadedMsg{review: hunks, wt: wt, symbols: func() tea.Msg {
 			review, _ := analysis.Analyze(diff, in) // the diff already parsed once
 			return symbolsMsg{hunks: hunks, review: review}
 		}}
@@ -147,6 +159,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 	}
+	if k, ok := msg.(tea.KeyPressMsg); ok && m.ov != noOverlay {
+		if cmd, ok := m.viewKey(k); ok {
+			return m, cmd
+		}
+	}
+	if cmd, ok := m.reviewUpdate(msg); ok {
+		return m, cmd
+	}
 	if cmd, ok := m.threadUpdate(msg); ok {
 		return m, cmd
 	}
@@ -154,11 +174,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 	case loadedMsg:
-		m.review, m.err, m.parsing = msg.review, msg.err, msg.symbols != nil
+		m.review, m.err, m.wt, m.parsing = msg.review, msg.err, msg.wt, msg.symbols != nil
 		return m, msg.symbols
 	case symbolsMsg:
 		m.symbolsLoaded(msg)
+	case editorDoneMsg:
+		if msg.err != nil {
+			m.note = "editor: " + msg.err.Error()
+		}
 	case tea.KeyPressMsg:
+		if cmd, ok := m.viewKey(msg); ok {
+			return m, cmd
+		}
 		switch msg.String() {
 		case "q", "ctrl+c":
 			if m.inbox != nil && msg.String() == "q" {
@@ -272,7 +299,10 @@ func (m *Model) render() string {
 	if m.screen == inboxScreen {
 		return m.inboxView()
 	}
-	lw := clamp(m.w*36/100, 30, 56)
+	if m.rv.phase >= reviewing || m.rv.phase == composing && m.rv.edit >= 0 {
+		return m.reviewView()
+	}
+	lw := m.leftW()
 	bodyH := m.h - 3
 	var left, right []string
 	switch {
@@ -304,11 +334,18 @@ func (m *Model) render() string {
 		if m.nav.focus == onTheme {
 			right = m.themeOverview(m.review.Themes[m.nav.theme])
 		} else {
+			m.vis = [2]int{0, bodyH}
+			if m.nav.focus == inCode {
+				m.vis = [2]int{m.nav.scroll, m.nav.scroll + bodyH}
+			}
 			right = m.codeLines(m.change())
 			if m.nav.focus == inCode {
 				right = right[m.nav.scroll:]
 			}
 		}
+	}
+	if m.ov == helpOverlay || m.ov == paletteOverlay {
+		return lipgloss.JoinVertical(lipgloss.Left, m.header(), m.goalLine(), m.overlayView(bodyH), m.status())
 	}
 	return lipgloss.JoinVertical(lipgloss.Left,
 		m.header(), m.goalLine(),
@@ -332,10 +369,22 @@ func (m *Model) goalLine() string {
 }
 
 func (m *Model) status() string {
+	if s := m.searchStatus(); s != "" {
+		return s
+	}
+	if m.note != "" {
+		return dim.Render(ansi.Truncate(" "+m.note, m.w, "…"))
+	}
+	if s := m.reviewStatus(); s != "" {
+		return s
+	}
 	if s := m.threadStatus(); s != "" {
 		return s
 	}
 	keys := " j/k move · l/enter in · h/esc out · d full diff of Noise · q quit"
+	if m.nav.focus == inCode {
+		keys = fmt.Sprintf(" c comment · v select range · P pending review (%d) · h out", len(m.rv.draft.Comments))
+	}
 	if m.parsing {
 		keys += " · parsing symbols…"
 	}
@@ -360,17 +409,30 @@ func (m *Model) themeOverview(t analysis.Theme) []string {
 }
 
 func (m *Model) codeLines(c *analysis.Change) []string {
-	out, _ := m.codeRows(c)
+	out, _, _ := m.codeRows(c)
 	return out
 }
 
-// codeRows is codeLines plus, for each row, the review thread it belongs to.
-func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread) {
+// codeRows is codeLines plus, for each row, the review thread it belongs to,
+// and the row each diff line starts at.
+func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread, []int) {
 	var owner []*github.Thread
+	var rowOf []int
+	cur := -1 // first line at or below the top row of the pane
 	pl := m.place(c)
 	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind), ""}
 	if c.Noise != "" && !m.full[c.ID] {
-		return append(out, noiseSummary(c), "", dim.Render("press d for the full diff")), nil
+		return append(out, noiseSummary(c), "", dim.Render("press d for the full diff")), nil, nil
+	}
+	if m.side && m.w >= sideMinWidth {
+		return m.sideRows(c), nil, nil
+	}
+	before, after := m.context(c)
+	for _, l := range before {
+		out = append(out, m.ctxRow(c, l, len(out)))
+	}
+	if len(before) > 0 {
+		owner = append(owner, make([]*github.Thread, len(out)-len(owner))...)
 	}
 	num := func(n int) string {
 		if n == 0 {
@@ -380,6 +442,13 @@ func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread) {
 	}
 	for i, l := range c.Lines {
 		nums := dim.Render(num(l.Old) + " " + num(l.New))
+		if cur < 0 && len(out) >= m.nav.scroll {
+			cur = i
+		}
+		if m.rv.phase == selecting && (cur < 0 && i >= m.rv.anchor || cur >= 0 && (i == cur || i <= m.rv.anchor)) {
+			nums = accent.Render(num(l.Old) + " " + num(l.New)) // inside the visual selection
+		}
+		rowOf = append(rowOf, len(out))
 		code := m.highlightLine(c.File, l)
 		switch l.Kind {
 		case '+':
@@ -390,6 +459,10 @@ func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread) {
 			out = append(out, nums+"    "+code)
 		}
 		out, owner = m.threadRows(out, owner, pl.at[i])
+		out = append(out, m.draftRows(c, i)...)
+	}
+	for _, l := range after {
+		out = append(out, m.ctxRow(c, l, len(out)))
 	}
 	if len(pl.elsewhere) > 0 {
 		out = append(out, "", dim.Render("    elsewhere in "+c.File))
@@ -398,7 +471,7 @@ func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread) {
 	for len(owner) < len(out) {
 		owner = append(owner, nil)
 	}
-	return out, owner
+	return out, owner, rowOf
 }
 
 // highlight colours one line of code. Tabs become spaces so that every cell
