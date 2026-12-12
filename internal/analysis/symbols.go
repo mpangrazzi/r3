@@ -31,6 +31,8 @@ type grammar struct {
 	// exported says whether a symbol is public API in this language. name is
 	// qualified by its parents; nested says it has any.
 	exported func(n *sitter.Node, name string, nested bool) bool
+	// metrics is the registry for the language's functions.
+	metrics []Metric
 }
 
 var (
@@ -49,11 +51,11 @@ var (
 	})
 	jsDoc = []string{"//", "/*", "*", "@"}
 
-	golang     = &grammar{sitter.NewLanguage(tsgo.Language()), map[string]namer{"function_declaration": byName, "method_declaration": goMethod, "type_spec": byName}, []string{"//"}, goExported}
-	python     = &grammar{sitter.NewLanguage(tspy.Language()), map[string]namer{"function_definition": byName, "class_definition": byName}, []string{"#", "@"}, pyExported}
-	javascript = &grammar{sitter.NewLanguage(tsjs.Language()), jsSymbols, jsDoc, jsExported}
-	typescript = &grammar{sitter.NewLanguage(tsts.LanguageTypescript()), tsSymbols, jsDoc, jsExported}
-	tsx        = &grammar{sitter.NewLanguage(tsts.LanguageTSX()), tsSymbols, jsDoc, jsExported}
+	golang     = &grammar{sitter.NewLanguage(tsgo.Language()), map[string]namer{"function_declaration": byName, "method_declaration": goMethod, "type_spec": byName}, []string{"//"}, goExported, goMetrics}
+	python     = &grammar{sitter.NewLanguage(tspy.Language()), map[string]namer{"function_definition": byName, "class_definition": byName}, []string{"#", "@"}, pyExported, pyMetrics}
+	javascript = &grammar{sitter.NewLanguage(tsjs.Language()), jsSymbols, jsDoc, jsExported, jsMetrics}
+	typescript = &grammar{sitter.NewLanguage(tsts.LanguageTypescript()), tsSymbols, jsDoc, jsExported, jsMetrics}
+	tsx        = &grammar{sitter.NewLanguage(tsts.LanguageTSX()), tsSymbols, jsDoc, jsExported, jsMetrics}
 
 	// grammars is keyed by file extension.
 	grammars = map[string]*grammar{
@@ -140,6 +142,8 @@ type symbol struct {
 	// decl..sigEnd are the lines of its signature: up to where the body starts,
 	// or all of it for a symbol without a body (a type).
 	decl, sigEnd int
+	// measures are the metrics of a function, computed while its tree is open.
+	measures map[string]int
 }
 
 // symbols are in pre-order, so the last one containing a line is the
@@ -167,13 +171,15 @@ func (ss symbols) sigLine(name string, line int) bool {
 	return false
 }
 
-func (ss symbols) has(name string) bool {
-	for _, s := range ss {
-		if s.name == name {
-			return true
+func (ss symbols) has(name string) bool { return ss.find(name) != nil }
+
+func (ss symbols) find(name string) *symbol {
+	for i := range ss {
+		if ss[i].name == name {
+			return &ss[i]
 		}
 	}
-	return false
+	return nil
 }
 
 // parseSymbols lists the symbols of src, the content of file. Nested
@@ -212,6 +218,9 @@ func parseSymbols(file string, src []byte) symbols {
 					sym.sigEnd = int(b.StartPosition().Row) + 1
 				}
 				sym.exported = g.exported(n, s, parent != "")
+				if mf := funcNode(n); mf != nil {
+					sym.measures = g.measure(mf, src)
+				}
 				out = append(out, sym)
 				parent = s
 			}
@@ -346,6 +355,9 @@ func fileChanges(f *gitdiff.File, blob func(Side, string) []byte) []*Change {
 			key = "" // a hunk's position is not part of its identity
 		}
 		c.ID = contentID(c, key)
+		if hunkName[key] == "" {
+			c.Signals = changeSignals(file, c.Kind, base.find(key), head.find(key))
+		}
 	}
 	return out
 }

@@ -74,7 +74,7 @@ func (m *Model) sideRows(c *analysis.Change) ([]string, []int) {
 	same := func(s ...string) string { return strings.Join(s, "") }
 	del := func(s ...string) string { return delSty.Render(strings.Join(s, "")) }
 	add := func(s ...string) string { return addSty.Render(strings.Join(s, "")) }
-	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind), ""}
+	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind), signalBadges(c, true)}
 	rowOf := make([]int, len(c.Lines))
 	for i := 0; i < len(c.Lines); {
 		if c.Lines[i].Kind == ' ' {
