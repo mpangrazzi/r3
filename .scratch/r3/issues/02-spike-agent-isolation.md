@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done (docs/research/2026-12-12-agent-isolation-spike.md)
 
 - [ ] A reproducible script (kept in the findings doc) plants the hook and MCP server and runs every job shape.
 - [ ] The findings state, per flag combination, whether hooks or MCP fired. If anything fires, ADR 0003 is updated with a working combination before ticket 09 starts.
