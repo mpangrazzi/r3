@@ -29,13 +29,13 @@ func signalText(s analysis.Signal) string {
 	return t
 }
 
-// signalBadges renders c's Signals: the over ones prominently, the rest dim
+// signalBadges renders c's Signals: the ones the PR raised prominently, the rest dim
 // and only when all is set (the code pane header).
 func signalBadges(c *analysis.Change, all bool) string {
 	var parts []string
 	for _, s := range c.Signals {
 		switch {
-		case s.Over():
+		case s.Raised():
 			parts = append(parts, overSty.Render(signalText(s)))
 		case all:
 			parts = append(parts, dim.Render(signalText(s)))
@@ -44,7 +44,7 @@ func signalBadges(c *analysis.Change, all bool) string {
 	return strings.Join(parts, " ")
 }
 
-// overBadge is the tree's suffix for a Change: its over-threshold Signals.
+// overBadge is the tree's suffix for a Change: the Signals the PR raised over threshold.
 func overBadge(c *analysis.Change) string {
 	if b := signalBadges(c, false); b != "" {
 		return "  " + b
@@ -52,13 +52,13 @@ func overBadge(c *analysis.Change) string {
 	return ""
 }
 
-// themeOver is the tree's suffix for a Theme: how many Signals are over.
+// themeOver is the tree's suffix for a Theme: how many Signals the PR raised over threshold.
 func (m *Model) themeOver(t analysis.Theme) string {
 	n := 0
 	if !t.Noise {
 		for _, id := range t.ChangeIDs {
 			for _, s := range m.review.Changes[id].Signals {
-				if s.Over() {
+				if s.Raised() {
 					n++
 				}
 			}
@@ -109,7 +109,7 @@ func (m *Model) onSignals() bool {
 		return false
 	}
 	for _, s := range m.change().Signals {
-		if s.Over() {
+		if s.Raised() {
 			return true
 		}
 	}

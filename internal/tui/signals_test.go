@@ -55,3 +55,19 @@ func TestQuestionMarkOnABadgeExplainsTheRegistryRow(t *testing.T) {
 	s.Keys("j", ":", "s", "i", "g", "enter")
 	expect(t, s.Frame(), []string{"Signals of Calm", "gocyclo"}, nil)
 }
+
+func TestAlreadyOverSignalsTheReviewerDidNotCauseStayQuiet(t *testing.T) {
+	// Busy is over before and after; the PR only edits a literal in it.
+	h := apptest.New(t, apptest.PR{
+		Number: 8, Title: "Literal",
+		Base: map[string]string{"p/p.go": busy(6)},
+		Head: map[string]string{"p/p.go": strings.Replace(busy(6), "return 0", "return -1", 1)},
+	})
+	s := h.Open("8", 160, 40)
+	expect(t, s.Frame(), []string{"▾ p"}, []string{"over"})
+	s.Keys("j")
+	f := s.Frame()
+	expect(t, f, nil, []string{"Busy  cogn"})
+	// the header still shows them, dim, with the threshold mark
+	expect(t, f, []string{"cogn 21→21▲15"}, nil)
+}
