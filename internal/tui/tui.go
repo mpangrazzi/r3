@@ -328,7 +328,7 @@ func (m *Model) codeRows(c *analysis.Change) ([]string, []*github.Thread) {
 	pl := m.place(c)
 	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind), ""}
 	if c.Noise != "" && !m.full[c.ID] {
-		return append(out, noiseSummary(c), "", dim.Render("press d for the full diff"))
+		return append(out, noiseSummary(c), "", dim.Render("press d for the full diff")), nil
 	}
 	num := func(n int) string {
 		if n == 0 {
