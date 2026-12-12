@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -156,12 +157,11 @@ func (m *Model) rows() []row {
 }
 
 func (m *Model) cursorRow(rs []row) int {
-	for i, r := range rs {
-		if r.theme == m.nav.theme && (r.change < 0) == (m.nav.focus == onTheme) && (r.change < 0 || r.change == m.nav.change) {
-			return i
-		}
+	at := row{m.nav.theme, -1}
+	if m.nav.focus != onTheme {
+		at.change = m.nav.change
 	}
-	return 0
+	return max(0, slices.Index(rs, at))
 }
 
 func (m *Model) move(d int) {
@@ -354,6 +354,9 @@ func wrap(s string, w int) []string {
 
 // window keeps the cursor row visible in a pane h rows tall.
 func window(lines []string, cursor, h int) []string {
+	if h < 1 {
+		return nil
+	}
 	if cursor >= h {
 		return lines[cursor-h+1:]
 	}
