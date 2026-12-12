@@ -78,12 +78,16 @@ func TestOverviewRunsIsolatedInTheWorktreeAndFillsGoalAndThemes(t *testing.T) {
 	h := apptest.New(t, sizes)
 	ids := changeIDs(t, h)
 	h.Reply("claude", overviewReply("Let callers pick a widget size",
-		theme("Size API", "New public sizes", ids["Large"], ids["Small"]),
+		theme("Size API", "New public sizes", ids["Small"], ids["Large"]),
 		theme("Serving", "Exposes sizes", ids["Serve"])))
 
 	s := h.Open("7", 120, 30)
 
-	expect(t, s.Frame(), []string{"GOAL  Let callers pick a widget size", "▾ Size API  2", "▸ Serving  1", "▸ Noise  1", "New public sizes"}, []string{"▸ widget", "▸ api"})
+	f := s.Frame()
+	expect(t, f, []string{"GOAL  Let callers pick a widget size", "▾ Size API  2", "▸ Serving  1", "▸ Noise  1", "New public sizes"}, []string{"▸ widget", "▸ api"})
+	if strings.Index(f, "    Large") > strings.Index(f, "    Small") {
+		t.Errorf("Changes in a Theme should be in rank order, Large before Small:\n%s", f)
+	}
 	calls := h.Calls("claude")
 	c := calls[len(calls)-1]
 	for _, flags := range [][]string{
@@ -132,7 +136,7 @@ func TestReviewIsInteractiveWhileTheOverviewRunsAndKeepsTheCursorOnItsChange(t *
 	}
 
 	start := time.Now()
-	s.Keys("j", "j", "l", "j", "j", "l")
+	s.Keys("j", "l")
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("keys took %v: they waited for the Overview", d)
 	}
@@ -202,8 +206,8 @@ func TestDeterministicViewStaysWhenTheOverviewCannotRun(t *testing.T) {
 
 			s := h.Open("7", 160, 30)
 
-			expect(t, s.Frame(), []string{tc.reason, "GOAL  Add widget sizes", "▾ api", "▸ widget"}, nil)
-			s.Keys("j", "j", "l", "j")
+			expect(t, s.Frame(), []string{tc.reason, "GOAL  Add widget sizes", "▾ widget", "▸ api"}, nil)
+			s.Keys("j", "j")
 			expect(t, s.Frame(), []string{"▶     Small", tc.reason}, nil)
 			if tc.name == "with --no-llm" && len(h.Calls("claude")) > 0 {
 				t.Errorf("--no-llm ran claude: %v", h.Calls("claude"))

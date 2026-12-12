@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
@@ -107,7 +108,8 @@ func entry(c *analysis.Change) string {
 
 // Apply overlays g on r as a partition of r's Changes: unknown and Noise IDs
 // are dropped, a repeated ID stays in its first Theme, Changes g left out go
-// to "Other", and r's Noise Themes come last. r is not modified.
+// to "Other", and r's Noise Themes come last. Themes keep g's order; Changes
+// within each are in rank order. r is not modified.
 func (g OverviewResult) Apply(r *analysis.Review) *analysis.Review {
 	out := &analysis.Review{Goal: g.Goal, Changes: r.Changes}
 	placed := map[string]bool{}
@@ -129,6 +131,16 @@ func (g OverviewResult) Apply(r *analysis.Review) *analysis.Review {
 			}
 		}
 		if len(t.ChangeIDs) > 0 {
+			slices.SortStableFunc(t.ChangeIDs, func(a, b string) int {
+				ra, rb := analysis.RankOf(r.Changes[a]), analysis.RankOf(r.Changes[b])
+				switch {
+				case ra.Less(rb):
+					return -1
+				case rb.Less(ra):
+					return 1
+				}
+				return 0
+			})
 			out.Themes = append(out.Themes, t)
 		}
 	}
