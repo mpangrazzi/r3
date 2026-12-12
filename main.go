@@ -12,8 +12,8 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: r3 <number|url>")
+	if len(os.Args) > 2 {
+		fmt.Fprintln(os.Stderr, "usage: r3 [number|url]")
 		os.Exit(2)
 	}
 	dir, err := os.Getwd()
@@ -21,7 +21,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "r3:", err)
 		os.Exit(1)
 	}
-	m, err := tui.Open(dir, os.Args[1])
+	open := func() (*tui.Model, error) { return tui.OpenInbox(dir) }
+	if len(os.Args) == 2 {
+		open = func() (*tui.Model, error) { return tui.Open(dir, os.Args[1]) }
+	}
+	m, err := open()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "r3:", err)
 		os.Exit(1)
