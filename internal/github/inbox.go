@@ -3,6 +3,7 @@ package github
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -54,25 +55,31 @@ func FetchInbox(owner, repo string) (Inbox, error) {
 	return in, nil
 }
 
-// FetchNotOpen returns the numbers of merged and closed PRs.
-// ponytail: only the newest 200 PRs are asked about; a worktree of an older
-// closed PR is not pruned. Page or query per cached number if that bites.
-func FetchNotOpen(owner, repo string) ([]int, error) {
-	out, err := gh("pr", "list", "-R", owner+"/"+repo, "--state", "all", "--limit", "200", "--json", "number,state")
+// NotOpen returns which of the given PRs are merged or closed, asking about
+// exactly those in one GraphQL query.
+func NotOpen(owner, repo string, numbers []int) ([]int, error) {
+	var q strings.Builder
+	q.WriteString("query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){")
+	for _, n := range numbers {
+		fmt.Fprintf(&q, "pr%d:pullRequest(number:%d){state}", n, n)
+	}
+	q.WriteString("}}")
+	out, err := graphql(q.String(), "-f", "owner="+owner, "-f", "repo="+repo)
 	if err != nil {
 		return nil, err
 	}
-	var raw []struct {
-		Number int
-		State  string
+	var raw struct {
+		Data struct {
+			Repository map[string]*struct{ State string }
+		}
 	}
 	if err := json.Unmarshal(out, &raw); err != nil {
-		return nil, fmt.Errorf("parsing PR list: %w", err)
+		return nil, fmt.Errorf("parsing PR states: %w", err)
 	}
 	var nums []int
-	for _, r := range raw {
-		if r.State != "OPEN" {
-			nums = append(nums, r.Number)
+	for _, n := range numbers {
+		if p := raw.Data.Repository[fmt.Sprintf("pr%d", n)]; p != nil && (p.State == "CLOSED" || p.State == "MERGED") {
+			nums = append(nums, n)
 		}
 	}
 	return nums, nil

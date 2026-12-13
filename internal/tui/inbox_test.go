@@ -16,20 +16,19 @@ func prJSON(n int, title, author string) string {
 		n, title, author, time.Now().Add(-72*time.Hour).Format(time.RFC3339))
 }
 
-// inboxReplies fakes the three searches and the open/closed listing.
-func inboxReplies(h *apptest.Harness, direct, teamOrDirect, mine []string, listing string) {
+// inboxReplies fakes the three searches.
+func inboxReplies(h *apptest.Harness, direct, teamOrDirect, mine []string) {
 	list := func(q ...string) []string { return append([]string{"pr", "list", "-R", "acme/widgets"}, q...) }
 	arr := func(items []string) string { return "[" + strings.Join(items, ",") + "]" }
 	h.Reply("gh", apptest.Reply{Args: list("--search", "user-review-requested:@me"), Stdout: arr(direct)})
 	h.Reply("gh", apptest.Reply{Args: list("--search", "review-requested:@me"), Stdout: arr(teamOrDirect)})
 	h.Reply("gh", apptest.Reply{Args: list("--author", "@me"), Stdout: arr(mine)})
-	h.Reply("gh", apptest.Reply{Args: list("--state", "all"), Stdout: listing})
 }
 
 func TestInboxSectionsAndDedup(t *testing.T) {
 	h := apptest.New(t, widgets)
 	a, b, c := prJSON(7, "Add widget sizes", "octocat"), prJSON(8, "Fix gadget leak", "hubot"), prJSON(9, "My own change", "me")
-	inboxReplies(h, []string{a}, []string{a, b}, []string{c}, `[]`)
+	inboxReplies(h, []string{a}, []string{a, b}, []string{c})
 
 	s := h.StartInbox(120, 30)
 	if f := s.Frame(); !strings.Contains(f, "Loading") {
@@ -52,7 +51,7 @@ func TestInboxSectionsAndDedup(t *testing.T) {
 
 func TestInboxFilterMatchesTitleAuthorAndNumber(t *testing.T) {
 	h := apptest.New(t, widgets)
-	inboxReplies(h, []string{prJSON(7, "Add widget sizes", "octocat"), prJSON(8, "Fix gadget leak", "hubot")}, nil, nil, `[]`)
+	inboxReplies(h, []string{prJSON(7, "Add widget sizes", "octocat"), prJSON(8, "Fix gadget leak", "hubot")}, nil, nil)
 	s := h.StartInbox(120, 30)
 	s.Settle()
 	for _, tc := range []struct{ typed, want, notWant string }{
@@ -68,7 +67,7 @@ func TestInboxFilterMatchesTitleAuthorAndNumber(t *testing.T) {
 
 func TestInboxEnterOpensReviewAndQReturns(t *testing.T) {
 	h := apptest.New(t, widgets)
-	inboxReplies(h, []string{prJSON(7, "Add widget sizes", "octocat")}, nil, nil, `[]`)
+	inboxReplies(h, []string{prJSON(7, "Add widget sizes", "octocat")}, nil, nil)
 	s := h.StartInbox(120, 30)
 	s.Settle()
 
@@ -99,8 +98,13 @@ func TestInboxPrunesClosedPRsAndKeepsOpenOnesAndState(t *testing.T) {
 	h.Git(h.Clone, "worktree", "add", "--quiet", "--detach", wt8, "HEAD")
 	h.Git(h.Clone, "update-ref", "refs/r3/pull/8/head", "HEAD")
 
-	inboxReplies(h, nil, nil, nil, `[{"number":7,"state":"MERGED"},{"number":8,"state":"OPEN"}]`)
+	inboxReplies(h, nil, nil, nil)
+	h.PRStates(map[int]string{7: "MERGED", 8: "OPEN"})
 	h.StartInbox(120, 30).Settle()
+
+	if q := pruneQueries(h); len(q) != 1 || !strings.Contains(q[0], "pullRequest(number:7)") || !strings.Contains(q[0], "pullRequest(number:8)") || strings.Count(q[0], "pullRequest(") != 2 {
+		t.Errorf("want one question about exactly the cached PRs 7 and 8, got %q", q)
+	}
 
 	if _, err := os.Stat(wt7); !os.IsNotExist(err) {
 		t.Errorf("worktree of merged PR 7 survives: %v", err)
@@ -125,4 +129,36 @@ func TestInboxShowsTheFixWhenGhIsLoggedOut(t *testing.T) {
 	s := h.StartInbox(120, 30)
 	s.Settle()
 	expect(t, s.Frame(), []string{"Fix: gh auth login"}, nil)
+}
+
+func TestOpeningAPRPrunesClosedPRsButNeverTheOneOnScreen(t *testing.T) {
+	h := apptest.New(t, widgets)
+	cache, _ := os.UserCacheDir()
+	wt7 := filepath.Join(cache, "r3", "worktrees", "acme", "widgets", "7")
+	wt8 := filepath.Join(cache, "r3", "worktrees", "acme", "widgets", "8")
+	h.Git(h.Clone, "worktree", "add", "--quiet", "--detach", wt8, "HEAD")
+	h.PRStates(map[int]string{7: "MERGED", 8: "CLOSED"})
+
+	s := h.Open("7", 100, 30)
+
+	if _, err := os.Stat(wt8); !os.IsNotExist(err) {
+		t.Errorf("worktree of closed PR 8 survives: %v", err)
+	}
+	if _, err := os.Stat(wt7); err != nil {
+		t.Errorf("worktree of PR 7, on screen, was pruned: %v", err)
+	}
+	if q := pruneQueries(h); len(q) != 1 || strings.Contains(q[0], "number:7") {
+		t.Errorf("want one question about PR 8 only, got %q", q)
+	}
+	expect(t, s.Frame(), []string{"Large"}, nil)
+}
+
+// pruneQueries are the GraphQL queries asking for PR states.
+func pruneQueries(h *apptest.Harness) (qs []string) {
+	for _, c := range h.Calls("gh") {
+		if q := c.Args[len(c.Args)-1]; len(c.Args) > 2 && c.Args[1] == "graphql" && strings.Contains(q, "state") {
+			qs = append(qs, q)
+		}
+	}
+	return
 }

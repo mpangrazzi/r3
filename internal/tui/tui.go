@@ -140,8 +140,12 @@ func (m *Model) Init() tea.Cmd {
 	if m.screen == inboxScreen {
 		return m.initInbox()
 	}
+	var pruned tea.Cmd
+	if m.inbox == nil { // else the Inbox pruned at launch
+		pruned = prune(m.repo, m.pr.Number)
+	}
 	if wt := m.wt; wt.Path != "" { // from the cache: paint it, then ask GitHub
-		return tea.Batch(func() tea.Msg { return checkedOutMsg{wt: wt} }, m.loadThreads(), m.refresh())
+		return tea.Batch(func() tea.Msg { return checkedOutMsg{wt: wt} }, m.loadThreads(), m.refresh(), pruned)
 	}
 	r, pr := m.repo, m.pr
 	return tea.Batch(m.loadThreads(), func() tea.Msg {
@@ -150,7 +154,7 @@ func (m *Model) Init() tea.Cmd {
 			saveLastOpen(r, pr, wt)
 		}
 		return checkedOutMsg{wt, err}
-	})
+	}, pruned)
 }
 
 // load reads the PR's diff into the hunk-level Review. Blobs are read through

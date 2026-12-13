@@ -249,6 +249,25 @@ func gitRaw(dir string, args ...string) (string, error) {
 	return string(out), err
 }
 
+// Cached lists the PRs that have a cached worktree.
+func (r *Repo) Cached() ([]int, error) {
+	dir, err := store.Cache("worktrees", r.Owner, r.Name)
+	if err != nil {
+		return nil, err
+	}
+	es, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	var nums []int
+	for _, e := range es {
+		if n, err := strconv.Atoi(e.Name()); err == nil && e.IsDir() {
+			nums = append(nums, n)
+		}
+	}
+	return nums, nil
+}
+
 // Prune removes the cached worktrees, and their refs/r3/pull/N/* refs, of the
 // given PRs. PRs without a cached worktree are skipped. State is not touched.
 func (r *Repo) Prune(numbers []int) error {

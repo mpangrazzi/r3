@@ -66,7 +66,7 @@ func OpenInbox(dir string, o Options) (*Model, error) {
 	return &Model{repo: r, screen: inboxScreen, inbox: &inboxState{}, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, llm: llmState{opts: o}}, nil
 }
 
-// initInbox searches and prunes concurrently. Pruning is best effort.
+// initInbox searches and prunes concurrently.
 func (m *Model) initInbox() tea.Cmd {
 	r := m.repo
 	return tea.Batch(
@@ -77,12 +77,7 @@ func (m *Model) initInbox() tea.Cmd {
 			in, err := github.FetchInbox(r.Owner, r.Name)
 			return inboxMsg{in, err}
 		},
-		func() tea.Msg {
-			if nums, err := github.FetchNotOpen(r.Owner, r.Name); err == nil {
-				r.Prune(nums)
-			}
-			return nil
-		})
+		prune(r, 0))
 }
 
 // sections splits the searches into the three Inbox sections. A PR requested

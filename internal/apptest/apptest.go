@@ -215,6 +215,18 @@ func (h *Harness) replyMeta() {
 	h.Reply("gh", Reply{Args: []string{"api", fmt.Sprintf("repos/%s/%s/pulls/%d", Owner, Repo, h.n)}, Stdout: string(meta), Delay: h.slow})
 }
 
+// PRStates sets the state (OPEN, CLOSED or MERGED) gh reports for the
+// given PRs of the repository when r3 asks which cached PRs to prune.
+func (h *Harness) PRStates(states map[int]string) {
+	h.t.Helper()
+	var fields []string
+	for n, st := range states {
+		fields = append(fields, fmt.Sprintf(`"pr%d":{"state":%q}`, n, st))
+	}
+	h.Reply("gh", Reply{Args: []string{"api", "graphql", "-f", "owner=" + Owner, "-f", "repo=" + Repo, "-f"},
+		Stdout: `{"data":{"repository":{` + strings.Join(fields, ",") + `}}}`})
+}
+
 // SlowNetwork makes every default gh answer (auth, PR metadata, threads) and
 // every git fetch take d, as a slow or distant GitHub would.
 func (h *Harness) SlowNetwork(d time.Duration) {
