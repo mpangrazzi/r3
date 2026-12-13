@@ -92,7 +92,7 @@ func TestOverviewRunsIsolatedInTheWorktreeAndFillsGoalAndThemes(t *testing.T) {
 	c := calls[len(calls)-1]
 	for _, flags := range [][]string{
 		{"--setting-sources", "user"}, {"--strict-mcp-config"}, {"--output-format", "json"},
-		{"--allowedTools", "Read,Grep,Glob"}, {"--model", "sonnet"},
+		{"--allowedTools", "Read,Grep,Glob"}, {"--model", "sonnet"}, {"--max-turns", "8"},
 	} {
 		if i := slices.Index(c.Args, flags[0]); i < 0 || !slices.Equal(c.Args[i:min(i+len(flags), len(c.Args))], flags) {
 			t.Errorf("claude args lack %v: %q", flags, c.Args)
