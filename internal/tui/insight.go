@@ -35,17 +35,21 @@ type run struct {
 	fs     []agent.Finding
 	err    error
 	cancel context.CancelFunc
+	kind   string   // "" an LLM run, "lint" or "tests": see command.go
+	note   string   // why a command run has nothing to show
+	out    []string // streamed output of a tests run
 }
 
 // insightState is the Insight drawer: see insight.go. wide widens the scope
 // of the selection: 0 the Change, 1 its Theme, 2 the whole PR.
 type insightState struct {
-	open  bool
-	wide  int
-	runs  []*run
-	sel   int // selected Finding of the scope on show
-	ask   input
-	tried map[string]bool // cache entries already looked for
+	open    bool
+	wide    int
+	runs    []*run
+	sel     int // selected Finding of the scope on show
+	ask     input
+	tried   map[string]bool // cache entries already looked for
+	consent *consentAsk     // set while the drawer asks to run the PR's code
 }
 
 type insightMsg struct {
@@ -132,13 +136,17 @@ func (m *Model) runInsight(i int) tea.Cmd {
 		m.ins.ask = input{on: true}
 		return nil
 	}
-	return m.startRun(d, sc, "")
+	cmd, llm := m.commandInsight(d, sc)
+	if llm {
+		cmd = tea.Batch(m.startRun(d, sc, ""), cmd)
+	}
+	return cmd
 }
 
 func (m *Model) startRun(d agent.InsightDef, sc agent.Scope, q string) tea.Cmd {
 	m.loadCached(sc)
 	for i, r := range m.ins.runs {
-		if r.def.Name == d.Name && r.sc.Key() == sc.Key() && r.q == q {
+		if r.def.Name == d.Name && r.sc.Key() == sc.Key() && r.q == q && r.kind == "" {
 			if r.state == failed {
 				m.ins.runs = append(m.ins.runs[:i], m.ins.runs[i+1:]...)
 				break
@@ -184,6 +192,9 @@ func stamp(d agent.InsightDef, fs []agent.Finding) []agent.Finding {
 // insightUpdate is Update's hook: it claims finished runs and the keys typed
 // into the Ask prompt.
 func (m *Model) insightUpdate(msg tea.Msg) (tea.Cmd, bool) {
+	if cmd, ok := m.commandUpdate(msg); ok {
+		return cmd, true
+	}
 	switch msg := msg.(type) {
 	case insightMsg:
 		r := msg.r
@@ -363,6 +374,8 @@ func (m *Model) drawerView() string {
 	switch {
 	case m.insightOff() != "":
 		return box(append(lines, "", warn.Render(m.insightOff())), m.w, h, false)
+	case m.ins.consent != nil:
+		lines = append(lines, m.consentLines()...)
 	case m.ins.ask.on:
 		lines = append(lines, "Ask: "+m.ins.ask.text+"▏")
 	default:
@@ -378,6 +391,10 @@ func (m *Model) drawerView() string {
 	}
 	rs, fs := m.shown(sc)
 	for _, r := range rs {
+		if r.kind != "" {
+			lines = append(lines, commandLines(r)...)
+			continue
+		}
 		name := r.def.Name
 		if r.q != "" {
 			name += " " + r.q

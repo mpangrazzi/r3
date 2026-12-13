@@ -4,7 +4,7 @@
 
 **Blocked by:** 10
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] App-seam test: no linter or test process starts before consent. After consent, a new head SHA asks again.
 - [ ] Linter output outside the changed lines is filtered out (fixture with pre-existing lint errors).
