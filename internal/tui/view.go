@@ -38,7 +38,10 @@ func (m *Model) context(c *analysis.Change) (before, after []analysis.Line) {
 	}
 	text := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 	lo, hi := 1, len(text)
-	if ex == 1 {
+	switch {
+	case ex == 1 && c.End > 0:
+		lo, hi = c.Start, min(len(text), c.End)
+	case ex == 1:
 		lo, hi = max(1, first-funcContext), min(len(text), last+funcContext)
 	}
 	for n := lo; n < first; n++ {

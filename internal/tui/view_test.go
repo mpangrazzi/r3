@@ -197,3 +197,23 @@ func TestHelpTallerThanTheTerminalScrolls(t *testing.T) {
 	expect(t, s.Frame(), []string{"more below"}, nil)
 	checkSize(t, "help", s.Frame(), 120, 20)
 }
+
+func TestExpandShowsTheEnclosingFunctionThenTheWholeFile(t *testing.T) {
+	var body strings.Builder
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&body, "\tx += %d\n", i)
+	}
+	src := "package p\n\nfunc Before() {}\n\n// Long is long.\nfunc Long() int {\n\tx := 0\n" + body.String() + "\treturn x\n}\n\nfunc After() {}\n"
+	pr := widgets
+	pr.Base = map[string]string{"p/long.go": src}
+	pr.Head = map[string]string{"p/long.go": strings.Replace(src, "\tx += 30\n", "\tx += 300\n", 1)}
+	h := apptest.New(t, pr)
+	s := h.Open("7", 120, 70)
+	s.Keys("l", "l")
+	expect(t, s.Frame(), []string{"x += 300"}, []string{"func Long() int {"})
+
+	s.Keys("+")
+	expect(t, s.Frame(), []string{"// Long is long.", "func Long() int {", "return x", "enclosing Long"}, []string{"func Before", "func After"})
+	s.Keys("+")
+	expect(t, s.Frame(), []string{"func Before", "func After", "whole file"}, nil)
+}

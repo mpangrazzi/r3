@@ -262,17 +262,23 @@ func (m *Model) toggleSide() tea.Cmd {
 	return nil
 }
 
-// ponytail: "enclosing function" is a fixed number of context lines until
-// ticket 04 provides symbol ranges; then step 1 should expand to the symbol.
+// funcContext is the first expansion of a Change with no enclosing symbol:
+// in a file without a grammar, or an edit outside every symbol.
 const funcContext = 12
 
+// expandChange steps the code pane through the Change's hunks, its enclosing
+// symbol, and the whole file.
 func (m *Model) expandChange() tea.Cmd {
 	if m.nav.focus == onTheme {
 		return nil
 	}
-	id := m.change().ID
-	m.expand[id] = (m.expand[id] + 1) % 3
-	m.note = []string{"hunk only", fmt.Sprintf("±%d lines of context", funcContext), "whole file"}[m.expand[id]]
+	c := m.change()
+	m.expand[c.ID] = (m.expand[c.ID] + 1) % 3
+	step := fmt.Sprintf("±%d lines of context", funcContext)
+	if c.End > 0 {
+		step = "enclosing " + c.Symbol
+	}
+	m.note = []string{"hunk only", step, "whole file"}[m.expand[c.ID]]
 	return nil
 }
 

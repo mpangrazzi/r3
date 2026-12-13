@@ -39,8 +39,11 @@ type Change struct {
 	// Public is set when an edit touches the signature of an exported symbol.
 	Public bool
 	// Risk names the sensitive area the Change touches (see riskRules), or "".
-	Risk  string
-	Lines []Line
+	Risk string
+	// Start..End are the head lines of the symbol, its doc comment included;
+	// 0 for a Change that is not a symbol of the head.
+	Start, End int
+	Lines      []Line
 	// Signals are the function's metrics before and after; none for a
 	// deleted symbol or for anything that is not a function.
 	Signals []Signal
