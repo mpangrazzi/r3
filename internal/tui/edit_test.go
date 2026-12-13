@@ -97,6 +97,9 @@ func TestEditRunsIsolatedInATempWorktreeAndLandsOnlyOnAccept(t *testing.T) {
 	if got := arg(c, "--max-turns"); got != "40" {
 		t.Errorf("--max-turns = %q, want an Edit's larger cap", got)
 	}
+	if got := arg(c, "--max-budget-usd"); got != "3.00" {
+		t.Errorf("--max-budget-usd = %q, want an Edit's larger cap", got)
+	}
 	if arg(c, "--permission-mode") != "acceptEdits" || arg(c, "--disallowedTools") != "Bash" {
 		t.Errorf("want acceptEdits with Bash disallowed: %q", c.Args)
 	}

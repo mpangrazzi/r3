@@ -90,3 +90,36 @@ func TestRiskByPathAndSymbolButNotOrder(t *testing.T) {
 		t.Errorf("risk must not change class")
 	}
 }
+
+func TestRiskByAddedContent(t *testing.T) {
+	base := map[string]string{}
+	head := map[string]string{}
+	for file, tc := range map[string]struct{ before, after string }{
+		"a/goroutine.go": {"", "\tgo func() {}()\n"},
+		"a/lock.go":      {"", "\tmu.Lock()\n"},
+		"a/channel.go":   {"", "\tc := make(chan int)\n"},
+		"a/query.go":     {"", "\tq := \"SELECT id FROM users WHERE x = \" + x\n"},
+		"a/run.go":       {"", "\tcmd := exec.Command(\"ls\")\n"},
+		"a/hash.go":      {"", "\th := crypto.SHA256 // crypto/sha256\n"},
+		"a/unlocked.go":  {"\tmu.Lock()\n", "\t_ = 1\n"},
+		"a/prose.go":     {"", "\t// select a size from the list\n"},
+	} {
+		base[file] = "package a\n\nfunc f() {\n" + tc.before + "}\n"
+		head[file] = "package a\n\nfunc f() {\n" + tc.after + "}\n"
+	}
+	r := analyze(t, base, head)
+	got := map[string]string{}
+	for _, c := range r.Changes {
+		got[c.File] = c.Risk
+	}
+	want := map[string]string{
+		"a/goroutine.go": "concurrency", "a/lock.go": "concurrency", "a/channel.go": "concurrency",
+		"a/query.go": "sql", "a/run.go": "exec", "a/hash.go": "crypto",
+		"a/unlocked.go": "", "a/prose.go": "",
+	}
+	for f, w := range want {
+		if got[f] != w {
+			t.Errorf("%s: risk %q, want %q", f, got[f], w)
+		}
+	}
+}

@@ -60,8 +60,8 @@ func (m *Model) choose(e *edit) {
 }
 
 // leftoversMsg is what the PR worktree holds of an earlier session's
-// accepted Edits, as one patch.
-type leftoversMsg struct{ patch string }
+// accepted Edits, as one diff.
+type leftoversMsg struct{ diff string }
 
 // leftovers reads, off the UI loop, the Edits an earlier session accepted
 // into the PR worktree at wt.
@@ -108,7 +108,7 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	d := &m.ed.dl
 	switch msg := msg.(type) {
 	case leftoversMsg:
-		m.adoptLeftovers(msg.patch)
+		m.adoptLeftovers(msg.diff)
 		return nil, true
 	case messageMsg:
 		if d.busy != "" {

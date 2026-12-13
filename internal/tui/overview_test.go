@@ -29,7 +29,7 @@ var sizes = apptest.PR{
 	},
 }
 
-var digestEntry = regexp.MustCompile(`(?m)^## (\S+) (\S+)$`)
+var digestEntry = regexp.MustCompile(`(?m)^## (\S+)\n(\S+) · `)
 
 // changeIDs opens the PR once, with claude failing, and reads the Change IDs
 // r3 sent in the Overview digest, by symbol.
@@ -92,7 +92,7 @@ func TestOverviewRunsIsolatedInTheWorktreeAndFillsGoalAndThemes(t *testing.T) {
 	c := calls[len(calls)-1]
 	for _, flags := range [][]string{
 		{"--setting-sources", "user"}, {"--strict-mcp-config"}, {"--output-format", "json"},
-		{"--allowedTools", "Read,Grep,Glob"}, {"--model", "sonnet"}, {"--max-turns", "8"},
+		{"--allowedTools", "Read,Grep,Glob"}, {"--model", "sonnet"}, {"--max-turns", "8"}, {"--max-budget-usd", "1.00"},
 	} {
 		if i := slices.Index(c.Args, flags[0]); i < 0 || !slices.Equal(c.Args[i:min(i+len(flags), len(c.Args))], flags) {
 			t.Errorf("claude args lack %v: %q", flags, c.Args)

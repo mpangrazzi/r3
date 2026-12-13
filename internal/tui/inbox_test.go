@@ -74,6 +74,9 @@ func TestInboxEnterOpensReviewAndQReturns(t *testing.T) {
 	s.Keys("enter")
 	expect(t, s.Frame(), []string{"#7 Add widget sizes", "Large"}, []string{"Requested from you"})
 
+	s.Keys("l", "l", "+")
+	expect(t, s.Frame(), []string{"func Large() int {"}, nil)
+
 	s.Keys("q")
 	expect(t, s.Frame(), []string{"Requested from you  1"}, []string{"Large"})
 }

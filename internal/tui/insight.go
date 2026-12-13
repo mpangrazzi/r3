@@ -178,6 +178,7 @@ func (m *Model) startRun(d agent.InsightDef, sc agent.Scope, q string) tea.Cmd {
 	return func() tea.Msg {
 		var res agent.InsightResult
 		err := agent.Run(ctx, job, &res)
+		res.Findings = agent.Anchor(job.Dir, res.Findings)
 		if err == nil && path != "" {
 			store.WriteJSON(path, cached{base, stamp(d, res.Findings)}) // the cache is an optimisation: a failed write costs a rerun
 		}
@@ -379,7 +380,8 @@ func (m *Model) drawerView() string {
 	h := m.drawerH()
 	sc := m.scope()
 	lines := []string{bold.Render("Insights") + dim.Render("  ·  "+sc.Label+"  ·  w widens · [ ] Findings · space closes")}
-	if off := m.insightOff(); off != "" {
+	off := m.insightOff()
+	if off != "" {
 		lines = append(lines, warn.Render(off))
 	}
 	switch {
@@ -394,7 +396,7 @@ func (m *Model) drawerView() string {
 				continue
 			}
 			item := fmt.Sprintf("%d %s", i+1, d.Name)
-			if sc.Kind > d.Widest {
+			if sc.Kind > d.Widest || off != "" && (d.Backend == agent.LLM || d.Backend == agent.Ask) {
 				item = dim.Render(item)
 			}
 			menu = append(menu, item)

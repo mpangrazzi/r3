@@ -200,6 +200,11 @@ func TestLLMInsightsAreUnavailableInDegradedModeWithTheReason(t *testing.T) {
 			if n := len(insightCalls(h)); n != 0 {
 				t.Errorf("an Insight ran in degraded mode")
 			}
+			for item, grey := range map[string]bool{"1 Explain": true, "3 Risks": true, "8 Ask": true, "4 Perf": false, "6 Tests": false} {
+				if strings.Contains(s.Styled(), "244m"+item) != grey {
+					t.Errorf("%q greyed out = %v, want %v", item, !grey, grey)
+				}
+			}
 		})
 	}
 }

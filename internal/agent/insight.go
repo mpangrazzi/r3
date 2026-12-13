@@ -4,6 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
@@ -52,16 +56,20 @@ func (s Scope) Key() string {
 type Backend int
 
 const (
-	LLM   Backend = iota // claude on the selection
-	Lint                 // the PR's linters on the changed lines, and claude as for LLM
-	Tests                // the PR's tests that exercise the selection
-	Bench                // Go benchmarks on base and head, compared by benchstat
-	Ask                  // claude on the Reviewer's question
+	LLM       Backend = iota // claude on the selection
+	StyleLint                // the PR's linters' style checks on the changed lines, and claude as for LLM
+	PerfLint                 // the PR's linters' performance checks on the changed lines, and claude as for LLM
+	Tests                    // the PR's tests that exercise the selection
+	Bench                    // Go benchmarks on base and head, compared by benchstat
+	Ask                      // claude on the Reviewer's question
 )
+
+// Lint reports whether b runs the PR's linters.
+func (b Backend) Lint() bool { return b == StyleLint || b == PerfLint }
 
 // Command reports whether b runs the PR's own code, which needs consent
 // (ADR 0007). Lint is a command, and its claude half is an LLM run.
-func (b Backend) Command() bool { return b == Lint || b == Tests || b == Bench }
+func (b Backend) Command() bool { return b.Lint() || b == Tests || b == Bench }
 
 // InsightDef is one entry of the Insight catalog.
 type InsightDef struct {
@@ -82,9 +90,9 @@ var Insights = []InsightDef{
 		Task: "List the callers and usages of the changed symbols (use Grep to find them) and say what could break. Each Finding is one significant caller or usage, anchored to its file and line, which may be outside the diff."},
 	{Name: "Risks", Key: "risks", Backend: LLM, Widest: PRScope, Cacheable: true,
 		Task: "Look for bugs, unhandled edge cases and security problems in the changed code. Each Finding is one concrete risk with the input or state that triggers it. Report nothing you are not fairly sure of."},
-	{Name: "Perf", Key: "perf", Backend: Lint, Widest: ThemeScope, Cacheable: true,
+	{Name: "Perf", Key: "perf", Backend: PerfLint, Widest: ThemeScope, Cacheable: true,
 		Task: "Look for performance regressions in the changed code: allocations in hot loops, N+1 queries, quadratic algorithms, missing cancellation or timeouts. Each Finding names the cost and where it grows."},
-	{Name: "Style", Key: "style", Backend: Lint, Widest: ThemeScope, Cacheable: true,
+	{Name: "Style", Key: "style", Backend: StyleLint, Widest: ThemeScope, Cacheable: true,
 		Task: "Check the changed lines against this repository's own conventions. Read CLAUDE.md, AGENTS.md, CONTRIBUTING.md and the linter and formatter configuration if they exist, and look at how neighbouring code is written. Report only changed lines that break a convention, and quote the convention."},
 	{Name: "Tests", Key: "tests", Backend: Tests, Widest: ThemeScope,
 		Task: "Command-backed: finds the tests that exercise the selection and runs them."},
@@ -175,4 +183,45 @@ func changeText(c *analysis.Change, max int) string {
 		fmt.Fprintf(&b, "%s %c%s\n", num, l.Kind, text)
 	}
 	return b.String()
+}
+
+var lineSuffix = regexp.MustCompile(`:(\d+)(?::\d+)?$`)
+
+// Anchor parses each Finding's file and line as written by a model or a
+// linter: the file's first word, relative to dir, with a ":line" suffix taken
+// as the line when none was given. A file that is not in dir loses its
+// anchor, and a line outside its file becomes 0; the text is kept.
+func Anchor(dir string, fs []Finding) []Finding {
+	lines := map[string]int{} // file -> its line count, -1 when it is not a file in dir
+	for i, f := range fs {
+		file, _, _ := strings.Cut(strings.TrimSpace(f.File), " ")
+		if m := lineSuffix.FindStringSubmatch(file); m != nil {
+			file = file[:len(file)-len(m[0])]
+			if f.Line == 0 {
+				f.Line, _ = strconv.Atoi(m[1])
+			}
+		}
+		if filepath.IsAbs(file) {
+			file, _ = filepath.Rel(dir, file)
+		}
+		file = filepath.ToSlash(filepath.Clean(file))
+		n, ok := lines[file]
+		if !ok {
+			n = -1
+			if b, err := os.ReadFile(filepath.Join(dir, file)); err == nil && filepath.IsLocal(file) {
+				n = strings.Count(string(b), "\n") + 1
+			}
+			lines[file] = n
+		}
+		switch {
+		case n < 0:
+			f.File, f.Line = "", 0
+		case f.Line < 0 || f.Line > n:
+			f.File, f.Line = file, 0
+		default:
+			f.File = file
+		}
+		fs[i] = f
+	}
+	return fs
 }

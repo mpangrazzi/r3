@@ -150,7 +150,7 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 		}
 		m.Close()
 		m.pr, m.wt, m.review, m.err, m.screen = msg.pr, msg.wt, nil, nil, reviewScreen
-		m.th, m.full = threadState{}, map[string]bool{}
+		m.th, m.full, m.expand, m.hl = threadState{}, map[string]bool{}, map[string]int{}, map[string]string{}
 		m.nav = nav{open: map[int]bool{0: true}}
 		return m.Init(), true
 	case tea.KeyPressMsg:

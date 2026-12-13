@@ -535,20 +535,24 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 	if m.rv.phase == selecting {
 		lo, hi = min(m.rv.anchor, lo), max(m.rv.anchor, hi)
 	}
-	before, after := m.context(c)
-	for _, l := range before {
-		out = append(out, m.ctxRow(c, l, len(out)))
-	}
-	if len(before) > 0 {
-		owner = append(owner, make([]*github.Thread, len(out)-len(owner))...)
-	}
+	fill := m.context(c)
 	num := func(n int) string {
 		if n == 0 {
 			return "    "
 		}
 		return fmt.Sprintf("%4d", n)
 	}
+	prev := 0 // the last head-side line shown
 	for i, l := range c.Lines {
+		for _, f := range fill[i] {
+			out = append(out, m.ctxRow(c, f, len(out)))
+		}
+		if l.New > 0 {
+			if len(fill[i]) == 0 && prev > 0 && l.New > prev+1 {
+				out = append(out, dim.Render(fmt.Sprintf("          ⋯ %d lines", l.New-prev-1)))
+			}
+			prev = l.New
+		}
 		rowOf = append(rowOf, len(out))
 		// Only rows in the visible window are built; the others are never shown.
 		if len(out) < m.vis[0] || len(out) > m.vis[1] {
@@ -575,8 +579,8 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 		}
 		out, drafts = append(out, rows...), append(drafts, ks...)
 	}
-	for _, l := range after {
-		out = append(out, m.ctxRow(c, l, len(out)))
+	for _, f := range fill[len(c.Lines)] {
+		out = append(out, m.ctxRow(c, f, len(out)))
 	}
 	if len(pl.elsewhere) > 0 {
 		out = append(out, "", dim.Render("    elsewhere in "+c.File))
@@ -585,6 +589,10 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 	return codeView{out, owner, drafts, rowOf}
 }
 
+// maxHighlighted bounds the highlight cache: a full cache is dropped whole.
+// ponytail: drop-all, not LRU; a scroll past it re-highlights one screen.
+const maxHighlighted = 20000
+
 // highlight colours one line of code. Tabs become spaces so that every cell
 // is counted and boxes keep their exact width.
 func (m *Model) highlight(file, text string) string {
@@ -592,6 +600,9 @@ func (m *Model) highlight(file, text string) string {
 	k := file + "\x00" + text
 	if s, ok := m.hl[k]; ok {
 		return s
+	}
+	if len(m.hl) >= maxHighlighted {
+		clear(m.hl)
 	}
 	lx := lexers.Match(file)
 	if lx == nil {

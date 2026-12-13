@@ -170,16 +170,16 @@ func (m *Model) queueEdit(instr string, sc agent.Scope) tea.Cmd {
 		return nil
 	}
 	e.dir = dir
-	var patches []string
+	var diffs []string // of the accepted Edits
 	for _, x := range m.ed.list {
 		if x.step == accepted {
-			patches = append(patches, x.diff)
+			diffs = append(diffs, x.diff)
 		}
 	}
 	r, wt := m.repo, m.wt
 	wt.Head = cmp.Or(m.ed.dl.pushed, wt.Head) // the PR worktree's HEAD
 	return func() tea.Msg {
-		scr, err := r.AddScratch(dir, wt, patches)
+		scr, err := r.AddScratch(dir, wt, diffs)
 		return editAddedMsg{e, dir, scr, err}
 	}
 }
