@@ -116,7 +116,7 @@ func TestAskTakesAFreeFormQuestionAndIsNotCached(t *testing.T) {
 	h := apptest.New(t, sizes)
 	s := onLarge(t, h)
 
-	s.Keys(" ", "6", "w", "h", "y", "?", "enter")
+	s.Keys(" ", "7", "w", "h", "y", "?", "enter")
 
 	cs := insightCalls(h)
 	if len(cs) != 1 || !strings.Contains(prompt(cs[0]), "Question: why?") {
@@ -127,7 +127,7 @@ func TestAskTakesAFreeFormQuestionAndIsNotCached(t *testing.T) {
 	s = onLarge(t, h)
 	s.Keys(" ")
 	expect(t, s.Frame(), []string{"No Findings yet"}, []string{"Magic number"})
-	s.Keys("6", "w", "h", "y", "?", "enter")
+	s.Keys("7", "w", "h", "y", "?", "enter")
 	if n := len(insightCalls(h)); n != 2 {
 		t.Errorf("reopening should ask again, got %d runs", n)
 	}
