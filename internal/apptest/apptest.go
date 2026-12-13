@@ -38,7 +38,9 @@ type PR struct {
 	Fork, OrgFork bool
 	// MaintainerCanModify is the author's "allow edits from maintainers".
 	MaintainerCanModify bool
-	Base, Head          map[string]string
+	// NoPush takes the Reviewer's push access to the repository away.
+	NoPush     bool
+	Base, Head map[string]string
 }
 
 // Reply is a canned answer a fake tool gives when its args start with Args,
@@ -202,6 +204,7 @@ func New(t testing.TB, pr PR) *Harness {
 		"head": map[string]any{"ref": HeadRef, "sha": headSHA, "repo": map[string]any{"full_name": headRepo, "owner": map[string]any{"type": owner}}},
 	}
 	h.Reply("gh", Reply{Args: []string{"auth", "status"}})
+	h.Reply("gh", Reply{Args: []string{"api", "repos/" + Owner + "/" + Repo}, Stdout: fmt.Sprintf(`{"permissions":{"push":%t}}`, !pr.NoPush)})
 	h.Reply("gh", Reply{Args: []string{"api", "graphql"}, Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`})
 	h.replyMeta()
 	return h

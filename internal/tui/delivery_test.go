@@ -175,10 +175,11 @@ func TestForkPushRules(t *testing.T) {
 		{"user fork allowing maintainer edits", apptest.PR{Fork: true, MaintainerCanModify: true}, ""},
 		{"organization fork", apptest.PR{Fork: true, OrgFork: true, MaintainerCanModify: true}, "an organization owns the PR's fork"},
 		{"edits from maintainers off", apptest.PR{Fork: true}, "the author did not allow edits from maintainers"},
+		{"same repository without push access", apptest.PR{NoPush: true}, "you have no push access to this repository"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			pr := widgets
-			pr.Fork, pr.OrgFork, pr.MaintainerCanModify = c.pr.Fork, c.pr.OrgFork, c.pr.MaintainerCanModify
+			pr.Fork, pr.OrgFork, pr.MaintainerCanModify, pr.NoPush = c.pr.Fork, c.pr.OrgFork, c.pr.MaintainerCanModify, c.pr.NoPush
 			h := apptest.New(t, pr)
 			s := onReturn99(h)
 			acceptEdit(h, s, "eligible", largeReturns("100"))

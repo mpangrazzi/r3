@@ -3,6 +3,7 @@
 package github
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,13 +32,18 @@ type PR struct {
 	HeadRepo, HeadRef   string
 	HeadOrg             bool
 	MaintainerCanModify bool
+	// Push is the Reviewer's push access to the PR's base repository.
+	Push bool
 }
 
 // CannotPush says why the Reviewer cannot push to the PR's branch, or "" if
-// r3 may try. Research §3: a fork needs "allow edits from maintainers", and
-// GitHub never grants pushes to a fork an organization owns.
+// r3 may try. Pushing needs push access to the repository; research §3: a
+// fork also needs "allow edits from maintainers", and GitHub never grants
+// pushes to a fork an organization owns.
 func (p PR) CannotPush() string {
 	switch {
+	case !p.Push:
+		return "you have no push access to this repository"
 	case !p.Fork:
 		return ""
 	case p.HeadRepo == "":
@@ -65,10 +71,22 @@ func Check() error {
 	return nil
 }
 
-// FetchPR reads pull request metadata from the REST API.
+// FetchPR reads pull request metadata, and the Reviewer's push access to
+// its repository, from the REST API.
 func FetchPR(owner, repo string, number int) (PR, error) {
+	var perms struct{ Permissions struct{ Push bool } }
+	var permsErr error
+	done := make(chan struct{})
+	go func() {
+		var b []byte
+		if b, permsErr = gh("api", fmt.Sprintf("repos/%s/%s", owner, repo)); permsErr == nil {
+			permsErr = json.Unmarshal(b, &perms)
+		}
+		close(done)
+	}()
 	out, err := gh("api", fmt.Sprintf("repos/%s/%s/pulls/%d", owner, repo, number))
-	if err != nil {
+	<-done
+	if err = cmp.Or(err, permsErr); err != nil {
 		return PR{}, err
 	}
 	var raw struct {
@@ -111,6 +129,7 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 		HeadRef:   raw.Head.Ref,
 
 		MaintainerCanModify: raw.MaintainerCanModify,
+		Push:                perms.Permissions.Push,
 	}
 	if h := raw.Head.Repo; h != nil {
 		pr.HeadRepo, pr.HeadOrg = h.FullName, h.Owner.Type == "Organization"
