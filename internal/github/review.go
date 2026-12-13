@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
-	"strings"
+
+	"github.com/mpangrazzi/r3/internal/proc"
 )
 
 // ReviewComment is one inline comment of a Review. StartLine is 0 for a
@@ -48,22 +48,12 @@ func SubmitReview(owner, repo string, number int, headSHA, event, body string, c
 // ghJSON calls the REST endpoint with a JSON body on stdin.
 func ghJSON(endpoint, method string, body any) ([]byte, error) {
 	args := []string{"api", endpoint, "-X", method}
-	cmd := exec.Command("gh", args...)
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return nil, err
-		}
-		cmd = exec.Command("gh", append(args, "--input", "-")...)
-		cmd.Stdin = bytes.NewReader(b)
+	if body == nil {
+		return gh(args...)
 	}
-	out, err := cmd.Output()
+	b, err := json.Marshal(body)
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return nil, fmt.Errorf("gh api %s: %s", endpoint, strings.TrimSpace(string(ee.Stderr)))
-		}
 		return nil, err
 	}
-	return out, nil
+	return proc.Run("", bytes.NewReader(b), "gh", append(args, "--input", "-")...)
 }

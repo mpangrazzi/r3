@@ -388,6 +388,9 @@ func (s *Screen) Step() bool {
 
 // runExec runs what tea.Exec scheduled (Bubble Tea keeps its message type
 // private, hence reflection) and returns the callback's message.
+// It reads execMsg{cmd ExecCommand, fn ExecCallback} by field position, as
+// in charm.land/bubbletea/v2 v2.3.0, the version go.mod pins. Recheck it on
+// every Bubble Tea upgrade: a reordered or renamed field breaks it.
 func runExec(msg tea.Msg) (tea.Msg, bool) {
 	v := reflect.ValueOf(msg)
 	if v.Kind() != reflect.Struct || v.Type().Name() != "execMsg" {

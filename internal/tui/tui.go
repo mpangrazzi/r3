@@ -615,14 +615,6 @@ func box(lines []string, w, h int, focused bool) string {
 
 // noiseSummary is the one line a Noise Change shows instead of its diff.
 func noiseSummary(c *analysis.Change) string {
-	add, del := 0, 0
-	for _, l := range c.Lines {
-		switch l.Kind {
-		case '+':
-			add++
-		case '-':
-			del++
-		}
-	}
+	add, del := c.Stat()
 	return fmt.Sprintf("%s · %s · %s +%d -%d", c.File, c.Noise, c.Kind, add, del)
 }

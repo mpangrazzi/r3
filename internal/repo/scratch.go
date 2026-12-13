@@ -2,23 +2,23 @@ package repo
 
 import (
 	"errors"
-	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 
+	"github.com/mpangrazzi/r3/internal/proc"
 	"github.com/mpangrazzi/r3/internal/store"
 )
 
 // ErrConflict means a patch no longer applies to the PR worktree.
 var ErrConflict = errors.New("the Edit no longer applies to the PR worktree")
 
-// Scratch is a temporary worktree an Edit runs in (ADR 0006). Base is the
-// tree it started from, so its diff holds only what the Edit changed.
+// Scratch is a temporary worktree: an Edit runs in one (ADR 0006), and Bench
+// checks the merge-base out in one. Base is the tree it started from, so its
+// diff holds only what was changed in it.
 type Scratch struct{ Path, Base string }
 
-// ScratchDir makes a new, empty directory for an Edit of PR number, in the
+// ScratchDir makes a new, empty directory for a Scratch of PR number, in the
 // cache next to the PR worktrees.
 func (r *Repo) ScratchDir(number int) (string, error) {
 	dir, err := store.Cache("edits", r.Owner, r.Name, strconv.Itoa(number))
@@ -117,12 +117,6 @@ func (r *Repo) RemoveScratch(path string) error {
 
 // gitIn is git with stdin.
 func gitIn(dir, stdin string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Stdin = strings.NewReader(stdin)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), strings.TrimSpace(string(out)))
-	}
-	return string(out), nil
+	out, err := proc.Run(dir, strings.NewReader(stdin), "git", args...)
+	return string(out), err
 }

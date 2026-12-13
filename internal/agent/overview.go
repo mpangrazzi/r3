@@ -83,15 +83,7 @@ func OverviewJob(r *analysis.Review, title, body, dir, model string) (j Job, omi
 }
 
 func entry(c *analysis.Change) string {
-	add, del := 0, 0
-	for _, l := range c.Lines {
-		switch l.Kind {
-		case '+':
-			add++
-		case '-':
-			del++
-		}
-	}
+	add, del := c.Stat()
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n## %s %s\n%s · %s · +%d -%d\n", c.ID, c.Symbol, c.File, c.Kind, add, del)
 	if len(c.Signals) > 0 {

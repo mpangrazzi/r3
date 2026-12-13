@@ -46,6 +46,19 @@ type Change struct {
 	Signals []Signal
 }
 
+// Stat counts c's added and deleted lines.
+func (c *Change) Stat() (add, del int) {
+	for _, l := range c.Lines {
+		switch l.Kind {
+		case '+':
+			add++
+		case '-':
+			del++
+		}
+	}
+	return
+}
+
 type Theme struct {
 	Title, Why string
 	Noise      bool

@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/proc"
 	"github.com/mpangrazzi/r3/internal/store"
 )
 
@@ -236,17 +237,8 @@ func git(dir string, args ...string) (string, error) {
 }
 
 func gitRaw(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), strings.TrimSpace(string(ee.Stderr)))
-		}
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
-	}
-	return string(out), nil
+	out, err := proc.Run(dir, nil, "git", args...)
+	return string(out), err
 }
 
 // Prune removes the cached worktrees, and their refs/r3/pull/N/* refs, of the

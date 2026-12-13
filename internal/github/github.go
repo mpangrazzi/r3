@@ -8,7 +8,8 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
-	"strings"
+
+	"github.com/mpangrazzi/r3/internal/proc"
 )
 
 // PR is the metadata r3 needs about a pull request.
@@ -118,15 +119,4 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 	return pr, nil
 }
 
-func gh(args ...string) ([]byte, error) {
-	out, err := exec.Command("gh", args...).Output()
-	if err != nil {
-		args = args[:min(len(args), 2)] // a GraphQL query would drown the message
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return nil, fmt.Errorf("gh %s: %s", strings.Join(args, " "), strings.TrimSpace(string(ee.Stderr)))
-		}
-		return nil, fmt.Errorf("gh %s: %w", strings.Join(args, " "), err)
-	}
-	return out, nil
-}
+func gh(args ...string) ([]byte, error) { return proc.Run("", nil, "gh", args...) }

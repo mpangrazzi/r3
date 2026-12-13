@@ -89,7 +89,7 @@ func (m *Model) startBench(d agent.InsightDef, sc agent.Scope) tea.Cmd {
 	ask := &consentAsk{fork: m.pr.Fork, info: "Bench: " + r.out[0], ok: m.consented()}
 	ask.then = func() tea.Cmd {
 		return func() tea.Msg {
-			dir, err := rp.ScratchDir(num) // reuses the Edit scratch worktree, checked out at the merge-base
+			dir, err := rp.ScratchDir(num) // a new scratch worktree, at the merge-base, removed when done
 			if err != nil {
 				return benchMsg{r, agent.BenchOutcome{}, err}
 			}
