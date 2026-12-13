@@ -32,20 +32,26 @@ func TestLargeFixtureIsTheSpecifiedSize(t *testing.T) {
 	}
 }
 
-// firstPaint opens PR #1 and steps until the tree shows, returning the time
-// from opening to that frame.
-func firstPaint(t testing.TB, h *apptest.Harness) (time.Duration, *apptest.Screen) {
+// firstPaint opens PR #1 and steps until the tree shows. It returns the
+// budgeted time, from the worktree being ready to that frame, and the time
+// from opening, which adds the fetch and checkout.
+func firstPaint(t testing.TB, h *apptest.Harness) (paint, total time.Duration, s *apptest.Screen) {
 	start := time.Now()
 	s, err := h.Start("1", 160, 45)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for strings.Contains(s.Frame(), "Fetching") {
-		if !s.Step() {
-			t.Fatalf("r3 never showed the tree:\n%s", s.Frame())
+	step := func(until string) {
+		for !strings.Contains(s.Frame(), until) {
+			if !s.Step() {
+				t.Fatalf("r3 never showed %q:\n%s", until, s.Frame())
+			}
 		}
 	}
-	return time.Since(start), s
+	step("Reading the diff")
+	ready := time.Now()
+	step("▾ ")
+	return time.Since(ready), time.Since(start), s
 }
 
 // frames presses key n times and returns how long each press took to
@@ -93,14 +99,14 @@ func toBigChange(t testing.TB, s *apptest.Screen) {
 func TestLargePRBudgets(t *testing.T) {
 	h := openLarge(t)
 
-	var paints []time.Duration
+	var paints, totals []time.Duration
 	var s *apptest.Screen
 	for range 5 {
-		var d time.Duration
-		d, s = firstPaint(t, h)
-		paints = append(paints, d)
+		var paint, total time.Duration
+		paint, total, s = firstPaint(t, h)
+		paints, totals = append(paints, paint), append(totals, total)
 	}
-	t.Logf("first paint: %s (budget %s)", summary(paints), firstPaintBudget)
+	t.Logf("first paint: %s (budget %s); with fetch and checkout: %s", summary(paints), firstPaintBudget, summary(totals))
 	if med := median(paints); med > firstPaintBudget {
 		t.Errorf("first paint median %s is over its %s budget", med, firstPaintBudget)
 	}

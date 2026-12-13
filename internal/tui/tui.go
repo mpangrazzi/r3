@@ -113,13 +113,18 @@ func Open(dir, arg string, o Options) (*Model, error) {
 	return &Model{repo: r, pr: pr, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, full: map[string]bool{}, expand: map[string]int{}, llm: llmState{opts: o}}, nil
 }
 
+// checkedOutMsg says the PR's worktree is ready, at wt.
+type checkedOutMsg struct {
+	wt  repo.Worktree
+	err error
+}
+
 // loadedMsg carries the hunk-level Review, shown at once, and symbols, the
 // command that parses both sides into the symbol-level Review.
 type loadedMsg struct {
 	review  *analysis.Review
 	symbols tea.Cmd
 	err     error
-	wt      repo.Worktree
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -129,32 +134,44 @@ func (m *Model) Init() tea.Cmd {
 	r, pr := m.repo, m.pr
 	return tea.Batch(m.loadThreads(), func() tea.Msg {
 		wt, err := r.Checkout(pr.Number, pr.BaseRef)
-		if err != nil {
-			return loadedMsg{err: err}
-		}
+		return checkedOutMsg{wt, err}
+	})
+}
+
+// load reads the PR's diff into the hunk-level Review. Blobs are read through
+// one process, kept open for the symbol parsing that follows.
+func (m *Model) load(wt repo.Worktree) tea.Cmd {
+	r := m.repo
+	return func() tea.Msg {
 		diff, err := r.Diff(wt)
 		if err != nil {
 			return loadedMsg{err: err}
 		}
-		in, err := r.NoiseInput(wt)
+		blobs, err := r.Blobs()
 		if err != nil {
 			return loadedMsg{err: err}
 		}
-		hunks, err := analysis.Analyze(diff, in)
+		var hunks *analysis.Review
+		in, err := r.NoiseInput(wt, blobs)
+		if err == nil {
+			hunks, err = analysis.Analyze(diff, in)
+		}
 		if err != nil {
+			blobs.Close()
 			return loadedMsg{err: err}
 		}
 		in.Blob = func(side analysis.Side, path string) []byte {
 			if side == analysis.Base {
-				return r.Blob(wt.Base, path)
+				return blobs.Get(wt.Base, path)
 			}
-			return r.Blob(wt.Head, path)
+			return blobs.Get(wt.Head, path)
 		}
-		return loadedMsg{review: hunks, wt: wt, symbols: func() tea.Msg {
+		return loadedMsg{review: hunks, symbols: func() tea.Msg {
+			defer blobs.Close()
 			review, _ := analysis.Analyze(diff, in) // the diff already parsed once
 			return symbolsMsg{hunks: hunks, review: review}
 		}}
-	})
+	}
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -180,8 +197,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+	case checkedOutMsg:
+		if m.wt, m.err = msg.wt, msg.err; m.err == nil {
+			return m, m.load(msg.wt)
+		}
 	case loadedMsg:
-		m.review, m.err, m.wt, m.parsing = msg.review, msg.err, msg.wt, msg.symbols != nil
+		m.review, m.err, m.parsing = msg.review, msg.err, msg.symbols != nil
 		return m, msg.symbols
 	case symbolsMsg:
 		return m, m.symbolsLoaded(msg)
@@ -324,6 +345,8 @@ func (m *Model) render() string {
 	switch {
 	case m.err != nil:
 		left = wrap("Could not open the PR: "+m.err.Error(), lw-2)
+	case m.review == nil && m.wt.Path != "":
+		left = []string{dim.Render("Reading the diff…")}
 	case m.review == nil:
 		left = []string{dim.Render(fmt.Sprintf("Fetching pull/%d/head…", m.pr.Number))}
 	case len(m.review.Themes) == 0:
