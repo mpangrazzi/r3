@@ -52,12 +52,20 @@ var originRe = regexp.MustCompile(`github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$`
 
 // Find returns the clone containing dir and the GitHub repo its origin names.
 func Find(dir string) (*Repo, error) {
+	// Both are on the way to the first paint: run them at once.
+	var url string
+	var urlErr error
+	done := make(chan struct{})
+	go func() {
+		url, urlErr = git(dir, "config", "--get", "remote.origin.url")
+		close(done)
+	}()
 	top, err := git(dir, "rev-parse", "--show-toplevel")
+	<-done
 	if err != nil {
 		return nil, errors.New("not inside a git clone. Run r3 from a clone of the PR's repository")
 	}
-	url, err := git(top, "config", "--get", "remote.origin.url")
-	if err != nil {
+	if urlErr != nil {
 		return nil, errors.New("this clone has no origin remote")
 	}
 	m := originRe.FindStringSubmatch(url)

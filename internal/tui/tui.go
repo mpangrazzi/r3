@@ -86,12 +86,11 @@ var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`
 
 // Open checks the environment, finds the clone containing dir and reads the
 // metadata of the PR that arg (a number or a GitHub PR URL) names. The PR
-// head is fetched later, by the command Init returns.
+// head is fetched later, by the command Init returns. A PR opened before is
+// read from the cache, with no network call, and refreshed after the first
+// paint (see refresh.go).
 func Open(dir, arg string, o Options) (*Model, error) {
 	if err := repo.Check(); err != nil {
-		return nil, err
-	}
-	if err := github.Check(); err != nil {
 		return nil, err
 	}
 	r, err := repo.Find(dir)
@@ -108,11 +107,16 @@ func Open(dir, arg string, o Options) (*Model, error) {
 	if err != nil || n <= 0 {
 		return nil, errors.New("usage: r3 <number|url>")
 	}
-	pr, err := github.FetchPR(r.Owner, r.Name, n)
-	if err != nil {
+	m := &Model{repo: r, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, full: map[string]bool{}, expand: map[string]int{}, llm: llmState{opts: o}}
+	if lo, ok := loadLastOpen(r, n); ok {
+		m.pr, m.wt = lo.PR, lo.WT
+		return m, nil
+	}
+	if err := github.Check(); err != nil {
 		return nil, err
 	}
-	return &Model{repo: r, pr: pr, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, full: map[string]bool{}, expand: map[string]int{}, llm: llmState{opts: o}}, nil
+	m.pr, err = github.FetchPR(r.Owner, r.Name, n)
+	return m, err
 }
 
 // checkedOutMsg says the PR's worktree is ready, at wt.
@@ -121,9 +125,11 @@ type checkedOutMsg struct {
 	err error
 }
 
-// loadedMsg carries the hunk-level Review, shown at once, and symbols, the
-// command that parses both sides into the symbol-level Review.
+// loadedMsg carries the hunk-level Review of the head wt is at, shown at
+// once, and symbols, the command that parses both sides into the
+// symbol-level Review.
 type loadedMsg struct {
+	head    string
 	review  *analysis.Review
 	symbols tea.Cmd
 	err     error
@@ -133,9 +139,15 @@ func (m *Model) Init() tea.Cmd {
 	if m.screen == inboxScreen {
 		return m.initInbox()
 	}
+	if wt := m.wt; wt.Path != "" { // from the cache: paint it, then ask GitHub
+		return tea.Batch(func() tea.Msg { return checkedOutMsg{wt: wt} }, m.loadThreads(), m.refresh())
+	}
 	r, pr := m.repo, m.pr
 	return tea.Batch(m.loadThreads(), func() tea.Msg {
 		wt, err := r.Checkout(pr.Number, pr.BaseRef)
+		if err == nil {
+			saveLastOpen(r, pr, wt)
+		}
 		return checkedOutMsg{wt, err}
 	})
 }
@@ -147,7 +159,7 @@ func (m *Model) load(wt repo.Worktree) tea.Cmd {
 	return func() tea.Msg {
 		blobs, err := r.Blobs()
 		if err != nil {
-			return loadedMsg{err: err}
+			return loadedMsg{head: wt.Head, err: err}
 		}
 		// The diff and the Noise input are independent git reads: overlap them.
 		var diff string
@@ -165,7 +177,7 @@ func (m *Model) load(wt repo.Worktree) tea.Cmd {
 		}
 		if err != nil {
 			blobs.Close()
-			return loadedMsg{err: err}
+			return loadedMsg{head: wt.Head, err: err}
 		}
 		in.Blob = func(side analysis.Side, path string) []byte {
 			if side == analysis.Base {
@@ -173,7 +185,7 @@ func (m *Model) load(wt repo.Worktree) tea.Cmd {
 			}
 			return blobs.Get(wt.Head, path)
 		}
-		return loadedMsg{review: hunks, symbols: func() tea.Msg {
+		return loadedMsg{head: wt.Head, review: hunks, symbols: func() tea.Msg {
 			defer blobs.Close()
 			review, _ := analysis.Analyze(diff, in) // the diff already parsed once
 			return symbolsMsg{hunks: hunks, review: review}
@@ -208,12 +220,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 	case checkedOutMsg:
-		if m.wt, m.err, m.note = msg.wt, msg.err, cmp.Or(msg.wt.Note, m.note); m.err == nil { // m.note: Edits left by an earlier session (delivery.go)
-			return m, m.load(msg.wt)
+		if m.wt, m.err, m.note = msg.wt, msg.err, cmp.Or(msg.wt.Note, m.note); m.err == nil {
+			return m, tea.Batch(m.load(msg.wt), m.leftovers(msg.wt))
 		}
 	case loadedMsg:
+		if msg.head != m.wt.Head { // the head moved meanwhile: symbols only closes its blobs
+			return m, msg.symbols
+		}
 		m.review, m.err, m.parsing = msg.review, msg.err, msg.symbols != nil
+		m.clampNav()
 		return m, msg.symbols
+	case refreshedMsg:
+		return m, m.refreshed(msg)
 	case symbolsMsg:
 		return m, m.symbolsLoaded(msg)
 	case overviewMsg:
@@ -277,6 +295,20 @@ func (m *Model) rows() []row {
 		}
 	}
 	return rs
+}
+
+// clampNav keeps the cursor inside a Review that replaced the one it was in.
+func (m *Model) clampNav() {
+	if m.review == nil {
+		return
+	}
+	ts := m.review.Themes
+	if len(ts) == 0 {
+		m.nav.focus, m.nav.theme = onTheme, 0
+		return
+	}
+	m.nav.theme = min(m.nav.theme, len(ts)-1)
+	m.nav.change = min(m.nav.change, len(ts[m.nav.theme].ChangeIDs)-1)
 }
 
 func (m *Model) cursorRow(rs []row) int {

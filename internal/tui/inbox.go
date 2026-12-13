@@ -43,9 +43,11 @@ type inboxMsg struct {
 	err error
 }
 
-// openedMsg carries the full metadata of the PR the Reviewer chose.
+// openedMsg carries the full metadata of the PR the Reviewer chose, and its
+// worktree when it comes from the cache.
 type openedMsg struct {
 	pr  github.PR
+	wt  repo.Worktree
 	err error
 }
 
@@ -146,7 +148,7 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 			return nil, true
 		}
 		m.Close()
-		m.pr, m.review, m.err, m.screen = msg.pr, nil, nil, reviewScreen
+		m.pr, m.wt, m.review, m.err, m.screen = msg.pr, msg.wt, nil, nil, reviewScreen
 		m.th, m.full = threadState{}, map[string]bool{}
 		m.nav = nav{open: map[int]bool{0: true}}
 		return m.Init(), true
@@ -179,9 +181,12 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 		case "enter":
 			if len(items) > 0 {
 				n, r := items[clamp(s.cursor, 0, len(items)-1)].Number, m.repo
+				if lo, ok := loadLastOpen(r, n); ok {
+					return func() tea.Msg { return openedMsg{pr: lo.PR, wt: lo.WT} }, true
+				}
 				return func() tea.Msg {
 					pr, err := github.FetchPR(r.Owner, r.Name, n)
-					return openedMsg{pr, err}
+					return openedMsg{pr: pr, err: err}
 				}, true
 			}
 		default:
