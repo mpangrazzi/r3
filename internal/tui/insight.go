@@ -1,11 +1,9 @@
 package tui
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -174,7 +172,7 @@ func (m *Model) startRun(d agent.InsightDef, sc agent.Scope, q string) tea.Cmd {
 	m.ins.sel = 0
 	job := agent.InsightJob(d, sc, agent.Context{
 		Repo: m.repo.Owner + "/" + m.repo.Name, Title: m.pr.Title, Body: m.pr.Body,
-		Dir: m.wt.Path, Model: cmp.Or(m.llm.opts.Model, os.Getenv("R3_MODEL"), "sonnet"),
+		Dir: m.wt.Path, Model: agent.Model(m.llm.opts.Model),
 	}, q)
 	path, base := m.insightPath(d, sc), firstNew(sc.Changes[0])
 	return func() tea.Msg {

@@ -1,11 +1,9 @@
 package tui
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
@@ -17,7 +15,7 @@ import (
 
 // Options are r3's command-line options.
 type Options struct {
-	Model string // --model; empty means $R3_MODEL, then sonnet
+	Model string // --model: see agent.Model
 	NoLLM bool   // --no-llm: stay in the deterministic view
 }
 
@@ -55,7 +53,7 @@ func (m *Model) startOverview() tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.llm.cancel = cancel
 	r, pr, wt, owner, name := m.review, m.pr, m.wt, m.repo.Owner, m.repo.Name
-	model := cmp.Or(m.llm.opts.Model, os.Getenv("R3_MODEL"), "sonnet")
+	model := agent.Model(m.llm.opts.Model)
 	return func() tea.Msg {
 		job := agent.OverviewJob(r, pr.Title, pr.Body, wt.Path, model)
 		msg := overviewMsg{review: r, omitted: job.Omitted, total: job.Total}

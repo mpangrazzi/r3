@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -206,7 +205,7 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		e.step, e.cancel = editing, cancel
 		job := agent.EditJob(e.instr, e.sc, agent.Context{
 			Repo: m.repo.Owner + "/" + m.repo.Name, Title: m.pr.Title, Body: m.pr.Body,
-			Dir: msg.scr.Path, Model: cmp.Or(m.llm.opts.Model, os.Getenv("R3_MODEL"), "sonnet"),
+			Dir: msg.scr.Path, Model: agent.Model(m.llm.opts.Model),
 		})
 		r, scr := m.repo, msg.scr
 		return func() tea.Msg {

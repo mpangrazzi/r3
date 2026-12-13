@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -254,7 +253,7 @@ func (m *Model) deliver(es []*edit) tea.Cmd {
 	d.cancel = cancel
 	job := agent.MessageJob(strings.Join(diffs, ""), agent.Context{
 		Repo: m.repo.Owner + "/" + m.repo.Name, Title: m.pr.Title, Dir: m.wt.Path,
-		Model: cmp.Or(m.llm.opts.Model, os.Getenv("R3_MODEL"), "sonnet"),
+		Model: agent.Model(m.llm.opts.Model),
 	})
 	return func() tea.Msg {
 		var res agent.MessageResult

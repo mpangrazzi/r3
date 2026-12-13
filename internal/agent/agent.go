@@ -4,10 +4,12 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -46,6 +48,10 @@ type Job struct {
 	// Omitted of Total digest entries did not fit the Overview prompt.
 	Omitted, Total int
 }
+
+// Model is the claude model every job runs on: flag (--model), else
+// $R3_MODEL, else sonnet.
+func Model(flag string) string { return cmp.Or(flag, os.Getenv("R3_MODEL"), "sonnet") }
 
 // ErrNoClaude means the claude CLI is not on PATH.
 var ErrNoClaude = errors.New("claude is not installed")
