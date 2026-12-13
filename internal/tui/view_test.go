@@ -175,3 +175,25 @@ func TestExpandReadsWorktreeFileAndIsFastOnBigFiles(t *testing.T) {
 	s.Keys("+")
 	expect(t, s.Frame(), []string{"hunk only"}, nil)
 }
+
+func TestHelpTallerThanTheTerminalScrolls(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("7", 120, 20)
+	s.Keys("?")
+	first, last := "move down / up", "turn the selected Finding into a Draft Comment"
+	expect(t, s.Frame(), []string{first, "more below"}, []string{last})
+	checkSize(t, "help", s.Frame(), 120, 20)
+
+	s.Keys("pgdown", "pgdown", "pgdown")
+	expect(t, s.Frame(), []string{last}, []string{first, "more below"})
+	s.Keys("pgup", "pgup", "pgup")
+	expect(t, s.Frame(), []string{first, "more below"}, nil)
+
+	for range 40 {
+		s.Keys("j")
+	}
+	expect(t, s.Frame(), []string{last}, []string{"more below"})
+	s.Keys("k")
+	expect(t, s.Frame(), []string{"more below"}, nil)
+	checkSize(t, "help", s.Frame(), 120, 20)
+}

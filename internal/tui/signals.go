@@ -118,7 +118,7 @@ func (m *Model) onSignals() bool {
 
 func (m *Model) openSignals() {
 	if m.review != nil && len(m.review.Themes) > 0 && m.nav.focus != onTheme {
-		m.ov = signalsOverlay
+		m.ov, m.ovTop = signalsOverlay, 0
 	} else {
 		m.note = "select a Change to see its Signals"
 	}

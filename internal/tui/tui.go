@@ -67,6 +67,7 @@ type Model struct {
 	parsing bool
 	// view extras: see keys.go and view.go.
 	ov     overlay
+	ovTop  int   // first row shown of the help or Signals overlay
 	q      input // the palette's query
 	sel    int   // palette selection
 	sr     search
