@@ -132,11 +132,21 @@ func (m *Model) editScope() agent.Scope {
 	if lo < 0 {
 		return s
 	}
-	_, a := lineSide(c.Lines[lo])
-	_, b := lineSide(c.Lines[hi])
-	where := fmt.Sprintf("line %d", a)
-	if a != b {
-		where = fmt.Sprintf("lines %d-%d", a, b)
+	// Head line numbers, as the prompt's diff shows them.
+	var news []int
+	for _, l := range c.Lines[lo : hi+1] {
+		if l.New > 0 {
+			news = append(news, l.New)
+		}
+	}
+	var where string
+	switch {
+	case len(news) == 0:
+		where = fmt.Sprintf("the removed line %q", strings.TrimSpace(c.Lines[lo].Text))
+	case news[0] == news[len(news)-1]:
+		where = fmt.Sprintf("line %d", news[0])
+	default:
+		where = fmt.Sprintf("lines %d-%d", news[0], news[len(news)-1])
 	}
 	s.Label = fmt.Sprintf("%s of %s in %s", where, c.File, c.Symbol)
 	return s
@@ -233,8 +243,8 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			}
 			return nil, true
 		}
-		if m.ed.show == nil {
-			return nil, false
+		if m.ed.show == nil || m.rv.phase != reading || m.th.reply.on || m.ins.ask.on {
+			return nil, false // another prompt owns the keys
 		}
 		switch msg.String() {
 		case "j", "down":

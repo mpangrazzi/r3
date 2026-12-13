@@ -153,7 +153,9 @@ func TestSecondEditOnTheSameLinesIsAConflictAndReRunsOnTopOfTheFirst(t *testing.
 	}
 	expect(t, s.Frame(), []string{"Edit 2", "conflict", "t re-run"}, nil)
 
-	s.Keys("t")
+	s.Keys("esc", "k", "v", "j", "e")
+	expect(t, s.Frame(), []string{"Edit lines 7-8 of widget/size.go in Large"}, nil)
+	s.Keys("esc", "E", "t")
 	expect(t, s.Frame(), []string{"b▏"}, nil)
 	s.Keys("enter", "E")
 	expect(t, s.Frame(), []string{"Edit 3", "-    return 100", "+    return 101"}, nil)
