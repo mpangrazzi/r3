@@ -47,7 +47,7 @@ The deterministic structure appears at once. The LLM-written Goal and Themes str
 21. As a Reviewer, I want `n`/`N` to jump to the next/previous unreviewed Change, skipping Noise, so that working through a review is one key per step.
 22. As a Reviewer, I want Reviewed marks to survive rebases and force-pushes when a Change's content didn't change, so that I never re-read approved code.
 23. As a Reviewer, I want a Reviewed mark to clear automatically when the Author changes that Change's content, so that I can't miss a modification.
-24. As a Reviewer, I want a "new since my last review" filter, so that a re-review shows only what changed.
+24. As a Reviewer, I want a "new since my last review" filter, so that a re-review shows only what changed. `u` shows the unreviewed Changes. That equals "new or changed since my last review", because a Reviewed mark is keyed by content and clears on any change to it (ADR 0005).
 25. As a Reviewer, I want overall and per-Theme progress counts, so that I know how much is left.
 
 ### Signals
@@ -152,7 +152,7 @@ type Theme struct{ Title, Why string; Noise bool; ChangeIDs []string }
 type Review struct{ Goal string; Themes []Theme; Changes map[string]*Change }
 ```
 
-**Overview job** input is a digest: PR title and body, then per non-Noise Change its ID, symbol signature, file, kind, stats, Signals and first ~20 diff lines. A hard token cap drops the lowest-ranked Changes first and says so in the prompt. Output schema: `{goal: string, themes: [{title, why, change_ids: [string]}]}`, ordered by attention. Post-processing enforces the partition: unknown IDs are dropped, duplicates keep their first assignment, unassigned Changes go to "Other", and Noise is appended last.
+**Overview job** input is a digest: PR title and body, then per non-Noise Change its ID, symbol signature, file, kind, stats, Signals and first ~20 diff lines. A hard token cap drops the lowest-ranked Changes first and says so in the prompt. Output schema: `{goal: string, themes: [{title, why, change_ids: [string]}]}`, ordered by attention. Post-processing enforces the partition: unknown IDs are dropped, duplicates keep their first assignment, an unassigned Change joins the Theme holding most of its directory siblings, and goes to "Other" only when no sibling was placed. Noise is appended last.
 
 **Thresholds** (built in for v1; repo config overrides deferred):
 
@@ -170,7 +170,7 @@ type Review struct{ Goal string; Themes []Theme; Changes map[string]*Change }
 
 **Commit eligibility**: the Reviewer has push access, and either the head repo is the base repo, or `maintainer_can_modify` is true and the fork is user-owned.
 
-**Keys** (every key is a row of the key table in `internal/tui/keys.go`, which `?` lists): `j/k` move · `l/enter` in · `h/esc` out · `d` full diff of Noise · `+` expand · `s` side-by-side · `o` open in `$EDITOR` · `x` Reviewed · `n/N` next/prev unreviewed (or search hit) · `u` new-only filter · `c` comment · `v` select range · `P` pending review (`e` edit, `x` delete, `s` submit) · `r/R` reply/resolve · `space` Insights drawer · `w` widen scope · `[`/`]` Findings · `1`-`6` run an Insight · `f`/`C` Finding to Edit / Draft Comment · `e` Edit · `E` next Edit · `a` accept · `X` discard · `t` retry · `D` deliver accepted Edits (`tab` Suggestion or Commit, `X` discard, `enter` deliver) · `/` search · `:` palette · `?` help · `q` quit.
+**Keys** (every key is a row of the key table in `internal/tui/keys.go`, which `?` lists): `j/k` move · `l/enter` in · `h/esc` out · `d` full diff of Noise · `+` expand · `s` side-by-side · `o` open in `$EDITOR` · `x` Reviewed · `n/N` next/prev unreviewed (or search hit) · `u` new-only filter · `c` comment · `v` select range · `P` pending review (`e` edit, `x` delete, `s` submit) · `r/R` reply/resolve · `space` Insights drawer · `w` widen scope · `[`/`]` Findings · `1`-`8` run an Insight · `f`/`C` Finding to Edit / Draft Comment · `e` Edit · `E` next Edit · `a` accept · `X` discard · `t` retry · `D` deliver accepted Edits (`tab` Suggestion or Commit, `X` discard, `enter` deliver) · `/` search · `:` palette · `?` help · `q` quit.
 
 ### Performance budgets
 
@@ -210,3 +210,10 @@ There is no prior art in the repo besides the prototype. These seams set the con
 - **Agent isolation must be verified before any agent ticket ships.** We confirmed that the flags exist (`claude --help`, v2.1.345), not that they behave as needed. A spike must show that a hook and an MCP server planted in a PR worktree do not run. The research also notes that `--bare` is planned to become the default for `-p`; r3 must pass its flags explicitly and re-check on CLI upgrades.
 - The remaining agent risk is prompt injection from the PR's code or `CLAUDE.md`. With read-only analysis tools, the worst case is a misleading Finding, and Edits are always reviewed before acceptance.
 - Most linter rules behind the thresholds are off by default in their own tools. "Default" here means "the documented value once enabled". The `?` badge help must say this honestly.
+
+### Known limits (v1)
+
+- No test discovery for TypeScript or JavaScript: the Tests Insight finds Go and Python tests only.
+- Symbols arrive in one pass. The hunk-level tree shows first, then the whole symbol-level Review replaces it; parsing does not stream per file.
+- Side-by-side view places a thread after the paired block of lines it belongs to, not under its exact row, and ignores `+` expansion.
+- The highlight cache is per line of text, not per blob SHA. Its size is bounded by the large-PR heap test (64 MiB ceiling), not by eviction.
