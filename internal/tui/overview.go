@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,6 +27,9 @@ type Options struct {
 type llmState struct {
 	opts   Options
 	status string
+	// notice stays in the status line once the Overview is in, when the
+	// digest left Changes out.
+	notice string
 	cancel context.CancelFunc
 }
 
@@ -33,6 +37,8 @@ type overviewMsg struct {
 	review *analysis.Review // the Review it was asked for
 	res    agent.OverviewResult
 	err    error
+	// omitted of total Changes did not fit the digest.
+	omitted, total int
 }
 
 // startOverview overlays the Goal and Themes on the symbol-level Review,
@@ -52,7 +58,8 @@ func (m *Model) startOverview() tea.Cmd {
 	r, pr, wt, owner, name := m.review, m.pr, m.wt, m.repo.Owner, m.repo.Name
 	model := cmp.Or(m.llm.opts.Model, os.Getenv("R3_MODEL"), "sonnet")
 	return func() tea.Msg {
-		msg := overviewMsg{review: r}
+		job := agent.OverviewJob(r, pr.Title, pr.Body, wt.Path, model)
+		msg := overviewMsg{review: r, omitted: job.Omitted, total: job.Total}
 		path, err := overviewPath(owner, name, wt.Head)
 		if err != nil {
 			msg.err = err
@@ -61,7 +68,6 @@ func (m *Model) startOverview() tea.Cmd {
 		if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &msg.res) == nil {
 			return msg
 		}
-		job := agent.OverviewJob(r, pr.Title, pr.Body, wt.Path, model)
 		if msg.err = agent.Run(ctx, job, &msg.res); msg.err == nil {
 			// The cache is an optimisation: a failed write costs a rerun.
 			b, _ := json.Marshal(msg.res)
@@ -96,7 +102,10 @@ func (m *Model) overviewLoaded(msg overviewMsg) {
 		m.llm.status = "Goal and Themes failed: " + msg.err.Error()
 		return
 	}
-	m.llm.status = ""
+	m.llm.status, m.llm.notice = "", ""
+	if msg.omitted > 0 {
+		m.llm.notice = fmt.Sprintf("Overview saw %d of %d Changes; the rest are grouped by directory", msg.total-msg.omitted, msg.total)
+	}
 	id := ""
 	if m.nav.focus != onTheme {
 		id = m.review.Themes[m.nav.theme].ChangeIDs[m.nav.change]
@@ -124,5 +133,5 @@ func (m *Model) stopOverview() {
 	if m.llm.cancel != nil {
 		m.llm.cancel()
 	}
-	m.llm.cancel, m.llm.status = nil, ""
+	m.llm.cancel, m.llm.status, m.llm.notice = nil, "", ""
 }

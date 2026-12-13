@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -74,4 +75,23 @@ func TestHelpListsEveryKey(t *testing.T) {
 			t.Errorf("help lacks a row for %q:\n%s", row, f)
 		}
 	}
+}
+
+func TestBigPROverviewSaysItSawOnlyPartOfTheChanges(t *testing.T) {
+	var base, head strings.Builder
+	base.WriteString("package big\n")
+	head.WriteString("package big\n")
+	for i := range 80 {
+		fmt.Fprintf(&base, "\nfunc F%d() {\n\t_ = 0\n}\n", i)
+		fmt.Fprintf(&head, "\nfunc F%d() {\n", i)
+		for l := range 20 {
+			fmt.Fprintf(&head, "\t_ = %q // %d\n", strings.Repeat("x", 150), l)
+		}
+		head.WriteString("}\n")
+	}
+	h := apptest.New(t, apptest.PR{Number: 7, Base: map[string]string{"big/b.go": base.String()}, Head: map[string]string{"big/b.go": head.String()}})
+	ids := changeIDs(t, h)
+	h.Reply("claude", overviewReply("g", theme("Some", "w", ids["F0"])))
+	f := h.Open("7", 200, 30).Frame()
+	expect(t, f, []string{"Overview saw", "Changes; the rest are grouped by directory"}, nil)
 }

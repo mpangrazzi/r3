@@ -411,6 +411,9 @@ func (m *Model) status() string {
 	if m.llm.status != "" {
 		keys = " " + m.llm.status + " ·" + keys
 	}
+	if m.llm.notice != "" {
+		keys = " " + m.llm.notice + " ·" + keys
+	}
 	if m.rd.only {
 		keys = " new only ·" + keys
 	}
