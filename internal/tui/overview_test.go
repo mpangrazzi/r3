@@ -179,7 +179,7 @@ func TestOverviewIsCachedByHeadSHA(t *testing.T) {
 
 	s := h.Open("7", 120, 30)
 
-	expect(t, s.Frame(), []string{"GOAL  Let callers pick a widget size", "▾ Size API  1"}, []string{"claude is writing"})
+	expect(t, s.Frame(), []string{"GOAL  Let callers pick a widget size", "▾ Size API  2"}, []string{"claude is writing"})
 	if n := len(h.Calls("claude")); n != before {
 		t.Errorf("reopening at the same head ran claude %d more times", n-before)
 	}
