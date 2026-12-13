@@ -75,7 +75,7 @@ func (m *Model) guarded(then func() tea.Cmd) tea.Cmd {
 // says whether d also runs its LLM half.
 func (m *Model) commandInsight(d agent.InsightDef, sc agent.Scope) (cmd tea.Cmd, llm bool) {
 	switch d.Backend {
-	case agent.Lint:
+	case agent.StyleLint, agent.PerfLint:
 		return m.startLint(d, sc), true
 	case agent.Tests:
 		return m.startTests(d, sc), false
@@ -104,7 +104,7 @@ func (m *Model) addCommandRun(d agent.InsightDef, sc agent.Scope) *run {
 }
 
 func (m *Model) startLint(d agent.InsightDef, sc agent.Scope) tea.Cmd {
-	perf := d.Key == "perf"
+	perf := d.Backend == agent.PerfLint
 	plan, notes := agent.LintPlan(m.wt.Path, perf, sc.Changes)
 	r := m.addCommandRun(d, sc)
 	if r == nil {
@@ -220,7 +220,7 @@ func commandLines(r *run) []string {
 	if r.kind == agent.Bench {
 		return benchLines(r)
 	}
-	lint := r.kind == agent.Lint
+	lint := r.kind.Lint()
 	name := r.def.Name
 	if lint {
 		name += " lint"
