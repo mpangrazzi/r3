@@ -66,7 +66,7 @@ func insightKeys() []keyDef {
 		{"space", "insights", "open or close the Insight drawer for the selection", (*Model).toggleDrawer},
 		{"w", "widen insight scope", "drawer scope: the Change, its Theme, the whole PR", (*Model).widen},
 		{"]", "next finding", "select the next Finding and jump to its line", func(m *Model) tea.Cmd { m.stepFinding(1); return nil }},
-		{"X", "cancel insights", "stop every running Insight, including Bench's two runs", func(m *Model) tea.Cmd { m.cancelInsights(); return nil }},
+		{"ctrl+x", "cancel insights", "stop every running Insight, including Bench's two runs", func(m *Model) tea.Cmd { m.cancelInsights(); return nil }},
 		{"[", "previous finding", "select the previous Finding and jump to its line", func(m *Model) tea.Cmd { m.stepFinding(-1); return nil }},
 	}
 	for i, d := range agent.Insights {

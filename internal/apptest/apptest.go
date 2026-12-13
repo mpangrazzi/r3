@@ -311,14 +311,6 @@ func (s *Screen) send(msg tea.Msg) {
 	s.pending = append(s.pending, cmd)
 }
 
-// Close quits r3 as the Reviewer does: it stops what is still running. It is
-// safe to call while another goroutine is inside Settle.
-func (s *Screen) Close() {
-	if c, ok := s.m.(interface{ Close() }); ok {
-		c.Close()
-	}
-}
-
 // Settle runs scheduled commands, feeding their messages back, until none remain.
 func (s *Screen) Settle() {
 	for s.Step() {

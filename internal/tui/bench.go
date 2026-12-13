@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mpangrazzi/r3/internal/agent"
+	"github.com/mpangrazzi/r3/internal/repo"
 )
 
 // The Bench Insight (Go): the benchmarks that mention the selection, run on
@@ -92,16 +93,20 @@ func (m *Model) startBench(d agent.InsightDef, sc agent.Scope) tea.Cmd {
 		n, agent.BenchCount, est.Round(time.Second))}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
-	rp, wt := m.repo, m.wt
+	rp, wt, num := m.repo, m.wt, m.pr.Number
 	ask := &consentAsk{fork: m.pr.Fork, info: "Bench: " + r.out[0], ok: m.consented()}
 	ask.then = func() tea.Cmd {
 		return func() tea.Msg {
-			base, remove, err := rp.TempWorktree(wt.Base)
+			dir, err := rp.ScratchDir(num) // reuses the Edit scratch worktree, checked out at the merge-base
 			if err != nil {
 				return benchMsg{r, agent.BenchOutcome{}, err}
 			}
-			defer remove()
-			out, err := agent.RunBench(ctx, base, wt.Path, plan)
+			defer rp.RemoveScratch(dir)
+			base, err := rp.AddScratch(dir, repo.Worktree{Head: wt.Base}, nil)
+			if err != nil {
+				return benchMsg{r, agent.BenchOutcome{}, err}
+			}
+			out, err := agent.RunBench(ctx, base.Path, wt.Path, plan)
 			if err == nil && perr == nil {
 				// The cache is an optimisation: a failed write costs a rerun.
 				b, _ := json.Marshal(out)

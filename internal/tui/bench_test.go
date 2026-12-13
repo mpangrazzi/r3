@@ -67,14 +67,14 @@ func TestBenchEstimatesThenRunsBaseAndHeadAndShowsTheComparison(t *testing.T) {
 			t.Errorf("wrong benchmarks: %s", a)
 		}
 	}
-	if cs[0].Dir == cs[1].Dir || !strings.Contains(cs[0].Dir, "tmp") {
+	if cs[0].Dir == cs[1].Dir || !strings.Contains(cs[0].Dir, "edit-") {
 		t.Errorf("base and head need their own worktrees, ran in %s and %s", cs[0].Dir, cs[1].Dir)
 	}
 	if bs := h.Calls("benchstat"); len(bs) != 1 || strings.Join(bs[0].Args[:2], " ") != "-format csv" {
 		t.Errorf("want one benchstat -format csv, got %v", bs)
 	}
 	expect(t, s.Frame(), []string{"Bench: base", "Large-8", "+50.00%", "p=0.000"}, []string{"Allow?"})
-	if left, _ := filepath.Glob(filepath.Join(h.Home, "Library", "Caches", "r3", "tmp", "*")); len(left) > 0 {
+	if left, _ := filepath.Glob(filepath.Join(h.Home, "Library", "Caches", "r3", "edits", "acme", "widgets", "7", "*")); len(left) > 0 {
 		t.Errorf("the base worktree was left behind: %v", left)
 	}
 }
