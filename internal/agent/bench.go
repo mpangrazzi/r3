@@ -111,7 +111,8 @@ func RunBench(ctx context.Context, baseDir, headDir string, plan []BenchCmd) (Be
 	}
 	defer os.RemoveAll(tmp)
 	files := map[string]string{}
-	for side, dir := range map[string]string{"base": baseDir, "head": headDir} {
+	for _, sd := range [][2]string{{"base", baseDir}, {"head", headDir}} {
+		side, dir := sd[0], sd[1]
 		var all bytes.Buffer
 		for _, b := range plan {
 			if _, err := runGroup(ctx, dir, &all, "go", b.args()...); err != nil {
