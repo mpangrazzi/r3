@@ -1,0 +1,321 @@
+package tui
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/mpangrazzi/r3/internal/agent"
+	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/repo"
+)
+
+// via is how an accepted Edit leaves r3.
+type via int
+
+const (
+	byCommit via = iota
+	bySuggestion
+)
+
+var viaNames = [...]string{"Commit", "Suggestion"}
+
+// deliverState is the Deliver pane (D): the accepted Edits, how each goes
+// out, and the one Commit being made of those going as a Commit.
+type deliverState struct {
+	open   bool
+	at     int     // cursor among the accepted Edits
+	commit []*edit // the Edits the Commit in progress carries
+	msg    input   // its message, while the Reviewer edits it
+	busy   string  // what the Commit is waiting on, or ""
+	cancel context.CancelFunc
+	moved  []string // what is new on the PR's branch after a refused push
+}
+
+type messageMsg struct{ text string }
+
+type pushedMsg struct {
+	sha string
+	err error
+}
+
+// choose works out, once, whether e can be a Suggestion, and picks
+// Suggestion when it can.
+func (m *Model) choose(e *edit) {
+	diff, err := m.repo.Diff(m.wt)
+	if err != nil {
+		e.noSug = err.Error()
+	} else {
+		e.sug, e.noSug = analysis.SuggestionFor(diff, e.diff)
+	}
+	e.via = byCommit
+	if e.noSug == "" {
+		e.via = bySuggestion
+	}
+}
+
+// adoptLeftovers turns accepted Edits an earlier session left in the PR
+// worktree into one accepted Edit, so they are delivered or discarded like
+// any other, and new Edits start from them.
+func (m *Model) adoptLeftovers(wt repo.Worktree) {
+	p, err := m.repo.Pending(wt)
+	if err != nil || strings.TrimSpace(p) == "" {
+		return
+	}
+	m.wt = wt
+	e := &edit{n: len(m.ed.list) + 1, instr: "accepted in an earlier session", step: accepted, diff: p,
+		sc: agent.Scope{Label: "left in the PR worktree"}}
+	m.ed.list = append(m.ed.list, e)
+	m.choose(e)
+	m.note = fmt.Sprintf("Edit %d, accepted in an earlier session, is still in the PR worktree: D delivers or discards it", e.n)
+}
+
+// toDeliver lists the accepted Edits.
+func (m *Model) toDeliver() []*edit {
+	var es []*edit
+	for _, e := range m.ed.list {
+		if e.step == accepted {
+			es = append(es, e)
+		}
+	}
+	return es
+}
+
+func (m *Model) openDeliver() tea.Cmd {
+	m.ed.show, m.ed.dl.open, m.ed.dl.at, m.ed.dl.moved = nil, true, 0, nil
+	return nil
+}
+
+// deliveryUpdate is editUpdate's hook for the Deliver pane and its jobs.
+func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
+	d := &m.ed.dl
+	switch msg := msg.(type) {
+	case checkedOutMsg:
+		if msg.err == nil {
+			m.adoptLeftovers(msg.wt)
+		}
+		return nil, false
+	case messageMsg:
+		if d.busy != "" {
+			d.busy, d.msg = "", input{on: true, text: msg.text}
+		}
+		return nil, true
+	case pushedMsg:
+		var mv *repo.MovedError
+		switch {
+		case errors.As(msg.err, &mv):
+			d.moved, m.note = mv.Commits, "Nothing was pushed: the PR's branch moved"
+		case msg.err != nil:
+			m.note = "Push failed: " + msg.err.Error()
+		default:
+			for _, e := range d.commit {
+				e.step = delivered
+			}
+			m.note = fmt.Sprintf("Pushed %s to %s %s", msg.sha[:min(7, len(msg.sha))], m.pr.HeadRepo, m.pr.HeadRef)
+		}
+		d.busy, d.commit = "", nil
+		return nil, true
+	case tea.PasteMsg:
+		if d.msg.on {
+			d.msg.text += msg.Content
+			return nil, true
+		}
+	case tea.KeyPressMsg:
+		if d.open && !m.ed.in.on && m.ed.show == nil && m.rv.phase == reading && !m.th.reply.on && !m.ins.ask.on {
+			return m.deliverKey(msg)
+		}
+	}
+	return nil, false
+}
+
+func (m *Model) deliverKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	d := &m.ed.dl
+	if d.msg.on {
+		switch submit, cancel := d.msg.key(msg); {
+		case cancel:
+			d.msg, d.commit, m.note = input{}, nil, "No Commit made: its Edits stay accepted"
+		case submit:
+			return m.push(), true
+		}
+		return nil, true
+	}
+	if d.busy != "" { // esc gives up on the message draft; a push runs to its end
+		if msg.String() == "esc" && d.cancel != nil && len(d.commit) > 0 && strings.HasPrefix(d.busy, "Drafting") {
+			d.cancel()
+			d.busy, d.commit, m.note = "", nil, "No Commit made: its Edits stay accepted"
+		}
+		return nil, true
+	}
+	es := m.toDeliver()
+	d.at = clamp(d.at, 0, max(0, len(es)-1))
+	switch msg.String() {
+	case "j", "down":
+		d.at = clamp(d.at+1, 0, max(0, len(es)-1))
+	case "k", "up":
+		d.at = max(0, d.at-1)
+	case "tab":
+		if len(es) > 0 {
+			m.switchVia(es[d.at])
+		}
+	case "X":
+		if len(es) > 0 {
+			m.takeOut(es[d.at])
+		}
+	case "enter":
+		return m.deliver(es), true
+	case "esc":
+		d.open, d.moved = false, nil
+	default:
+		return nil, false
+	}
+	return nil, true
+}
+
+func (m *Model) switchVia(e *edit) {
+	switch {
+	case e.via == byCommit && e.noSug != "":
+		m.note = fmt.Sprintf("Edit %d can only be a Commit: %s", e.n, e.noSug)
+	case e.via == bySuggestion && m.pr.CannotPush() != "":
+		m.note = fmt.Sprintf("Edit %d can only be a Suggestion: %s", e.n, m.pr.CannotPush())
+	default:
+		e.via = 1 - e.via
+	}
+}
+
+// takeOut discards an accepted Edit, removing it from the PR worktree.
+func (m *Model) takeOut(e *edit) {
+	if err := m.repo.Revert(m.wt, e.diff); err != nil {
+		m.note = fmt.Sprintf("Edit %d cannot come out of the PR worktree, a later Edit builds on it: %v", e.n, err)
+		return
+	}
+	e.step, m.note = discarded, fmt.Sprintf("Edit %d discarded", e.n)
+}
+
+// deliver sends the Suggestions to the pending Review, taking them out of
+// the PR worktree so no Commit carries them too, then starts the Commit of
+// the rest by drafting its message.
+func (m *Model) deliver(es []*edit) tea.Cmd {
+	var commit []*edit
+	for _, e := range es {
+		if e.via == byCommit {
+			if s := m.pr.CannotPush(); s != "" {
+				m.note = fmt.Sprintf("Edit %d cannot be a Suggestion (%s) nor a Commit (%s): X discards it", e.n, e.noSug, s)
+				return nil
+			}
+			commit = append(commit, e)
+		}
+	}
+	if len(es) == 0 {
+		m.note = "No accepted Edits to deliver"
+		return nil
+	}
+	m.syncDraft()
+	sugs := 0
+	for _, e := range es {
+		if e.via != bySuggestion {
+			continue
+		}
+		if err := m.repo.Revert(m.wt, e.diff); err != nil {
+			m.note = fmt.Sprintf("Edit %d cannot become a Suggestion, a later Edit builds on it: %v", e.n, err)
+			return nil
+		}
+		m.rv.draft.Comments = append(m.rv.draft.Comments, DraftComment{
+			Path: e.sug.Path, Side: "RIGHT", Start: e.sug.Start, Line: e.sug.Line,
+			Body: cmp.Or(e.summary, e.instr), Suggestion: &e.sug.Text,
+		})
+		e.step = delivered
+		sugs++
+	}
+	if sugs > 0 {
+		m.saveDraft()
+		m.note = fmt.Sprintf("%d %s added to the pending review (P)", sugs, plural(sugs, "Suggestion"))
+	}
+	if len(commit) == 0 {
+		return nil
+	}
+	d := &m.ed.dl
+	d.commit, d.busy, d.moved = commit, "Drafting the commit message…", nil
+	var diffs, instrs []string
+	for _, e := range commit {
+		diffs, instrs = append(diffs, e.diff), append(instrs, e.instr)
+	}
+	fallback := "Apply review Edits: " + strings.Join(instrs, "; ")
+	if m.llm.opts.NoLLM {
+		return func() tea.Msg { return messageMsg{fallback} }
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	d.cancel = cancel
+	job := agent.MessageJob(strings.Join(diffs, ""), agent.Context{
+		Repo: m.repo.Owner + "/" + m.repo.Name, Title: m.pr.Title, Dir: m.wt.Path,
+		Model: cmp.Or(m.llm.opts.Model, os.Getenv("R3_MODEL"), "sonnet"),
+	})
+	return func() tea.Msg {
+		var res agent.MessageResult
+		var line string
+		if err := agent.Run(ctx, job, &res); err == nil {
+			line, _, _ = strings.Cut(strings.TrimSpace(res.Message), "\n")
+		}
+		return messageMsg{cmp.Or(line, fallback)}
+	}
+}
+
+// push makes the Commit and pushes it.
+func (m *Model) push() tea.Cmd {
+	d := &m.ed.dl
+	msg := strings.TrimSpace(d.msg.text)
+	d.msg, d.busy = input{}, fmt.Sprintf("Pushing to %s %s…", m.pr.HeadRepo, m.pr.HeadRef)
+	r, wt, pr := m.repo, m.wt, m.pr
+	return func() tea.Msg {
+		sha, err := r.Push(wt, pr.Number, pr.HeadRepo, pr.HeadRef, msg)
+		return pushedMsg{sha, err}
+	}
+}
+
+// deliverPane is the code pane while the Deliver pane is open.
+func (m *Model) deliverPane() []string {
+	d := &m.ed.dl
+	es := m.toDeliver()
+	out := []string{bold.Render(fmt.Sprintf("Deliver %d accepted %s", len(es), plural(len(es), "Edit")))}
+	noPush := m.pr.CannotPush()
+	if noPush != "" {
+		out = append(out, warn.Render("You cannot push: "+noPush))
+	}
+	out = append(out, "")
+	for i, e := range es {
+		out = append(out, cursor(i == d.at, fmt.Sprintf("Edit %d · %s · %s", e.n, viaNames[e.via], e.instr)))
+		var why string
+		switch {
+		case e.noSug != "" && noPush != "":
+			why = warn.Render("cannot be delivered: no Suggestion, " + e.noSug + " · X discard")
+		case e.noSug != "":
+			why = "no Suggestion: " + e.noSug
+		case noPush != "":
+			why = "no Commit: you cannot push"
+		default:
+			why = "tab switches to " + viaNames[1-e.via]
+		}
+		out = append(out, "      "+dim.Render(why))
+	}
+	out = append(out, "")
+	switch {
+	case d.busy != "":
+		out = append(out, dim.Render(d.busy))
+	case d.msg.on:
+		out = append(out, accent.Render("Commit message ")+d.msg.view(), dim.Render("enter commit and push · esc cancel"))
+	default:
+		out = append(out, dim.Render("enter deliver: Suggestions to the pending review, the rest as one pushed Commit · tab switch · X discard · esc back"))
+	}
+	if len(d.moved) > 0 {
+		out = append(out, "", warn.Render("The PR's branch moved on GitHub, so nothing was pushed. New there:"))
+		for _, c := range d.moved {
+			out = append(out, "  "+c)
+		}
+		out = append(out, dim.Render("Your Edits stay accepted in the PR worktree. Reopen the PR to build on the new head."))
+	}
+	return out
+}

@@ -17,7 +17,8 @@ import (
 )
 
 // editStep is where an Edit is in its life: queued → running → ready, then
-// accepted, discarded or conflict; failed from any of the first three.
+// accepted, discarded or conflict; failed from any of the first three. An
+// accepted Edit is delivered, or discarded.
 type editStep int
 
 const (
@@ -28,9 +29,10 @@ const (
 	discarded
 	conflict // its diff no longer applies to the PR worktree
 	editFailed
+	delivered // sent as a Suggestion or pushed in a Commit
 )
 
-var stepNames = [...]string{"queued", "running", "ready", "accepted", "discarded", "conflict", "failed"}
+var stepNames = [...]string{"queued", "running", "ready", "accepted", "discarded", "conflict", "failed", "delivered"}
 
 // edit is one Edit. Only queued, running and ready Edits own a worktree
 // (dir); every other step has released it.
@@ -44,9 +46,14 @@ type edit struct {
 	summary string
 	err     error
 	cancel  context.CancelFunc
+	// Once accepted: how it is to be delivered, and the Suggestion it would
+	// be, or why it cannot be one (see delivery.go).
+	via   via
+	sug   analysis.Suggestion
+	noSug string
 }
 
-func (e *edit) live() bool { return e.step != accepted && e.step != discarded }
+func (e *edit) live() bool { return e.step != accepted && e.step != discarded && e.step != delivered }
 
 // editState is the Edit queue, the instruction prompt and the Edit whose
 // diff is in the code pane.
@@ -57,6 +64,7 @@ type editState struct {
 	from *edit       // the Edit a retry replaces
 	show *edit
 	top  int // first diff row on show
+	dl   deliverState
 }
 
 type editAddedMsg struct {
@@ -80,6 +88,7 @@ func editKeys() []keyDef {
 		{"a", "accept edit", "accept the Edit on show: apply it to the PR worktree", (*Model).acceptEdit},
 		{"X", "discard edit", "discard the Edit on show", (*Model).discardEdit},
 		{"t", "retry edit", "retry the Edit on show with a refined instruction", (*Model).retryEdit},
+		{"D", "deliver edits", "deliver the accepted Edits: each as a Suggestion or in one pushed Commit", (*Model).openDeliver},
 		{"f", "finding to edit", "turn the selected Finding into an Edit", (*Model).findingEdit},
 		{"C", "finding to comment", "turn the selected Finding into a Draft Comment on its line", (*Model).findingComment},
 	}
@@ -178,6 +187,9 @@ func (m *Model) queueEdit(instr string, sc agent.Scope) tea.Cmd {
 // editUpdate is Update's hook: Edit progress, the instruction prompt, and
 // scrolling or closing the Edit on show.
 func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
+	if cmd, ok := m.deliveryUpdate(msg); ok {
+		return cmd, true
+	}
 	switch msg := msg.(type) {
 	case editAddedMsg:
 		e := msg.e
@@ -290,6 +302,9 @@ func (m *Model) stopEdits() {
 			m.release(e)
 		}
 	}
+	if m.ed.dl.cancel != nil {
+		m.ed.dl.cancel()
+	}
 	m.ed = editState{}
 }
 
@@ -337,7 +352,8 @@ func (m *Model) acceptEdit() tea.Cmd {
 		return nil
 	default:
 		e.step, m.ed.show = accepted, nil
-		m.note = fmt.Sprintf("Edit %d accepted into the PR worktree", e.n)
+		m.choose(e)
+		m.note = fmt.Sprintf("Edit %d accepted into the PR worktree · D delivers it", e.n)
 	}
 	m.release(e)
 	return nil
@@ -421,6 +437,8 @@ func (m *Model) editTag() string {
 			n["ready"]++
 		case conflict:
 			n["in conflict"]++
+		case accepted:
+			n["to deliver"]++
 		}
 	}
 	var parts []string
@@ -429,10 +447,14 @@ func (m *Model) editTag() string {
 			parts = append(parts, fmt.Sprintf("%d %s %s", n[k], plural(n[k], "Edit"), k))
 		}
 	}
-	if len(parts) == 0 {
-		return ""
+	tag := ""
+	if len(parts) > 0 {
+		tag = " · " + strings.Join(parts, ", ") + " (E)"
 	}
-	return warn.Render(" · " + strings.Join(parts, ", ") + " (E)")
+	if k := n["to deliver"]; k > 0 {
+		tag += fmt.Sprintf(" · %d %s to deliver (D)", k, plural(k, "Edit"))
+	}
+	return warn.Render(tag)
 }
 
 func plural(n int, s string) string {
@@ -444,6 +466,9 @@ func plural(n int, s string) string {
 
 // editStatus is the status line while an instruction is being typed.
 func (m *Model) editStatus() string {
+	if m.ed.dl.msg.on {
+		return ansi.Truncate(" Commit message "+m.ed.dl.msg.view()+dim.Render(" · enter commit and push · esc cancel"), m.w, "…")
+	}
 	if !m.ed.in.on {
 		return ""
 	}
@@ -453,6 +478,9 @@ func (m *Model) editStatus() string {
 // editPane is the code pane while an Edit is on show, else nil.
 func (m *Model) editPane() []string {
 	e := m.ed.show
+	if e == nil && m.ed.dl.open {
+		return m.deliverPane()
+	}
 	if e == nil {
 		return nil
 	}

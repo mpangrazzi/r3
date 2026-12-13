@@ -4,9 +4,11 @@
 
 **Blocked by:** 03, 15
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] App-seam tests: an eligible Edit becomes one Suggestion comment in the submitted Review; an ineligible one (two files) offers only Commit.
-- [ ] The push uses no force flag in any code path (asserted on recorded git invocations), and a moved remote stops the push and re-fetches.
-- [ ] Fork cases: a user-owned fork with `maintainer_can_modify` allows Commit; an organization-owned fork or `maintainer_can_modify=false` allows Suggestion only, with the reason.
-- [ ] The commit message is shown for editing before the push.
+- [x] App-seam tests: an eligible Edit becomes one Suggestion comment in the submitted Review; an ineligible one (two files) offers only Commit.
+- [x] The push uses no force flag in any code path (asserted on recorded git invocations), and a moved remote stops the push and re-fetches.
+- [x] Fork cases: a user-owned fork with `maintainer_can_modify` allows Commit; an organization-owned fork or `maintainer_can_modify=false` allows Suggestion only, with the reason.
+- [x] The commit message is shown for editing before the push.
+
+**Notes (implementation):** Ticket 03 has not run, so `analysis.SuggestionFor` uses the conservative rule (one file, contiguous changed lines, whole replaced range inside one RIGHT-side hunk of the PR diff, and the Edit's lines must read as the PR head does there). Accepted Edits are now applied to the PR worktree's files and index, so the index is the ledger of accepted, undelivered Edits: a Commit commits exactly the index, and on open a non-empty `git diff --cached HEAD` becomes an accepted Edit "accepted in an earlier session" that D delivers or discards and that new Edits start from.

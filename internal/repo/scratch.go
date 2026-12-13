@@ -31,11 +31,16 @@ func (r *Repo) ScratchDir(number int) (string, error) {
 	return os.MkdirTemp(dir, "edit-")
 }
 
-// AddScratch checks w's head out, detached, at path (from ScratchDir) and
-// applies the given patches, the Edits accepted so far, so that the Edit
-// starts from what the PR worktree holds.
+// AddScratch checks the PR worktree's HEAD (w's head, or a Commit r3 pushed
+// on top) out, detached, at path (from ScratchDir) and applies the given
+// patches, the Edits accepted so far, so that the Edit starts from what the
+// PR worktree holds.
 func (r *Repo) AddScratch(path string, w Worktree, patches []string) (Scratch, error) {
-	if _, err := git(r.Dir, "worktree", "add", "--quiet", "--detach", path, w.Head); err != nil {
+	head, err := git(w.Path, "rev-parse", "HEAD")
+	if err != nil {
+		return Scratch{}, err
+	}
+	if _, err := git(r.Dir, "worktree", "add", "--quiet", "--detach", path, head); err != nil {
 		return Scratch{}, err
 	}
 	for _, p := range patches {
@@ -65,14 +70,38 @@ func stageAll(dir string) (string, error) {
 	return git(dir, "write-tree")
 }
 
-// Apply applies patch to the PR worktree w, or nothing and ErrConflict when
-// any part of it does not apply.
+// Apply applies patch, an accepted Edit, to the PR worktree w: to its files
+// and to its index, which so holds every accepted Edit not yet delivered
+// (Pending) and nothing else, such as files a test run left. It changes
+// nothing and returns ErrConflict when any part does not apply.
 func (r *Repo) Apply(w Worktree, patch string) error {
-	if _, err := gitIn(w.Path, patch, "apply", "--check", "--binary", "-"); err != nil {
+	return applyBoth(w.Path, patch)
+}
+
+// Revert takes an accepted Edit back out of the PR worktree, files and index.
+func (r *Repo) Revert(w Worktree, patch string) error {
+	return applyBoth(w.Path, patch, "-R")
+}
+
+func applyBoth(dir, patch string, flags ...string) error {
+	run := func(extra ...string) error {
+		_, err := gitIn(dir, patch, append(append([]string{"apply", "--binary"}, flags...), extra...)...)
+		return err
+	}
+	if run("--check") != nil || run("--check", "--cached") != nil {
 		return ErrConflict
 	}
-	_, err := gitIn(w.Path, patch, "apply", "--binary", "-")
-	return err
+	if err := run(); err != nil {
+		return err
+	}
+	return run("--cached")
+}
+
+// Pending is every accepted Edit the PR worktree holds and no Commit has
+// taken yet, as one patch: after a restart, what an earlier session left.
+func (r *Repo) Pending(w Worktree) (string, error) {
+	return gitRaw(w.Path, "diff", "--cached", "--binary", "--no-color", "--no-ext-diff",
+		"--src-prefix=a/", "--dst-prefix=b/", "HEAD")
 }
 
 // RemoveScratch removes an Edit's worktree. It is safe to call again, and on

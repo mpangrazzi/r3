@@ -22,17 +22,21 @@ import (
 	"github.com/mpangrazzi/r3/internal/tui"
 )
 
-// Owner and Repo name the fixture repository as GitHub would.
-const Owner, Repo = "acme", "widgets"
+// Owner and Repo name the fixture repository as GitHub would; HeadRef is
+// the PR's branch.
+const Owner, Repo, HeadRef = "acme", "widgets", "feature"
 
 // PR describes the fixture pull request. Base is the tree on main. Head lists
 // the files the PR changes on top of Base; an empty string deletes the file.
 type PR struct {
 	Number        int
 	Title, Author string
-	// Fork makes the head branch live in another repository.
-	Fork       bool
-	Base, Head map[string]string
+	// Fork makes the head branch live in another repository, stranger's;
+	// OrgFork makes an organization own it.
+	Fork, OrgFork bool
+	// MaintainerCanModify is the author's "allow edits from maintainers".
+	MaintainerCanModify bool
+	Base, Head          map[string]string
 }
 
 // Reply is a canned answer a fake tool gives when its args start with Args,
@@ -61,9 +65,12 @@ type Harness struct {
 	Home string
 	// Options are the command-line options r3 is started with.
 	Options tui.Options
-	fakes   string
-	tools   string
-	git     string
+	// HeadRepo is the bare repository holding the PR's branch, HeadRef: the
+	// origin itself, or the fork's for a Fork PR.
+	HeadRepo string
+	fakes    string
+	tools    string
+	git      string
 	// origin, src and n: the fixture's remote, its working tree and PR number.
 	origin, src string
 	n           int
@@ -152,6 +159,13 @@ func New(t testing.TB, pr PR) *Harness {
 	h.Git(src, "commit", "-q", "--allow-empty", "-m", pr.Title)
 	headSHA := h.Git(src, "rev-parse", "HEAD")
 	h.Git(src, "push", "-q", origin, fmt.Sprintf("HEAD:refs/pull/%d/head", pr.Number))
+	headRepo := Owner + "/" + Repo
+	h.HeadRepo = origin
+	if pr.Fork {
+		headRepo, h.HeadRepo = "stranger/"+Repo, filepath.Join(root, "stranger", Repo+".git")
+		h.Git(root, "init", "-q", "--bare", "-b", "main", h.HeadRepo)
+	}
+	h.Git(src, "push", "-q", h.HeadRepo, "HEAD:refs/heads/"+HeadRef)
 
 	h.Git(root, "clone", "-q", origin, h.Clone)
 	h.Git(h.Clone, "remote", "set-url", "origin", "https://github.com/"+Owner+"/"+Repo+".git")
@@ -164,16 +178,16 @@ func New(t testing.TB, pr PR) *Harness {
 			adds, dels, files = adds+a, dels+d, files+1
 		}
 	}
-	headRepo := Owner + "/" + Repo
-	if pr.Fork {
-		headRepo = "stranger/" + Repo
+	owner := "User"
+	if pr.OrgFork {
+		owner = "Organization"
 	}
 	h.meta = map[string]any{
-		"number": pr.Number, "title": pr.Title, "body": "",
+		"number": pr.Number, "title": pr.Title, "body": "", "maintainer_can_modify": pr.MaintainerCanModify,
 		"user":      map[string]any{"login": pr.Author},
 		"additions": adds, "deletions": dels, "changed_files": files,
 		"base": map[string]any{"ref": "main", "sha": baseSHA, "repo": map[string]any{"full_name": Owner + "/" + Repo}},
-		"head": map[string]any{"ref": "feature", "sha": headSHA, "repo": map[string]any{"full_name": headRepo}},
+		"head": map[string]any{"ref": HeadRef, "sha": headSHA, "repo": map[string]any{"full_name": headRepo, "owner": map[string]any{"type": owner}}},
 	}
 	h.Reply("gh", Reply{Args: []string{"auth", "status"}})
 	h.Reply("gh", Reply{Args: []string{"api", "graphql"}, Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`})
@@ -186,14 +200,16 @@ func (h *Harness) replyMeta() {
 	h.Reply("gh", Reply{Args: []string{"api", fmt.Sprintf("repos/%s/%s/pulls/%d", Owner, Repo, h.n)}, Stdout: string(meta)})
 }
 
-// MoveHead force-pushes refs/pull/N/head to a new commit that applies files
-// (as in PR.Head) on top of the previous head, as an Author's push would.
+// MoveHead force-pushes refs/pull/N/head and the PR's branch to a new commit
+// that applies files (as in PR.Head) on top of the previous head, as an
+// Author's push would.
 func (h *Harness) MoveHead(files map[string]string) {
 	h.t.Helper()
 	writeTree(h.t, h.src, files)
 	h.Git(h.src, "add", "-A")
 	h.Git(h.src, "commit", "-q", "--allow-empty", "-m", "push")
 	h.Git(h.src, "push", "-q", "-f", h.origin, fmt.Sprintf("HEAD:refs/pull/%d/head", h.n))
+	h.Git(h.src, "push", "-q", "-f", h.HeadRepo, "HEAD:refs/heads/"+HeadRef)
 	h.meta["head"].(map[string]any)["sha"] = h.Git(h.src, "rev-parse", "HEAD")
 	h.replyMeta()
 }
@@ -232,6 +248,16 @@ func (h *Harness) Calls(tool string) []Call {
 func (h *Harness) Fake(tool string) {
 	h.t.Helper()
 	must(h.t, os.Symlink(fakeBin, filepath.Join(h.fakes, tool)))
+}
+
+// Record puts a recording stand-in for the real tool (git) first on PATH:
+// Calls lists its invocations (without stdin), and the real tool runs them.
+func (h *Harness) Record(tool string) {
+	h.t.Helper()
+	real, err := exec.LookPath(tool)
+	must(h.t, err)
+	must(h.t, os.WriteFile(filepath.Join(h.fakes, tool+".real"), []byte(real), 0o644))
+	h.Fake(tool)
 }
 
 // Remove takes a tool (gh, claude or git) off PATH.
@@ -373,6 +399,10 @@ func keyMsg(t testing.TB, k string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyEnter}
 	case "esc":
 		return tea.KeyPressMsg{Code: tea.KeyEscape}
+	case "tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab}
+	case "backspace":
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
 	}
 	r := []rune(k)
 	if len(r) != 1 {
