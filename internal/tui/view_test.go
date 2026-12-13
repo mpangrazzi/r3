@@ -217,3 +217,30 @@ func TestExpandShowsTheEnclosingFunctionThenTheWholeFile(t *testing.T) {
 	s.Keys("+")
 	expect(t, s.Frame(), []string{"func Before", "func After", "whole file"}, nil)
 }
+
+// Two hunks in one function: the unchanged lines between them are elided in
+// the hunk view and shown by every expansion.
+func TestExpandFillsTheGapBetweenAChangesHunks(t *testing.T) {
+	var body strings.Builder
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&body, "\tx += %d\n", i)
+	}
+	src := "package p\n\nfunc Before() {}\n\nfunc Long() int {\n\tx := 0\n" + body.String() + "\treturn x\n}\n\nfunc After() {}\n"
+	head := strings.Replace(strings.Replace(src, "\tx += 5\n", "\tx += 500\n", 1), "\tx += 35\n", "\tx += 3500\n", 1)
+	pr := widgets
+	pr.Base = map[string]string{"p/long.go": src}
+	pr.Head = map[string]string{"p/long.go": head}
+	h := apptest.New(t, pr)
+	s := h.Open("7", 120, 70)
+	s.Keys("l", "l")
+	expect(t, s.Frame(), []string{"x += 500", "x += 3500", "⋯ 23 lines"}, []string{"x += 20 "})
+
+	s.Keys("+")
+	f := s.Frame()
+	expect(t, f, []string{"func Long() int {", "x += 20", "return x", "enclosing Long"}, []string{"func Before", "⋯"})
+	if strings.Count(f, "x += 20") != 1 {
+		t.Errorf("x += 20 should show once:\n%s", f)
+	}
+	s.Keys("+")
+	expect(t, s.Frame(), []string{"func Before", "x += 20", "func After", "whole file"}, []string{"⋯"})
+}

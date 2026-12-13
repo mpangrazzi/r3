@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,16 +17,16 @@ const sideMinWidth = 160
 
 func (m *Model) leftW() int { return clamp(m.w*36/100, 30, 56) }
 
-// context returns the file lines before and after c's own lines that an
-// expanded Change shows, read from the PR worktree (head side).
-func (m *Model) context(c *analysis.Change) (before, after []analysis.Line) {
+// context returns the file lines an expanded Change shows around and between
+// c's own lines, read from the PR worktree (head side): fill[i] goes before
+// c.Lines[i], and fill[len(c.Lines)] after the last of them.
+func (m *Model) context(c *analysis.Change) (fill [][]analysis.Line) {
+	fill = make([][]analysis.Line, len(c.Lines)+1)
 	ex := m.expand[c.ID]
 	first, last := 0, 0
 	for _, l := range c.Lines {
 		if l.New > 0 {
-			if first == 0 {
-				first = l.New
-			}
+			first = cmp.Or(first, l.New)
 			last = l.New
 		}
 	}
@@ -37,19 +38,27 @@ func (m *Model) context(c *analysis.Change) (before, after []analysis.Line) {
 		return
 	}
 	text := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	span := func(lo, hi int) (out []analysis.Line) {
+		for n := max(1, lo); n <= min(hi, len(text)); n++ {
+			out = append(out, analysis.Line{Kind: ' ', New: n, Text: text[n-1]})
+		}
+		return
+	}
 	lo, hi := 1, len(text)
 	switch {
 	case ex == 1 && c.End > 0:
-		lo, hi = c.Start, min(len(text), c.End)
+		lo, hi = c.Start, c.End
 	case ex == 1:
-		lo, hi = max(1, first-funcContext), min(len(text), last+funcContext)
+		lo, hi = first-funcContext, last+funcContext
 	}
-	for n := lo; n < first; n++ {
-		before = append(before, analysis.Line{Kind: ' ', Old: 0, New: n, Text: text[n-1]})
+	prev := lo - 1
+	for i, l := range c.Lines {
+		if l.New > 0 {
+			fill[i] = span(prev+1, l.New-1)
+			prev = l.New
+		}
 	}
-	for n := last + 1; n <= hi; n++ {
-		after = append(after, analysis.Line{Kind: ' ', New: n, Text: text[n-1]})
-	}
+	fill[len(c.Lines)] = span(last+1, hi)
 	return
 }
 
