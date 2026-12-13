@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/mpangrazzi/r3/internal/store"
 )
 
 // ErrConflict means a patch no longer applies to the PR worktree.
@@ -20,11 +21,10 @@ type Scratch struct{ Path, Base string }
 // ScratchDir makes a new, empty directory for an Edit of PR number, in the
 // cache next to the PR worktrees.
 func (r *Repo) ScratchDir(number int) (string, error) {
-	cache, err := os.UserCacheDir()
+	dir, err := store.Cache("edits", r.Owner, r.Name, strconv.Itoa(number))
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(cache, "r3", "edits", r.Owner, r.Name, strconv.Itoa(number))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}

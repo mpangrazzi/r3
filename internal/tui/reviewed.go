@@ -1,14 +1,14 @@
 package tui
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/mpangrazzi/r3/internal/store"
 )
 
 // reviewedState is the Reviewed marks of the PR on screen: the Change IDs the
@@ -20,30 +20,18 @@ type reviewedState struct {
 	only bool
 }
 
-func reviewedPath(owner, name string, n int) (string, error) {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "r3", "reviewed", owner, name, fmt.Sprintf("%d.json", n)), nil
-}
-
 // loadReviewed reads the marks. They are used only once symbols have loaded,
 // because Change IDs of the hunk-only pass differ from the symbol pass.
 func (m *Model) loadReviewed() {
 	m.rd = reviewedState{set: map[string]bool{}}
-	p, err := reviewedPath(m.repo.Owner, m.repo.Name, m.pr.Number)
+	p, err := store.State("reviewed", m.repo.Owner, m.repo.Name, fmt.Sprintf("%d.json", m.pr.Number))
 	if err != nil {
 		m.note = "Reviewed marks are not saved: " + err.Error()
 		return
 	}
 	m.rd.path = p
 	var ids []string
-	b, err := os.ReadFile(p)
-	if err == nil {
-		err = json.Unmarshal(b, &ids)
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := store.ReadJSON(p, &ids); err != nil && !errors.Is(err, os.ErrNotExist) {
 		m.note = "Reviewed marks: " + err.Error()
 	}
 	for _, id := range ids {
@@ -60,8 +48,7 @@ func (m *Model) saveReviewed() {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	b, _ := json.Marshal(ids)
-	if err := writeAtomic(m.rd.path, b); err != nil {
+	if err := store.WriteJSON(m.rd.path, ids); err != nil {
 		m.note = "Reviewed marks not saved: " + err.Error()
 	}
 }

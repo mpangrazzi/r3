@@ -3,17 +3,16 @@ package tui
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mpangrazzi/r3/internal/agent"
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/store"
 )
 
 // Options are r3's command-line options.
@@ -60,31 +59,19 @@ func (m *Model) startOverview() tea.Cmd {
 	return func() tea.Msg {
 		job := agent.OverviewJob(r, pr.Title, pr.Body, wt.Path, model)
 		msg := overviewMsg{review: r, omitted: job.Omitted, total: job.Total}
-		path, err := overviewPath(owner, name, wt.Head)
+		path, err := store.Cache("overview", owner, name, wt.Head+".json")
 		if err != nil {
 			msg.err = err
 			return msg
 		}
-		if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &msg.res) == nil {
+		if store.ReadJSON(path, &msg.res) == nil {
 			return msg
 		}
 		if msg.err = agent.Run(ctx, job, &msg.res); msg.err == nil {
-			// The cache is an optimisation: a failed write costs a rerun.
-			b, _ := json.Marshal(msg.res)
-			if os.MkdirAll(filepath.Dir(path), 0o755) == nil {
-				os.WriteFile(path, b, 0o644)
-			}
+			store.WriteJSON(path, msg.res) // the cache is an optimisation: a failed write costs a rerun
 		}
 		return msg
 	}
-}
-
-func overviewPath(owner, name, head string) (string, error) {
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(cache, "r3", "overview", owner, name, head+".json"), nil
 }
 
 // overviewLoaded replaces the Themes in place, keeping the cursor on the

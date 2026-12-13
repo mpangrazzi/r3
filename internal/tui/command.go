@@ -2,16 +2,15 @@ package tui
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mpangrazzi/r3/internal/agent"
+	"github.com/mpangrazzi/r3/internal/store"
 )
 
 // The command-backed Insights run the PR's own code: linters (Perf, Style)
@@ -41,11 +40,7 @@ type testLineMsg struct {
 
 // consentPath is the record that the Reviewer allowed this head SHA to run.
 func (m *Model) consentPath() (string, error) {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "r3", "consent", m.repo.Owner, m.repo.Name, m.pr.HeadSHA+".json"), nil
+	return store.State("consent", m.repo.Owner, m.repo.Name, m.pr.HeadSHA+".json")
 }
 
 func (m *Model) consented() bool {
@@ -60,8 +55,7 @@ func (m *Model) consented() bool {
 func (m *Model) grant() {
 	p, err := m.consentPath()
 	if err == nil {
-		b, _ := json.Marshal(map[string]any{"fork": m.pr.Fork, "at": time.Now().UTC().Format(time.RFC3339)})
-		err = writeAtomic(p, b)
+		err = store.WriteJSON(p, map[string]any{"fork": m.pr.Fork, "at": time.Now().UTC().Format(time.RFC3339)})
 	}
 	if err != nil {
 		m.note = "Consent not saved: " + err.Error() // asks again next time

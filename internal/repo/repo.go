@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -18,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/store"
 )
 
 // Repo is a local clone of a GitHub repository.
@@ -108,11 +108,10 @@ func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
 			return Worktree{}, fmt.Errorf("no merge-base after deepening this shallow clone by %d commits. Fix: git fetch --unshallow", maxDeepen)
 		}
 	}
-	cache, err := os.UserCacheDir()
+	path, err := r.worktreePath(number)
 	if err != nil {
 		return Worktree{}, err
 	}
-	path := filepath.Join(cache, "r3", "worktrees", r.Owner, r.Name, strconv.Itoa(number))
 	if _, err := os.Stat(path); err == nil {
 		_, err = git(path, "checkout", "--quiet", "--detach", head)
 		return Worktree{Path: path, Base: base, Head: head, Note: note}, err
@@ -122,6 +121,10 @@ func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
 	}
 	_, err = git(r.Dir, "worktree", "add", "--quiet", "--detach", path, head)
 	return Worktree{Path: path, Base: base, Head: head, Note: note}, err
+}
+
+func (r *Repo) worktreePath(number int) (string, error) {
+	return store.Cache("worktrees", r.Owner, r.Name, strconv.Itoa(number))
 }
 
 // Diff is the PR's diff in git's patch format, base to head.
@@ -249,13 +252,12 @@ func gitRaw(dir string, args ...string) (string, error) {
 // Prune removes the cached worktrees, and their refs/r3/pull/N/* refs, of the
 // given PRs. PRs without a cached worktree are skipped. State is not touched.
 func (r *Repo) Prune(numbers []int) error {
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return err
-	}
 	var errs []error
 	for _, n := range numbers {
-		path := filepath.Join(cache, "r3", "worktrees", r.Owner, r.Name, strconv.Itoa(n))
+		path, err := r.worktreePath(n)
+		if err != nil {
+			return err
+		}
 		if _, err := os.Stat(path); err != nil {
 			continue
 		}
