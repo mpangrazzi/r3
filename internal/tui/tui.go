@@ -335,11 +335,7 @@ func (m *Model) render() string {
 			t := m.review.Themes[r.theme]
 			var label string
 			if r.change < 0 {
-				arrow := "▸ "
-				if m.nav.open[r.theme] {
-					arrow = "▾ "
-				}
-				label = arrow + t.Title + dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs))) + riskMark(m.review.Risky(t), "risk") + m.themeOver(t) + m.progressTag(t.ChangeIDs)
+				label = m.themeLabel(r.theme, lw-4)
 			} else {
 				c := m.review.Changes[t.ChangeIDs[r.change]]
 				label = "    " + c.Symbol + riskMark(c.Risk != "", "") + m.threadBadge(c) + overBadge(c) + m.reviewedTag(c.ID)
@@ -390,7 +386,7 @@ func (m *Model) goalLine() string {
 }
 
 func (m *Model) status() string {
-	if s := m.searchStatus(); s != "" {
+	if s := m.searchStatus(); s != "" && m.rv.phase != composing {
 		return s
 	}
 	if m.note != "" {
@@ -415,6 +411,12 @@ func (m *Model) status() string {
 	if m.llm.status != "" {
 		keys = " " + m.llm.status + " ·" + keys
 	}
+	if m.llm.notice != "" {
+		keys = " " + m.llm.notice + " ·" + keys
+	}
+	if m.rd.only {
+		keys = " new only ·" + keys
+	}
 	return dim.Render(ansi.Truncate(keys, m.w, "…"))
 }
 
@@ -424,12 +426,11 @@ func (m *Model) themeOverview(t analysis.Theme) []string {
 		out = append(out, dim.Render(t.Why))
 	}
 	out = append(out, "")
+	if t.Noise {
+		return append(out, m.noiseFiles(t)...)
+	}
 	for _, id := range t.ChangeIDs {
 		c := m.review.Changes[id]
-		if t.Noise {
-			out = append(out, noiseSummary(c))
-			continue
-		}
 		out = append(out, c.Symbol, "    "+dim.Render(c.File+" · "+c.Kind))
 	}
 	return out
@@ -445,8 +446,7 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 		return codeView{rows: append(out, noiseSummary(c), "", dim.Render("press d for the full diff"))}
 	}
 	if m.side && m.w >= sideMinWidth {
-		rows, rowOf := m.sideRows(c)
-		return codeView{rows: rows, rowOf: rowOf}
+		return m.sideRows(c)
 	}
 	lo, hi := m.posOf(c.ID).line, m.posOf(c.ID).line
 	if m.rv.phase == selecting {

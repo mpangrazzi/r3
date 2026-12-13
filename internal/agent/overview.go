@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -78,7 +79,7 @@ func OverviewJob(r *analysis.Review, title, body, dir, model string) Job {
 	if kept < len(entries) {
 		fmt.Fprintf(&b, notice, len(entries)-kept, len(entries))
 	}
-	return Job{Kind: Overview, Prompt: b.String(), Schema: overviewSchema, Dir: dir, Model: model}
+	return Job{Kind: Overview, Prompt: b.String(), Schema: overviewSchema, Dir: dir, Model: model, Omitted: len(entries) - kept, Total: len(entries)}
 }
 
 func entry(c *analysis.Change) string {
@@ -119,9 +120,10 @@ func entry(c *analysis.Change) string {
 }
 
 // Apply overlays g on r as a partition of r's Changes: unknown and Noise IDs
-// are dropped, a repeated ID stays in its first Theme, Changes g left out go
-// to "Other", and r's Noise Themes come last. Themes keep g's order; Changes
-// within each are in rank order. r is not modified.
+// are dropped, a repeated ID stays in its first Theme, Changes g left out join
+// the Theme holding most of their directory siblings (else "Other"), and r's
+// Noise Themes come last. Themes keep g's order; Changes within each are in
+// rank order. r is not modified.
 func (g OverviewResult) Apply(r *analysis.Review) *analysis.Review {
 	out := &analysis.Review{Goal: g.Goal, Changes: r.Changes}
 	placed := map[string]bool{}
@@ -134,36 +136,57 @@ func (g OverviewResult) Apply(r *analysis.Review) *analysis.Review {
 			}
 		}
 	}
+	var themes []analysis.Theme
+	siblings := map[string]map[int]int{} // directory -> index into themes -> Changes there
 	for _, gt := range g.Themes {
 		t := analysis.Theme{Title: gt.Title, Why: gt.Why}
 		for _, id := range gt.ChangeIDs {
-			if r.Changes[id] != nil && !placed[id] {
+			if c := r.Changes[id]; c != nil && !placed[id] {
 				placed[id] = true
 				t.ChangeIDs = append(t.ChangeIDs, id)
+				d := path.Dir(c.File)
+				if siblings[d] == nil {
+					siblings[d] = map[int]int{}
+				}
+				siblings[d][len(themes)]++
 			}
 		}
 		if len(t.ChangeIDs) > 0 {
-			slices.SortStableFunc(t.ChangeIDs, func(a, b string) int {
-				ra, rb := analysis.RankOf(r.Changes[a]), analysis.RankOf(r.Changes[b])
-				switch {
-				case ra.Less(rb):
-					return -1
-				case rb.Less(ra):
-					return 1
-				}
-				return 0
-			})
-			out.Themes = append(out.Themes, t)
+			themes = append(themes, t)
 		}
 	}
 	other := analysis.Theme{Title: "Other", Why: "Changes the overview did not place"}
 	for _, t := range r.Themes {
 		for _, id := range t.ChangeIDs {
-			if !placed[id] {
+			if placed[id] {
+				continue
+			}
+			best, n := -1, 0
+			for ti, k := range siblings[path.Dir(r.Changes[id].File)] {
+				if k > n || k == n && ti < best {
+					best, n = ti, k
+				}
+			}
+			if best >= 0 {
+				themes[best].ChangeIDs = append(themes[best].ChangeIDs, id)
+			} else {
 				other.ChangeIDs = append(other.ChangeIDs, id)
 			}
 		}
 	}
+	for _, t := range themes {
+		slices.SortStableFunc(t.ChangeIDs, func(a, b string) int {
+			ra, rb := analysis.RankOf(r.Changes[a]), analysis.RankOf(r.Changes[b])
+			switch {
+			case ra.Less(rb):
+				return -1
+			case rb.Less(ra):
+				return 1
+			}
+			return 0
+		})
+	}
+	out.Themes = themes
 	if len(other.ChangeIDs) > 0 {
 		out.Themes = append(out.Themes, other)
 	}

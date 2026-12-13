@@ -41,6 +41,8 @@ type Job struct {
 	Schema string
 	Dir    string // the worktree the agent works in
 	Model  string
+	// Omitted of Total digest entries did not fit the Overview prompt.
+	Omitted, Total int
 }
 
 // ErrNoClaude means the claude CLI is not on PATH.

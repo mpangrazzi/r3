@@ -46,8 +46,18 @@ var noiseRules = []struct {
 				add.WriteString(stripSpace(l.Text))
 			}
 		}
-		return c.Kind == "modified" && len(c.Lines) > 0 && del.String() == add.String()
+		return c.Kind == "modified" && len(c.Lines) > 0 && del.String() == add.String() && !indentMatters(c.File)
 	}},
+}
+
+// indentMatters is true for files whose meaning depends on indentation, so a
+// whitespace-only edit there is a real change (a config file is never Noise).
+func indentMatters(file string) bool {
+	switch path.Ext(file) {
+	case ".yml", ".yaml", ".py", ".mk":
+		return true
+	}
+	return path.Base(file) == "Makefile"
 }
 
 func stripSpace(s string) string { return strings.Join(strings.Fields(s), "") }
