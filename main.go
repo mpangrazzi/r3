@@ -14,7 +14,7 @@ import (
 
 func main() {
 	var o tui.Options
-	flag.StringVar(&o.Model, "model", "", "claude model for the Goal and Themes (default $R3_MODEL, then sonnet)")
+	flag.StringVar(&o.Model, "model", "", "claude model for every job: Goal and Themes, Insights, Edits, commit messages (default $R3_MODEL, then sonnet)")
 	flag.BoolVar(&o.NoLLM, "no-llm", false, "never run claude; show the deterministic view")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: r3 [--model m] [--no-llm] [number|url]")

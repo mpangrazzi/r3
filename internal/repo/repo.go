@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -18,6 +17,8 @@ import (
 	"sync"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/proc"
+	"github.com/mpangrazzi/r3/internal/store"
 )
 
 // Repo is a local clone of a GitHub repository.
@@ -51,12 +52,20 @@ var originRe = regexp.MustCompile(`github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$`
 
 // Find returns the clone containing dir and the GitHub repo its origin names.
 func Find(dir string) (*Repo, error) {
+	// Both are on the way to the first paint: run them at once.
+	var url string
+	var urlErr error
+	done := make(chan struct{})
+	go func() {
+		url, urlErr = git(dir, "config", "--get", "remote.origin.url")
+		close(done)
+	}()
 	top, err := git(dir, "rev-parse", "--show-toplevel")
+	<-done
 	if err != nil {
 		return nil, errors.New("not inside a git clone. Run r3 from a clone of the PR's repository")
 	}
-	url, err := git(top, "config", "--get", "remote.origin.url")
-	if err != nil {
+	if urlErr != nil {
 		return nil, errors.New("this clone has no origin remote")
 	}
 	m := originRe.FindStringSubmatch(url)
@@ -108,11 +117,10 @@ func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
 			return Worktree{}, fmt.Errorf("no merge-base after deepening this shallow clone by %d commits. Fix: git fetch --unshallow", maxDeepen)
 		}
 	}
-	cache, err := os.UserCacheDir()
+	path, err := r.worktreePath(number)
 	if err != nil {
 		return Worktree{}, err
 	}
-	path := filepath.Join(cache, "r3", "worktrees", r.Owner, r.Name, strconv.Itoa(number))
 	if _, err := os.Stat(path); err == nil {
 		_, err = git(path, "checkout", "--quiet", "--detach", head)
 		return Worktree{Path: path, Base: base, Head: head, Note: note}, err
@@ -122,6 +130,10 @@ func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
 	}
 	_, err = git(r.Dir, "worktree", "add", "--quiet", "--detach", path, head)
 	return Worktree{Path: path, Base: base, Head: head, Note: note}, err
+}
+
+func (r *Repo) worktreePath(number int) (string, error) {
+	return store.Cache("worktrees", r.Owner, r.Name, strconv.Itoa(number))
 }
 
 // Diff is the PR's diff in git's patch format, base to head.
@@ -233,29 +245,38 @@ func git(dir string, args ...string) (string, error) {
 }
 
 func gitRaw(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
+	out, err := proc.Run(dir, nil, "git", args...)
+	return string(out), err
+}
+
+// Cached lists the PRs that have a cached worktree.
+func (r *Repo) Cached() ([]int, error) {
+	dir, err := store.Cache("worktrees", r.Owner, r.Name)
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), strings.TrimSpace(string(ee.Stderr)))
-		}
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+		return nil, err
 	}
-	return string(out), nil
+	es, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	var nums []int
+	for _, e := range es {
+		if n, err := strconv.Atoi(e.Name()); err == nil && e.IsDir() {
+			nums = append(nums, n)
+		}
+	}
+	return nums, nil
 }
 
 // Prune removes the cached worktrees, and their refs/r3/pull/N/* refs, of the
 // given PRs. PRs without a cached worktree are skipped. State is not touched.
 func (r *Repo) Prune(numbers []int) error {
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return err
-	}
 	var errs []error
 	for _, n := range numbers {
-		path := filepath.Join(cache, "r3", "worktrees", r.Owner, r.Name, strconv.Itoa(n))
+		path, err := r.worktreePath(n)
+		if err != nil {
+			return err
+		}
 		if _, err := os.Stat(path); err != nil {
 			continue
 		}

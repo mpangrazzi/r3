@@ -1,35 +1,44 @@
 package tui
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/mpangrazzi/r3/internal/store"
 )
 
 // reviewedState is the Reviewed marks of the PR on screen: the Change IDs the
 // Reviewer marked, in the State root (ADR 0005), and whether the "new since
 // my last review" filter is on.
 type reviewedState struct {
-	path string // "" when the State root is unavailable
-	set  map[string]bool
-	only bool
+	path  string // "" when the State root is unavailable
+	set   map[string]bool
+	only  bool
+	saved progress // what the file says
+}
+
+// progress is how many of a PR's Changes, Noise left out, are Reviewed.
+type progress struct{ Done, Total int }
+
+// reviewedFile is a PR's Reviewed marks, with the progress they made when
+// last saved, which the Inbox shows without opening the PR.
+type reviewedFile struct {
+	IDs []string `json:"ids"`
+	progress
 }
 
 func reviewedPath(owner, name string, n int) (string, error) {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "r3", "reviewed", owner, name, fmt.Sprintf("%d.json", n)), nil
+	return store.State("reviewed", owner, name, fmt.Sprintf("%d.json", n))
 }
 
 // loadReviewed reads the marks. They are used only once symbols have loaded,
-// because Change IDs of the hunk-only pass differ from the symbol pass.
+// because Change IDs of the hunk-only pass differ from the symbol pass. The
+// progress is saved when it is not what the file says, so that the Inbox
+// counts every PR r3 has opened.
 func (m *Model) loadReviewed() {
 	m.rd = reviewedState{set: map[string]bool{}}
 	p, err := reviewedPath(m.repo.Owner, m.repo.Name, m.pr.Number)
@@ -38,16 +47,15 @@ func (m *Model) loadReviewed() {
 		return
 	}
 	m.rd.path = p
-	var ids []string
-	b, err := os.ReadFile(p)
-	if err == nil {
-		err = json.Unmarshal(b, &ids)
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	var f reviewedFile
+	if err := store.ReadJSON(p, &f); err != nil && !errors.Is(err, os.ErrNotExist) {
 		m.note = "Reviewed marks: " + err.Error()
 	}
-	for _, id := range ids {
+	for _, id := range f.IDs {
 		m.rd.set[id] = true
+	}
+	if m.rd.saved = f.progress; m.overall() != f.progress {
+		m.saveReviewed()
 	}
 }
 
@@ -55,15 +63,31 @@ func (m *Model) saveReviewed() {
 	if m.rd.path == "" {
 		return
 	}
-	ids := make([]string, 0, len(m.rd.set))
+	f := reviewedFile{IDs: make([]string, 0, len(m.rd.set)), progress: m.overall()}
 	for id := range m.rd.set {
-		ids = append(ids, id)
+		f.IDs = append(f.IDs, id)
 	}
-	slices.Sort(ids)
-	b, _ := json.Marshal(ids)
-	if err := writeAtomic(m.rd.path, b); err != nil {
+	slices.Sort(f.IDs)
+	if err := store.WriteJSON(m.rd.path, f); err != nil {
 		m.note = "Reviewed marks not saved: " + err.Error()
+		return
 	}
+	m.rd.saved = f.progress
+	if m.inbox != nil && m.inbox.progress != nil {
+		m.inbox.progress[m.pr.Number] = f.progress
+	}
+}
+
+// savedProgress reads, for each PR r3 has opened, its progress as last saved.
+func savedProgress(owner, name string, nums []int) map[int]progress {
+	out := map[int]progress{}
+	for _, n := range nums {
+		var f reviewedFile
+		if p, err := reviewedPath(owner, name, n); err == nil && store.ReadJSON(p, &f) == nil {
+			out[n] = f.progress
+		}
+	}
+	return out
 }
 
 // marksReady reports whether marks may be shown and changed.
@@ -179,16 +203,21 @@ func (m *Model) progressTag(ids []string) string {
 	return ""
 }
 
+// overall is the progress over the whole PR.
+func (m *Model) overall() (p progress) {
+	for _, t := range m.review.Themes {
+		d, n := m.progress(t.ChangeIDs)
+		p.Done, p.Total = p.Done+d, p.Total+n
+	}
+	return
+}
+
 func (m *Model) headerProgress() string {
 	if m.parsing || m.review == nil {
 		return ""
 	}
-	var done, total int
-	for _, t := range m.review.Themes {
-		d, n := m.progress(t.ChangeIDs)
-		done, total = done+d, total+n
-	}
-	s := fmt.Sprintf(" · %d/%d reviewed", done, total)
+	p := m.overall()
+	s := fmt.Sprintf(" · %d/%d reviewed", p.Done, p.Total)
 	if m.rd.only {
 		s += " · new only"
 	}

@@ -1,24 +1,21 @@
 package tui
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mpangrazzi/r3/internal/agent"
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/store"
 )
 
 // Options are r3's command-line options.
 type Options struct {
-	Model string // --model; empty means $R3_MODEL, then sonnet
+	Model string // --model: see agent.Model
 	NoLLM bool   // --no-llm: stay in the deterministic view
 }
 
@@ -56,35 +53,23 @@ func (m *Model) startOverview() tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.llm.cancel = cancel
 	r, pr, wt, owner, name := m.review, m.pr, m.wt, m.repo.Owner, m.repo.Name
-	model := cmp.Or(m.llm.opts.Model, os.Getenv("R3_MODEL"), "sonnet")
+	model := agent.Model(m.llm.opts.Model)
 	return func() tea.Msg {
-		job := agent.OverviewJob(r, pr.Title, pr.Body, wt.Path, model)
-		msg := overviewMsg{review: r, omitted: job.Omitted, total: job.Total}
-		path, err := overviewPath(owner, name, wt.Head)
+		job, omitted, total := agent.OverviewJob(r, pr.Title, pr.Body, wt.Path, model)
+		msg := overviewMsg{review: r, omitted: omitted, total: total}
+		path, err := store.Cache("overview", owner, name, wt.Head+".json")
 		if err != nil {
 			msg.err = err
 			return msg
 		}
-		if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &msg.res) == nil {
+		if store.ReadJSON(path, &msg.res) == nil {
 			return msg
 		}
 		if msg.err = agent.Run(ctx, job, &msg.res); msg.err == nil {
-			// The cache is an optimisation: a failed write costs a rerun.
-			b, _ := json.Marshal(msg.res)
-			if os.MkdirAll(filepath.Dir(path), 0o755) == nil {
-				os.WriteFile(path, b, 0o644)
-			}
+			store.WriteJSON(path, msg.res) // the cache is an optimisation: a failed write costs a rerun
 		}
 		return msg
 	}
-}
-
-func overviewPath(owner, name, head string) (string, error) {
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(cache, "r3", "overview", owner, name, head+".json"), nil
 }
 
 // overviewLoaded replaces the Themes in place, keeping the cursor on the

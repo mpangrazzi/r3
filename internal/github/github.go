@@ -3,12 +3,14 @@
 package github
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
 	"runtime"
-	"strings"
+
+	"github.com/mpangrazzi/r3/internal/proc"
 )
 
 // PR is the metadata r3 needs about a pull request.
@@ -30,13 +32,18 @@ type PR struct {
 	HeadRepo, HeadRef   string
 	HeadOrg             bool
 	MaintainerCanModify bool
+	// Push is the Reviewer's push access to the PR's base repository.
+	Push bool
 }
 
 // CannotPush says why the Reviewer cannot push to the PR's branch, or "" if
-// r3 may try. Research §3: a fork needs "allow edits from maintainers", and
-// GitHub never grants pushes to a fork an organization owns.
+// r3 may try. Pushing needs push access to the repository; research §3: a
+// fork also needs "allow edits from maintainers", and GitHub never grants
+// pushes to a fork an organization owns.
 func (p PR) CannotPush() string {
 	switch {
+	case !p.Push:
+		return "you have no push access to this repository"
 	case !p.Fork:
 		return ""
 	case p.HeadRepo == "":
@@ -64,10 +71,22 @@ func Check() error {
 	return nil
 }
 
-// FetchPR reads pull request metadata from the REST API.
+// FetchPR reads pull request metadata, and the Reviewer's push access to
+// its repository, from the REST API.
 func FetchPR(owner, repo string, number int) (PR, error) {
+	var perms struct{ Permissions struct{ Push bool } }
+	var permsErr error
+	done := make(chan struct{})
+	go func() {
+		var b []byte
+		if b, permsErr = gh("api", fmt.Sprintf("repos/%s/%s", owner, repo)); permsErr == nil {
+			permsErr = json.Unmarshal(b, &perms)
+		}
+		close(done)
+	}()
 	out, err := gh("api", fmt.Sprintf("repos/%s/%s/pulls/%d", owner, repo, number))
-	if err != nil {
+	<-done
+	if err = cmp.Or(err, permsErr); err != nil {
 		return PR{}, err
 	}
 	var raw struct {
@@ -110,6 +129,7 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 		HeadRef:   raw.Head.Ref,
 
 		MaintainerCanModify: raw.MaintainerCanModify,
+		Push:                perms.Permissions.Push,
 	}
 	if h := raw.Head.Repo; h != nil {
 		pr.HeadRepo, pr.HeadOrg = h.FullName, h.Owner.Type == "Organization"
@@ -118,15 +138,4 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 	return pr, nil
 }
 
-func gh(args ...string) ([]byte, error) {
-	out, err := exec.Command("gh", args...).Output()
-	if err != nil {
-		args = args[:min(len(args), 2)] // a GraphQL query would drown the message
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return nil, fmt.Errorf("gh %s: %s", strings.Join(args, " "), strings.TrimSpace(string(ee.Stderr)))
-		}
-		return nil, fmt.Errorf("gh %s: %w", strings.Join(args, " "), err)
-	}
-	return out, nil
-}
+func gh(args ...string) ([]byte, error) { return proc.Run("", nil, "gh", args...) }

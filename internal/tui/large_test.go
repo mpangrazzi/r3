@@ -32,26 +32,19 @@ func TestLargeFixtureIsTheSpecifiedSize(t *testing.T) {
 	}
 }
 
-// firstPaint opens PR #1 and steps until the tree shows. It returns the
-// budgeted time, from the worktree being ready to that frame, and the time
-// from opening, which adds the fetch and checkout.
-func firstPaint(t testing.TB, h *apptest.Harness) (paint, total time.Duration, s *apptest.Screen) {
-	start := time.Now()
-	s, err := h.Start("1", 160, 45)
-	if err != nil {
-		t.Fatal(err)
-	}
-	step := func(until string) {
-		for !strings.Contains(s.Frame(), until) {
-			if !s.Step() {
-				t.Fatalf("r3 never showed %q:\n%s", until, s.Frame())
-			}
-		}
-	}
-	step("Reading the diff")
-	ready := time.Now()
-	step("▾ ")
-	return time.Since(ready), time.Since(start), s
+// slowNetwork is how long every gh call and git fetch takes in the budget
+// test: far over the budget, so that any network call in front of the first
+// paint fails it.
+const slowNetwork = time.Second
+
+// firstPaint reopens PR #1, already opened once, and returns the time from
+// tui.Open to the tree on screen, in a real Bubble Tea program. Then it waits
+// for the network calls the open started, so that they do not overlap the
+// next measurement.
+func firstPaint(h *apptest.Harness) time.Duration {
+	d := h.FirstPaint("1", 160, 45, "▾ ")
+	time.Sleep(slowNetwork + 500*time.Millisecond)
+	return d
 }
 
 // frames presses key n times and returns how long each press took to
@@ -99,18 +92,26 @@ func toBigChange(t testing.TB, s *apptest.Screen) {
 func TestLargePRBudgets(t *testing.T) {
 	h := openLarge(t)
 
-	var paints, totals []time.Duration
-	var s *apptest.Screen
+	h.SlowNetwork(slowNetwork)
+	var paints []time.Duration
 	for range 5 {
-		var paint, total time.Duration
-		paint, total, s = firstPaint(t, h)
-		paints, totals = append(paints, paint), append(totals, total)
+		paints = append(paints, firstPaint(h))
 	}
-	t.Logf("first paint: %s (budget %s); with fetch and checkout: %s", summary(paints), firstPaintBudget, summary(totals))
+	t.Logf("first paint from tui.Open, with gh and git fetch taking %s: %s (budget %s)", slowNetwork, summary(paints), firstPaintBudget)
 	if med := median(paints); med > firstPaintBudget {
 		t.Errorf("first paint median %s is over its %s budget", med, firstPaintBudget)
 	}
+	h.SlowNetwork(0)
 
+	s, err := h.Start("1", 160, 45)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for !strings.Contains(s.Frame(), "▾ ") {
+		if !s.Step() {
+			t.Fatalf("r3 never showed the tree:\n%s", s.Frame())
+		}
+	}
 	start := time.Now()
 	s.Settle()
 	t.Logf("symbols parsed in %s after first paint (no budget; off the UI loop)", time.Since(start).Round(time.Millisecond))
@@ -170,8 +171,9 @@ func heapMiB(s *apptest.Screen) uint64 {
 
 func BenchmarkFirstPaint(b *testing.B) {
 	h := openLarge(b)
+	h.SlowNetwork(slowNetwork)
 	for b.Loop() {
-		firstPaint(b, h)
+		firstPaint(h)
 	}
 }
 

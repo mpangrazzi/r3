@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -60,15 +59,27 @@ func (m *Model) choose(e *edit) {
 	}
 }
 
+// leftoversMsg is what the PR worktree holds of an earlier session's
+// accepted Edits, as one patch.
+type leftoversMsg struct{ patch string }
+
+// leftovers reads, off the UI loop, the Edits an earlier session accepted
+// into the PR worktree at wt.
+func (m *Model) leftovers(wt repo.Worktree) tea.Cmd {
+	r := m.repo
+	return func() tea.Msg {
+		p, err := r.Pending(wt)
+		if err != nil || strings.TrimSpace(p) == "" {
+			return nil
+		}
+		return leftoversMsg{p}
+	}
+}
+
 // adoptLeftovers turns accepted Edits an earlier session left in the PR
 // worktree into one accepted Edit, so they are delivered or discarded like
 // any other, and new Edits start from them.
-func (m *Model) adoptLeftovers(wt repo.Worktree) {
-	p, err := m.repo.Pending(wt)
-	if err != nil || strings.TrimSpace(p) == "" {
-		return
-	}
-	m.wt = wt
+func (m *Model) adoptLeftovers(p string) {
 	e := &edit{n: len(m.ed.list) + 1, instr: "accepted in an earlier session", step: accepted, diff: p,
 		sc: agent.Scope{Label: "left in the PR worktree"}}
 	m.ed.list = append(m.ed.list, e)
@@ -96,11 +107,9 @@ func (m *Model) openDeliver() tea.Cmd {
 func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	d := &m.ed.dl
 	switch msg := msg.(type) {
-	case checkedOutMsg:
-		if msg.err == nil {
-			m.adoptLeftovers(msg.wt)
-		}
-		return nil, false
+	case leftoversMsg:
+		m.adoptLeftovers(msg.patch)
+		return nil, true
 	case messageMsg:
 		if d.busy != "" {
 			d.busy, d.msg = "", input{on: true, text: msg.text}
@@ -254,7 +263,7 @@ func (m *Model) deliver(es []*edit) tea.Cmd {
 	d.cancel = cancel
 	job := agent.MessageJob(strings.Join(diffs, ""), agent.Context{
 		Repo: m.repo.Owner + "/" + m.repo.Name, Title: m.pr.Title, Dir: m.wt.Path,
-		Model: cmp.Or(m.llm.opts.Model, os.Getenv("R3_MODEL"), "sonnet"),
+		Model: agent.Model(m.llm.opts.Model),
 	})
 	return func() tea.Msg {
 		var res agent.MessageResult

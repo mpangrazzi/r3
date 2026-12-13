@@ -1,20 +1,18 @@
 package tui
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mpangrazzi/r3/internal/agent"
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/store"
 )
 
 type runState int
@@ -35,9 +33,9 @@ type run struct {
 	fs     []agent.Finding
 	err    error
 	cancel context.CancelFunc
-	kind   string   // "" an LLM run, "lint" or "tests": see command.go
-	note   string   // why a command run has nothing to show
-	out    []string // streamed output of a tests run
+	kind   agent.Backend // LLM or Ask for a claude run, even of a Lint Insight; else see command.go
+	note   string        // why a command run has nothing to show
+	out    []string      // streamed output of a tests run
 	bench  agent.BenchOutcome
 }
 
@@ -134,7 +132,7 @@ func (m *Model) runInsight(i int) tea.Cmd {
 		return nil
 	}
 	off := m.insightOff()
-	if d.Name == "Ask" {
+	if d.Backend == agent.Ask {
 		if off != "" {
 			m.note = off
 			return nil
@@ -156,7 +154,7 @@ func (m *Model) runInsight(i int) tea.Cmd {
 func (m *Model) startRun(d agent.InsightDef, sc agent.Scope, q string) tea.Cmd {
 	m.loadCached(sc)
 	for i, r := range m.ins.runs {
-		if r.def.Name == d.Name && r.sc.Key() == sc.Key() && r.q == q && r.kind == "" {
+		if r.def.Name == d.Name && r.sc.Key() == sc.Key() && r.q == q && !r.kind.Command() {
 			if r.state == failed {
 				m.ins.runs = append(m.ins.runs[:i], m.ins.runs[i+1:]...)
 				break
@@ -167,22 +165,21 @@ func (m *Model) startRun(d agent.InsightDef, sc agent.Scope, q string) tea.Cmd {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &run{def: d, sc: sc, q: q, cancel: cancel}
+	if d.Backend == agent.Ask {
+		r.kind = agent.Ask
+	}
 	m.ins.runs = append(m.ins.runs, r)
 	m.ins.sel = 0
 	job := agent.InsightJob(d, sc, agent.Context{
 		Repo: m.repo.Owner + "/" + m.repo.Name, Title: m.pr.Title, Body: m.pr.Body,
-		Dir: m.wt.Path, Model: cmp.Or(m.llm.opts.Model, os.Getenv("R3_MODEL"), "sonnet"),
+		Dir: m.wt.Path, Model: agent.Model(m.llm.opts.Model),
 	}, q)
 	path, base := m.insightPath(d, sc), firstNew(sc.Changes[0])
 	return func() tea.Msg {
 		var res agent.InsightResult
 		err := agent.Run(ctx, job, &res)
 		if err == nil && path != "" {
-			// The cache is an optimisation: a failed write costs a rerun.
-			b, _ := json.Marshal(cached{base, stamp(d, res.Findings)})
-			if os.MkdirAll(filepath.Dir(path), 0o755) == nil {
-				os.WriteFile(path, b, 0o644)
-			}
+			store.WriteJSON(path, cached{base, stamp(d, res.Findings)}) // the cache is an optimisation: a failed write costs a rerun
 		}
 		return insightMsg{r, res.Findings, err}
 	}
@@ -235,7 +232,8 @@ func (m *Model) insightUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		case submit:
 			q := strings.TrimSpace(m.ins.ask.text)
 			m.ins.ask = input{}
-			return m.startRun(agent.Insights[len(agent.Insights)-1], m.scope(), q), true
+			ask := slices.IndexFunc(agent.Insights, func(d agent.InsightDef) bool { return d.Backend == agent.Ask })
+			return m.startRun(agent.Insights[ask], m.scope(), q), true
 		}
 		return nil, true
 	}
@@ -262,11 +260,11 @@ func firstNew(c *analysis.Change) int {
 // ponytail: only single-Change runs are cached (by Change ID); Theme and PR
 // runs stay in memory. Add a key over the Change IDs if reruns hurt.
 func (m *Model) insightPath(d agent.InsightDef, sc agent.Scope) string {
-	dir, err := os.UserCacheDir()
-	if err != nil || !d.Cacheable || sc.Kind != agent.ChangeScope {
+	if !d.Cacheable || sc.Kind != agent.ChangeScope {
 		return ""
 	}
-	return filepath.Join(dir, "r3", "insights", m.repo.Owner, m.repo.Name, d.Key, sc.Key()+".json")
+	p, _ := store.Cache("insights", m.repo.Owner, m.repo.Name, d.Key, sc.Key()+".json")
+	return p
 }
 
 // loadCached adds the cached results for the Change sc to the runs, once. It
@@ -286,7 +284,7 @@ func (m *Model) loadCached(sc agent.Scope) {
 		}
 		m.ins.tried[path] = true
 		var cf cached
-		if b, err := os.ReadFile(path); err != nil || json.Unmarshal(b, &cf) != nil {
+		if store.ReadJSON(path, &cf) != nil {
 			continue
 		}
 		for i, f := range cf.Findings {
@@ -392,7 +390,7 @@ func (m *Model) drawerView() string {
 	default:
 		var menu []string
 		for i, d := range agent.Insights {
-			if d.Key == "bench" && len(m.benchPlan(sc)) == 0 {
+			if d.Backend == agent.Bench && len(m.benchPlan(sc)) == 0 {
 				continue
 			}
 			item := fmt.Sprintf("%d %s", i+1, d.Name)
@@ -405,7 +403,7 @@ func (m *Model) drawerView() string {
 	}
 	rs, fs := m.shown(sc)
 	for _, r := range rs {
-		if r.kind != "" {
+		if r.kind.Command() {
 			lines = append(lines, commandLines(r)...)
 			continue
 		}

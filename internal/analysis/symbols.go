@@ -351,6 +351,9 @@ func fileChanges(f *gitdiff.File, blob func(Side, string) []byte) []*Change {
 		}
 	}
 	for key, c := range byKey {
+		if s := head.find(key); s != nil && hunkName[key] == "" {
+			c.Start, c.End = s.start, s.end
+		}
 		if hunkName[key] != "" {
 			key = "" // a hunk's position is not part of its identity
 		}

@@ -2,12 +2,9 @@ package tui
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,6 +12,7 @@ import (
 
 	"github.com/mpangrazzi/r3/internal/agent"
 	"github.com/mpangrazzi/r3/internal/repo"
+	"github.com/mpangrazzi/r3/internal/store"
 )
 
 // The Bench Insight (Go): the benchmarks that mention the selection, run on
@@ -49,12 +47,8 @@ func (m *Model) benchPlan(sc agent.Scope) []agent.BenchCmd {
 // benchPath is the cache file for a comparison. It is keyed by the two SHAs,
 // and by the benchmarks run, since a wider scope compares more of them.
 func (m *Model) benchPath(plan []agent.BenchCmd) (string, error) {
-	dir, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
-	}
 	name := fmt.Sprintf("%s-%s-%s.json", m.wt.Base, m.wt.Head, agent.BenchKey(plan))
-	return filepath.Join(dir, "r3", "bench", m.repo.Owner, m.repo.Name, name), nil
+	return store.Cache("bench", m.repo.Owner, m.repo.Name, name)
 }
 
 func (m *Model) startBench(d agent.InsightDef, sc agent.Scope) tea.Cmd {
@@ -63,16 +57,14 @@ func (m *Model) startBench(d agent.InsightDef, sc agent.Scope) tea.Cmd {
 		m.note = "no benchmark covers the selection"
 		return nil
 	}
-	r := m.addCommandRun(d, sc, "bench")
+	r := m.addCommandRun(d, sc)
 	if r == nil {
 		return nil
 	}
 	path, perr := m.benchPath(plan)
-	if b, err := os.ReadFile(path); perr == nil && err == nil {
-		if json.Unmarshal(b, &r.bench) == nil {
-			r.state, r.note = done, "cached"
-			return nil
-		}
+	if perr == nil && store.ReadJSON(path, &r.bench) == nil {
+		r.state, r.note = done, "cached"
+		return nil
 	}
 	r.state = done
 	if _, err := exec.LookPath("go"); err != nil {
@@ -97,7 +89,7 @@ func (m *Model) startBench(d agent.InsightDef, sc agent.Scope) tea.Cmd {
 	ask := &consentAsk{fork: m.pr.Fork, info: "Bench: " + r.out[0], ok: m.consented()}
 	ask.then = func() tea.Cmd {
 		return func() tea.Msg {
-			dir, err := rp.ScratchDir(num) // reuses the Edit scratch worktree, checked out at the merge-base
+			dir, err := rp.ScratchDir(num) // a new scratch worktree, at the merge-base, removed when done
 			if err != nil {
 				return benchMsg{r, agent.BenchOutcome{}, err}
 			}
@@ -108,11 +100,7 @@ func (m *Model) startBench(d agent.InsightDef, sc agent.Scope) tea.Cmd {
 			}
 			out, err := agent.RunBench(ctx, base.Path, wt.Path, plan)
 			if err == nil && perr == nil {
-				// The cache is an optimisation: a failed write costs a rerun.
-				b, _ := json.Marshal(out)
-				if os.MkdirAll(filepath.Dir(path), 0o755) == nil {
-					os.WriteFile(path, b, 0o644)
-				}
+				store.WriteJSON(path, out) // the cache is an optimisation: a failed write costs a rerun
 			}
 			return benchMsg{r, out, err}
 		}
@@ -142,7 +130,7 @@ func (m *Model) cancelInsights() {
 	waiting := m.ins.consent != nil // nothing started: no message will come back
 	m.ins.consent = nil
 	for _, r := range m.ins.runs {
-		if waiting && r.state == running && r.kind == "bench" {
+		if waiting && r.state == running && r.kind == agent.Bench {
 			r.state, r.note = done, "cancelled"
 		}
 	}

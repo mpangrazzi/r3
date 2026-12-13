@@ -165,7 +165,7 @@ func RunLinters(ctx context.Context, dir string, perf bool, run []Linter, cs []*
 		out, err := cmd.Output()
 		got := l.Parse(out)
 		if len(got) == 0 && err != nil && !json.Valid(out) {
-			notes = append(notes, fmt.Sprintf("%s failed: %s", l.Tool, strings.TrimSpace(cmp(stderr.String(), err.Error()))))
+			notes = append(notes, fmt.Sprintf("%s failed: %s", l.Tool, strings.TrimSpace(nonBlank(stderr.String(), err.Error()))))
 			continue
 		}
 		for i := range got {
@@ -181,7 +181,7 @@ func RunLinters(ctx context.Context, dir string, perf bool, run []Linter, cs []*
 	return
 }
 
-func cmp(a, b string) string {
+func nonBlank(a, b string) string {
 	if strings.TrimSpace(a) != "" {
 		return a
 	}

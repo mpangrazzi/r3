@@ -175,3 +175,45 @@ func TestExpandReadsWorktreeFileAndIsFastOnBigFiles(t *testing.T) {
 	s.Keys("+")
 	expect(t, s.Frame(), []string{"hunk only"}, nil)
 }
+
+func TestHelpTallerThanTheTerminalScrolls(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("7", 120, 20)
+	s.Keys("?")
+	first, last := "move down / up", "turn the selected Finding into a Draft Comment"
+	expect(t, s.Frame(), []string{first, "more below"}, []string{last})
+	checkSize(t, "help", s.Frame(), 120, 20)
+
+	s.Keys("pgdown", "pgdown", "pgdown")
+	expect(t, s.Frame(), []string{last}, []string{first, "more below"})
+	s.Keys("pgup", "pgup", "pgup")
+	expect(t, s.Frame(), []string{first, "more below"}, nil)
+
+	for range 40 {
+		s.Keys("j")
+	}
+	expect(t, s.Frame(), []string{last}, []string{"more below"})
+	s.Keys("k")
+	expect(t, s.Frame(), []string{"more below"}, nil)
+	checkSize(t, "help", s.Frame(), 120, 20)
+}
+
+func TestExpandShowsTheEnclosingFunctionThenTheWholeFile(t *testing.T) {
+	var body strings.Builder
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&body, "\tx += %d\n", i)
+	}
+	src := "package p\n\nfunc Before() {}\n\n// Long is long.\nfunc Long() int {\n\tx := 0\n" + body.String() + "\treturn x\n}\n\nfunc After() {}\n"
+	pr := widgets
+	pr.Base = map[string]string{"p/long.go": src}
+	pr.Head = map[string]string{"p/long.go": strings.Replace(src, "\tx += 30\n", "\tx += 300\n", 1)}
+	h := apptest.New(t, pr)
+	s := h.Open("7", 120, 70)
+	s.Keys("l", "l")
+	expect(t, s.Frame(), []string{"x += 300"}, []string{"func Long() int {"})
+
+	s.Keys("+")
+	expect(t, s.Frame(), []string{"// Long is long.", "func Long() int {", "return x", "enclosing Long"}, []string{"func Before", "func After"})
+	s.Keys("+")
+	expect(t, s.Frame(), []string{"func Before", "func After", "whole file"}, nil)
+}

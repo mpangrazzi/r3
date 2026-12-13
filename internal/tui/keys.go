@@ -50,7 +50,7 @@ func keyTable() []keyDef {
 		{"/", "search", "search symbols, paths and diff text; n/N next/prev, esc back", (*Model).startSearch},
 		{":", "palette", "command palette", func(m *Model) tea.Cmd { m.ov, m.q = paletteOverlay, input{on: true}; m.sel = 0; return nil }},
 		{"?", "help", "this help; on a Change with a Signal over its threshold, explains the Signal", func(m *Model) tea.Cmd {
-			m.ov = helpOverlay
+			m.ov, m.ovTop = helpOverlay, 0
 			if m.onSignals() {
 				m.ov = signalsOverlay
 			}
@@ -84,9 +84,20 @@ func (m *Model) viewKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	m.note = ""
 	switch m.ov {
 	case helpOverlay, signalsOverlay:
-		if k == "esc" || k == "q" || k == "?" {
+		page := max(1, m.overlayRows()-1)
+		switch k {
+		case "esc", "q", "?":
 			m.ov = noOverlay
+		case "j", "down":
+			m.ovTop++
+		case "k", "up":
+			m.ovTop--
+		case "pgdown":
+			m.ovTop += page
+		case "pgup":
+			m.ovTop -= page
 		}
+		m.ovTop = clamp(m.ovTop, 0, max(0, len(m.overlayLines())-m.overlayRows()))
 		return nil, true
 	case paletteOverlay:
 		return m.paletteKey(msg), true
@@ -251,17 +262,23 @@ func (m *Model) toggleSide() tea.Cmd {
 	return nil
 }
 
-// ponytail: "enclosing function" is a fixed number of context lines until
-// ticket 04 provides symbol ranges; then step 1 should expand to the symbol.
+// funcContext is the first expansion of a Change with no enclosing symbol:
+// in a file without a grammar, or an edit outside every symbol.
 const funcContext = 12
 
+// expandChange steps the code pane through the Change's hunks, its enclosing
+// symbol, and the whole file.
 func (m *Model) expandChange() tea.Cmd {
 	if m.nav.focus == onTheme {
 		return nil
 	}
-	id := m.change().ID
-	m.expand[id] = (m.expand[id] + 1) % 3
-	m.note = []string{"hunk only", fmt.Sprintf("±%d lines of context", funcContext), "whole file"}[m.expand[id]]
+	c := m.change()
+	m.expand[c.ID] = (m.expand[c.ID] + 1) % 3
+	step := fmt.Sprintf("±%d lines of context", funcContext)
+	if c.End > 0 {
+		step = "enclosing " + c.Symbol
+	}
+	m.note = []string{"hunk only", step, "whole file"}[m.expand[c.ID]]
 	return nil
 }
 
@@ -295,7 +312,23 @@ func (m *Model) openEditor() tea.Cmd {
 }
 
 // overlayView is the box that replaces the panes while an overlay is open.
+// Help and Signals scroll from ovTop, with a marker while more is below.
 func (m *Model) overlayView(h int) string {
+	lines := m.overlayLines()
+	if rows := h - 2; m.ov != paletteOverlay && len(lines) > rows {
+		lines = lines[min(m.ovTop, len(lines)-rows):]
+		if len(lines) > rows {
+			lines = append(lines[:rows-1:rows-1], dim.Render(fmt.Sprintf("↓ %d more below · j/k or PgUp/PgDn scroll", len(lines)-rows+1)))
+		}
+	}
+	return box(lines, m.w, h, true)
+}
+
+// overlayRows is how many rows the overlay box shows: all but the header,
+// the Goal line, the status line and the box's border.
+func (m *Model) overlayRows() int { return m.h - 5 }
+
+func (m *Model) overlayLines() []string {
 	var lines []string
 	switch m.ov {
 	case helpOverlay:
@@ -313,7 +346,7 @@ func (m *Model) overlayView(h int) string {
 			lines = append(lines, cursor(i == m.sel, d.name+dim.Render("  "+d.key)))
 		}
 	}
-	return box(lines, m.w, h, true)
+	return lines
 }
 
 // searchStatus is the status line while a search is typed or being stepped.

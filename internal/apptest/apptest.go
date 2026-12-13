@@ -4,8 +4,10 @@
 package apptest
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,7 +38,9 @@ type PR struct {
 	Fork, OrgFork bool
 	// MaintainerCanModify is the author's "allow edits from maintainers".
 	MaintainerCanModify bool
-	Base, Head          map[string]string
+	// NoPush takes the Reviewer's push access to the repository away.
+	NoPush     bool
+	Base, Head map[string]string
 }
 
 // Reply is a canned answer a fake tool gives when its args start with Args,
@@ -76,15 +80,20 @@ type Harness struct {
 	origin, src string
 	n           int
 	meta        map[string]any // the PR metadata gh answers with
+	slow        time.Duration  // how long gh takes to answer: see SlowNetwork
 }
 
 var (
 	buildOnce sync.Once
 	fakeBin   string
+	sleepBin  string // resolved once, before New puts its own PATH in place
 	buildErr  error
 )
 
 func buildFake() {
+	if sleepBin, buildErr = exec.LookPath("sleep"); buildErr != nil {
+		return
+	}
 	dir, err := os.MkdirTemp("", "r3fake")
 	if err != nil {
 		buildErr = err
@@ -132,9 +141,11 @@ func New(t testing.TB, pr PR) *Harness {
 	for _, tool := range []string{"gh", "claude"} {
 		must(t, os.Symlink(fakeBin, filepath.Join(h.fakes, tool)))
 	}
-	// git is real, behind a wrapper that records r3's calls (see GitCalls).
+	// git is real, behind a wrapper that records r3's calls (see GitCalls)
+	// and makes fetches as slow as SlowNetwork says.
 	must(t, os.WriteFile(filepath.Join(h.tools, "git"), []byte(
-		"#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$R3_FAKE_DIR/git.calls\"\nexec "+realGit+" \"$@\"\n"), 0o755))
+		"#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$R3_FAKE_DIR/git.calls\"\n"+
+			"[ \"$1\" = fetch ] && "+sleepBin+" \"${R3_FETCH_DELAY:-0}\"\nexec "+realGit+" \"$@\"\n"), 0o755))
 
 	t.Setenv("HOME", h.Home)
 	t.Setenv("XDG_CACHE_HOME", "")
@@ -193,6 +204,7 @@ func New(t testing.TB, pr PR) *Harness {
 		"head": map[string]any{"ref": HeadRef, "sha": headSHA, "repo": map[string]any{"full_name": headRepo, "owner": map[string]any{"type": owner}}},
 	}
 	h.Reply("gh", Reply{Args: []string{"auth", "status"}})
+	h.Reply("gh", Reply{Args: []string{"api", "repos/" + Owner + "/" + Repo}, Stdout: fmt.Sprintf(`{"permissions":{"push":%t}}`, !pr.NoPush)})
 	h.Reply("gh", Reply{Args: []string{"api", "graphql"}, Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`})
 	h.replyMeta()
 	return h
@@ -200,8 +212,75 @@ func New(t testing.TB, pr PR) *Harness {
 
 func (h *Harness) replyMeta() {
 	meta, _ := json.Marshal(h.meta)
-	h.Reply("gh", Reply{Args: []string{"api", fmt.Sprintf("repos/%s/%s/pulls/%d", Owner, Repo, h.n)}, Stdout: string(meta)})
+	h.Reply("gh", Reply{Args: []string{"api", fmt.Sprintf("repos/%s/%s/pulls/%d", Owner, Repo, h.n)}, Stdout: string(meta), Delay: h.slow})
 }
+
+// PRStates sets the state (OPEN, CLOSED or MERGED) gh reports for the
+// given PRs of the repository when r3 asks which cached PRs to prune.
+func (h *Harness) PRStates(states map[int]string) {
+	h.t.Helper()
+	var fields []string
+	for n, st := range states {
+		fields = append(fields, fmt.Sprintf(`"pr%d":{"state":%q}`, n, st))
+	}
+	h.Reply("gh", Reply{Args: []string{"api", "graphql", "-f", "owner=" + Owner, "-f", "repo=" + Repo, "-f"},
+		Stdout: `{"data":{"repository":{` + strings.Join(fields, ",") + `}}}`})
+}
+
+// SlowNetwork makes every default gh answer (auth, PR metadata, threads) and
+// every git fetch take d, as a slow or distant GitHub would.
+func (h *Harness) SlowNetwork(d time.Duration) {
+	h.t.Helper()
+	h.slow = d
+	h.t.Setenv("R3_FETCH_DELAY", fmt.Sprintf("%.3f", d.Seconds()))
+	h.Reply("gh", Reply{Args: []string{"auth", "status"}, Delay: d})
+	h.Reply("gh", Reply{Args: []string{"api", "graphql"}, Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`, Delay: d})
+	h.replyMeta()
+}
+
+// FirstPaint runs r3 on arg as main does, in a real Bubble Tea program at a
+// w×ht terminal, and returns the time from tui.Open to the first frame that
+// contains want. Commands run concurrently, as they do for the Reviewer, and
+// the program quits at that frame, leaving slower commands behind.
+func (h *Harness) FirstPaint(arg string, w, ht int, want string) time.Duration {
+	h.t.Helper()
+	start := time.Now()
+	m, err := tui.Open(h.Clone, arg, h.Options)
+	if err != nil {
+		h.t.Fatalf("r3 %s: %v", arg, err)
+	}
+	defer m.Close()
+	p := &painter{m: m, want: want}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	tea.NewProgram(p, tea.WithContext(ctx), tea.WithInput(nil), tea.WithOutput(io.Discard),
+		tea.WithWindowSize(w, ht), tea.WithoutSignals()).Run()
+	if p.at.IsZero() {
+		h.t.Fatalf("r3 never showed %q:\n%s", want, ansi.Strip(m.View().Content))
+	}
+	return p.at.Sub(start)
+}
+
+// painter wraps r3's model and notes when a frame first contains want.
+type painter struct {
+	m    tea.Model
+	want string
+	at   time.Time
+}
+
+func (p *painter) Init() tea.Cmd { return p.m.Init() }
+
+func (p *painter) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	p.m, cmd = p.m.Update(msg)
+	if strings.Contains(ansi.Strip(p.m.View().Content), p.want) {
+		p.at = time.Now()
+		return p, tea.Quit
+	}
+	return p, cmd
+}
+
+func (p *painter) View() tea.View { return p.m.View() }
 
 // MoveHead force-pushes refs/pull/N/head and the PR's branch to a new commit
 // that applies files (as in PR.Head) on top of the previous head, as an
@@ -388,6 +467,9 @@ func (s *Screen) Step() bool {
 
 // runExec runs what tea.Exec scheduled (Bubble Tea keeps its message type
 // private, hence reflection) and returns the callback's message.
+// It reads execMsg{cmd ExecCommand, fn ExecCallback} by field position, as
+// in charm.land/bubbletea/v2 v2.3.0, the version go.mod pins. Recheck it on
+// every Bubble Tea upgrade: a reordered or renamed field breaks it.
 func runExec(msg tea.Msg) (tea.Msg, bool) {
 	v := reflect.ValueOf(msg)
 	if v.Kind() != reflect.Struct || v.Type().Name() != "execMsg" {
@@ -421,6 +503,10 @@ func keyMsg(t testing.TB, k string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyTab}
 	case "backspace":
 		return tea.KeyPressMsg{Code: tea.KeyBackspace}
+	case "pgdown":
+		return tea.KeyPressMsg{Code: tea.KeyPgDown}
+	case "pgup":
+		return tea.KeyPressMsg{Code: tea.KeyPgUp}
 	}
 	r := []rune(k)
 	if len(r) != 1 {

@@ -48,9 +48,25 @@ func (s Scope) Key() string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
+// Backend is what runs an Insight.
+type Backend int
+
+const (
+	LLM   Backend = iota // claude on the selection
+	Lint                 // the PR's linters on the changed lines, and claude as for LLM
+	Tests                // the PR's tests that exercise the selection
+	Bench                // Go benchmarks on base and head, compared by benchstat
+	Ask                  // claude on the Reviewer's question
+)
+
+// Command reports whether b runs the PR's own code, which needs consent
+// (ADR 0007). Lint is a command, and its claude half is an LLM run.
+func (b Backend) Command() bool { return b == Lint || b == Tests || b == Bench }
+
 // InsightDef is one entry of the Insight catalog.
 type InsightDef struct {
 	Name, Key string
+	Backend   Backend
 	// Widest is the widest Scope the Insight accepts.
 	Widest ScopeKind
 	// Cacheable Insights are cached by Change ID; Ask is not.
@@ -58,25 +74,23 @@ type InsightDef struct {
 	Task      string
 }
 
-// Insights is the catalog of LLM-backed Insights. The command-backed halves
-// of Perf and Style (linters) are added by their own tickets and merge their
-// Findings into the same list.
+// Insights is the Insight catalog, in key order: key 1 runs the first.
 var Insights = []InsightDef{
-	{Name: "Explain", Key: "explain", Widest: PRScope, Cacheable: true,
+	{Name: "Explain", Key: "explain", Backend: LLM, Widest: PRScope, Cacheable: true,
 		Task: "Explain what this code does and why it is part of this PR. Each Finding is one thing the reviewer needs to understand, anchored to the most relevant changed line."},
-	{Name: "Impact", Key: "impact", Widest: ThemeScope, Cacheable: true,
+	{Name: "Impact", Key: "impact", Backend: LLM, Widest: ThemeScope, Cacheable: true,
 		Task: "List the callers and usages of the changed symbols (use Grep to find them) and say what could break. Each Finding is one significant caller or usage, anchored to its file and line, which may be outside the diff."},
-	{Name: "Risks", Key: "risks", Widest: PRScope, Cacheable: true,
+	{Name: "Risks", Key: "risks", Backend: LLM, Widest: PRScope, Cacheable: true,
 		Task: "Look for bugs, unhandled edge cases and security problems in the changed code. Each Finding is one concrete risk with the input or state that triggers it. Report nothing you are not fairly sure of."},
-	{Name: "Perf", Key: "perf", Widest: ThemeScope, Cacheable: true,
+	{Name: "Perf", Key: "perf", Backend: Lint, Widest: ThemeScope, Cacheable: true,
 		Task: "Look for performance regressions in the changed code: allocations in hot loops, N+1 queries, quadratic algorithms, missing cancellation or timeouts. Each Finding names the cost and where it grows."},
-	{Name: "Style", Key: "style", Widest: ThemeScope, Cacheable: true,
+	{Name: "Style", Key: "style", Backend: Lint, Widest: ThemeScope, Cacheable: true,
 		Task: "Check the changed lines against this repository's own conventions. Read CLAUDE.md, AGENTS.md, CONTRIBUTING.md and the linter and formatter configuration if they exist, and look at how neighbouring code is written. Report only changed lines that break a convention, and quote the convention."},
-	{Name: "Tests", Key: "tests", Widest: ThemeScope,
+	{Name: "Tests", Key: "tests", Backend: Tests, Widest: ThemeScope,
 		Task: "Command-backed: finds the tests that exercise the selection and runs them."},
-	{Name: "Bench", Key: "bench", Widest: ThemeScope,
+	{Name: "Bench", Key: "bench", Backend: Bench, Widest: ThemeScope,
 		Task: "Command-backed: runs the Go benchmarks that mention the selection on base and head, and compares them with benchstat."},
-	{Name: "Ask", Key: "ask", Widest: PRScope,
+	{Name: "Ask", Key: "ask", Backend: Ask, Widest: PRScope,
 		Task: "Answer the reviewer's question about the code below. Each Finding is one point of your answer, anchored to the line it is about."},
 }
 

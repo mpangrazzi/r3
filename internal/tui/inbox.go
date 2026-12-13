@@ -31,21 +31,25 @@ type section struct {
 // inboxState is the Inbox screen's data and navigation. loaded is false until
 // the searches return.
 type inboxState struct {
-	loaded bool
-	err    error
-	in     github.Inbox
-	filter string
-	cursor int
+	loaded   bool
+	err      error
+	in       github.Inbox
+	progress map[int]progress // Reviewed progress of the PRs r3 has opened
+	filter   string
+	cursor   int
 }
 
 type inboxMsg struct {
-	in  github.Inbox
-	err error
+	in       github.Inbox
+	progress map[int]progress
+	err      error
 }
 
-// openedMsg carries the full metadata of the PR the Reviewer chose.
+// openedMsg carries the full metadata of the PR the Reviewer chose, and its
+// worktree when it comes from the cache.
 type openedMsg struct {
 	pr  github.PR
+	wt  repo.Worktree
 	err error
 }
 
@@ -64,7 +68,7 @@ func OpenInbox(dir string, o Options) (*Model, error) {
 	return &Model{repo: r, screen: inboxScreen, inbox: &inboxState{}, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, llm: llmState{opts: o}}, nil
 }
 
-// initInbox searches and prunes concurrently. Pruning is best effort.
+// initInbox searches and prunes concurrently.
 func (m *Model) initInbox() tea.Cmd {
 	r := m.repo
 	return tea.Batch(
@@ -73,14 +77,13 @@ func (m *Model) initInbox() tea.Cmd {
 				return inboxMsg{err: err}
 			}
 			in, err := github.FetchInbox(r.Owner, r.Name)
-			return inboxMsg{in, err}
-		},
-		func() tea.Msg {
-			if nums, err := github.FetchNotOpen(r.Owner, r.Name); err == nil {
-				r.Prune(nums)
+			var nums []int
+			for _, it := range slices.Concat(in.Direct, in.TeamOrDirect, in.Mine) {
+				nums = append(nums, it.Number)
 			}
-			return nil
-		})
+			return inboxMsg{in, savedProgress(r.Owner, r.Name, nums), err}
+		},
+		prune(r, 0))
 }
 
 // sections splits the searches into the three Inbox sections. A PR requested
@@ -138,7 +141,7 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 	s := m.inbox
 	switch msg := msg.(type) {
 	case inboxMsg:
-		s.loaded, s.in, s.err = true, msg.in, msg.err
+		s.loaded, s.in, s.progress, s.err = true, msg.in, msg.progress, msg.err
 		return nil, true
 	case openedMsg:
 		if msg.err != nil {
@@ -146,7 +149,7 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 			return nil, true
 		}
 		m.Close()
-		m.pr, m.review, m.err, m.screen = msg.pr, nil, nil, reviewScreen
+		m.pr, m.wt, m.review, m.err, m.screen = msg.pr, msg.wt, nil, nil, reviewScreen
 		m.th, m.full = threadState{}, map[string]bool{}
 		m.nav = nav{open: map[int]bool{0: true}}
 		return m.Init(), true
@@ -179,9 +182,12 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 		case "enter":
 			if len(items) > 0 {
 				n, r := items[clamp(s.cursor, 0, len(items)-1)].Number, m.repo
+				if lo, ok := loadLastOpen(r, n); ok {
+					return func() tea.Msg { return openedMsg{pr: lo.PR, wt: lo.WT} }, true
+				}
 				return func() tea.Msg {
 					pr, err := github.FetchPR(r.Owner, r.Name, n)
-					return openedMsg{pr, err}
+					return openedMsg{pr: pr, err: err}
 				}, true
 			}
 		default:
@@ -212,7 +218,7 @@ func (m *Model) inboxView() string {
 				if i == s.cursor {
 					cur = len(lines)
 				}
-				lines = append(lines, inboxRow(it, i == s.cursor))
+				lines = append(lines, inboxRow(it, i == s.cursor, s.progress[it.Number]))
 				i++
 			}
 			if len(sec.items) == 0 {
@@ -234,9 +240,13 @@ func (m *Model) inboxView() string {
 	return strings.Join(append(body, status), "\n")
 }
 
-func inboxRow(it github.InboxItem, on bool) string {
+func inboxRow(it github.InboxItem, on bool, p progress) string {
+	done := ""
+	if p.Total > 0 {
+		done = fmt.Sprintf(" · %d/%d reviewed", p.Done, p.Total)
+	}
 	return cursor(on, fmt.Sprintf("#%d %s", it.Number, it.Title)) +
-		dim.Render(fmt.Sprintf("  @%s · %s · +%d -%d", it.Author, age(it.Created), it.Additions, it.Deletions))
+		dim.Render(fmt.Sprintf("  @%s · %s · +%d -%d%s", it.Author, age(it.Created), it.Additions, it.Deletions, done))
 }
 
 func age(t time.Time) string {

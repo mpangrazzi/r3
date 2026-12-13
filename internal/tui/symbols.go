@@ -21,13 +21,10 @@ func (m *Model) symbolsLoaded(msg symbolsMsg) tea.Cmd {
 	}
 	m.review, m.parsing = msg.review, false
 	m.loadReviewed()
-	ts := m.review.Themes
-	if len(ts) == 0 {
-		m.nav.focus, m.nav.theme = onTheme, 0
+	m.clampNav()
+	if len(m.review.Themes) == 0 {
 		return nil
 	}
-	m.nav.theme = min(m.nav.theme, len(ts)-1)
-	m.nav.change = min(m.nav.change, len(ts[m.nav.theme].ChangeIDs)-1)
 	return m.startOverview()
 }
 
