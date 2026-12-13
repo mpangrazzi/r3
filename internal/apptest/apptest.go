@@ -36,12 +36,14 @@ type PR struct {
 }
 
 // Reply is a canned answer a fake tool gives when its args start with Args,
-// after waiting Delay.
+// after waiting Delay. Files (path relative to its working directory →
+// content) are written first, as an Edit agent would.
 type Reply struct {
 	Args           []string
 	Stdout, Stderr string
 	Code           int
 	Delay          time.Duration
+	Files          map[string]string
 }
 
 // Call is one recorded invocation of a fake tool.
@@ -390,6 +392,11 @@ func (s *Screen) Keys(keys ...string) {
 		s.Settle()
 		s.pending = before
 	}
+}
+
+// Close shuts r3 down as main does when the program exits.
+func (s *Screen) Close() {
+	s.m.(interface{ Close() }).Close()
 }
 
 // Styled is the current view with its ANSI styling.

@@ -43,7 +43,6 @@ func keyTable() []keyDef {
 		{"c", "comment", "in code: Draft Comment on the line, or the selected range", nil},
 		{"v", "select range", "in code: start a line range; j/k extend, c comments, esc cancels", nil},
 		{"P", "pending review", "the pending review: e edit, x delete, s submit (comment, approve, request changes)", nil},
-		{"e", "edit draft", "in the pending review: edit the selected Draft Comment", nil},
 		{"r/R", "reply / resolve", "in code, on a thread: r reply, R resolve or unresolve", nil},
 		{"n", "next unreviewed", "next unreviewed Change (n/N step search hits while a search is kept)", (*Model).nextUnreviewed},
 		{"N", "previous unreviewed", "previous unreviewed Change", (*Model).prevUnreviewed},
@@ -59,7 +58,7 @@ func keyTable() []keyDef {
 		}},
 		{"", "signals", "explain this Change's Signals (palette)", func(m *Model) tea.Cmd { m.openSignals(); return nil }},
 		{"q", "quit", "quit (back to the inbox when opened from it)", nil},
-	}, insightKeys()...)
+	}, append(insightKeys(), editKeys()...)...)
 }
 
 // search is the state of `/`: while typing (ov == searchOverlay) and after
