@@ -19,6 +19,7 @@ const (
 	Overview Kind = iota // Goal and Themes from a digest
 	Insight              // Findings for a selection
 	Edit                 // changes made in a temporary worktree
+	Message              // a commit message for Edits
 )
 
 // kinds is the only place tools are granted. acceptEdits lets touch, mv and
@@ -29,6 +30,7 @@ var kinds = [...]struct {
 }{
 	Overview: {tools: "Read,Grep,Glob"},
 	Insight:  {tools: "Read,Grep,Glob"},
+	Message:  {tools: "Read,Grep,Glob"},
 	Edit:     {tools: "Read,Grep,Glob,Edit,Write", flags: []string{"--permission-mode", "acceptEdits", "--disallowedTools", "Bash"}},
 }
 

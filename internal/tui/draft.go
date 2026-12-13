@@ -9,15 +9,15 @@ import (
 )
 
 // DraftComment is an unsent inline comment. Side is LEFT or RIGHT; Start is
-// the first line of a range and 0 for a single line. Suggestion is an
-// optional replacement for the commented lines (delivery: ticket 16).
+// the first line of a range and 0 for a single line. Suggestion, when set,
+// replaces the commented lines; "" deletes them.
 type DraftComment struct {
-	Path       string `json:"path"`
-	Side       string `json:"side"`
-	Start      int    `json:"start,omitempty"`
-	Line       int    `json:"line"`
-	Body       string `json:"body"`
-	Suggestion string `json:"suggestion,omitempty"`
+	Path       string  `json:"path"`
+	Side       string  `json:"side"`
+	Start      int     `json:"start,omitempty"`
+	Line       int     `json:"line"`
+	Body       string  `json:"body"`
+	Suggestion *string `json:"suggestion,omitempty"`
 }
 
 // Draft is the pending review of one PR.

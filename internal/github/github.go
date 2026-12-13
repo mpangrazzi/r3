@@ -24,6 +24,29 @@ type PR struct {
 	HeadSHA   string
 	// Fork is set when the head branch lives in another repository.
 	Fork bool
+	// HeadRepo ("owner/name") and HeadRef are where the PR's branch lives;
+	// HeadRepo is "" when the fork was deleted. HeadOrg is set when an
+	// organization owns HeadRepo.
+	HeadRepo, HeadRef   string
+	HeadOrg             bool
+	MaintainerCanModify bool
+}
+
+// CannotPush says why the Reviewer cannot push to the PR's branch, or "" if
+// r3 may try. Research §3: a fork needs "allow edits from maintainers", and
+// GitHub never grants pushes to a fork an organization owns.
+func (p PR) CannotPush() string {
+	switch {
+	case !p.Fork:
+		return ""
+	case p.HeadRepo == "":
+		return "the PR's fork was deleted"
+	case p.HeadOrg:
+		return "an organization owns the PR's fork"
+	case !p.MaintainerCanModify:
+		return "the author did not allow edits from maintainers"
+	}
+	return ""
 }
 
 // Check fails with the exact fix command when gh is missing or logged out.
@@ -63,15 +86,18 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 		}
 		Head struct {
 			SHA  string
-			Repo struct {
+			Ref  string
+			Repo *struct {
 				FullName string `json:"full_name"`
+				Owner    struct{ Type string }
 			}
 		}
+		MaintainerCanModify bool `json:"maintainer_can_modify"`
 	}
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return PR{}, fmt.Errorf("parsing PR %d: %w", number, err)
 	}
-	return PR{
+	pr := PR{
 		Number:    raw.Number,
 		Title:     raw.Title,
 		Body:      raw.Body,
@@ -81,8 +107,15 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 		Files:     raw.ChangedFiles,
 		BaseRef:   raw.Base.Ref,
 		HeadSHA:   raw.Head.SHA,
-		Fork:      raw.Head.Repo.FullName != raw.Base.Repo.FullName,
-	}, nil
+		HeadRef:   raw.Head.Ref,
+
+		MaintainerCanModify: raw.MaintainerCanModify,
+	}
+	if h := raw.Head.Repo; h != nil {
+		pr.HeadRepo, pr.HeadOrg = h.FullName, h.Owner.Type == "Organization"
+	}
+	pr.Fork = pr.HeadRepo != raw.Base.Repo.FullName
+	return pr, nil
 }
 
 func gh(args ...string) ([]byte, error) {

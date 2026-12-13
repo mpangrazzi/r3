@@ -136,7 +136,11 @@ func (m *Model) draftRows(c *analysis.Change, i int) (out []string, idx []int) {
 
 func draftLine(d DraftComment) string {
 	body, _, _ := strings.Cut(d.Body, "\n")
-	return accent.Render("      ✎ draft") + dim.Render(": ") + body
+	kind := "draft"
+	if d.Suggestion != nil {
+		kind = "suggestion"
+	}
+	return accent.Render("      ✎ "+kind) + dim.Render(": ") + body
 }
 
 // reviewUpdate is Update's hook for Draft Comments and the submit flow.
@@ -299,13 +303,27 @@ func (m *Model) summaryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 func (d Draft) toReview() []github.ReviewComment {
 	var cs []github.ReviewComment
 	for _, c := range d.Comments {
-		r := github.ReviewComment{Path: c.Path, Body: c.Body, Line: c.Line, Side: c.Side}
+		r := github.ReviewComment{Path: c.Path, Body: c.Body + suggestionBlock(c), Line: c.Line, Side: c.Side}
 		if c.Start != 0 {
 			r.StartLine, r.StartSide = c.Start, c.Side
 		}
 		cs = append(cs, r)
 	}
 	return cs
+}
+
+// suggestionBlock is the fenced block GitHub turns into a suggestion, after
+// the comment's text, or "" for a plain comment. The fence outgrows any
+// backtick run in the suggested code.
+func suggestionBlock(c DraftComment) string {
+	if c.Suggestion == nil {
+		return ""
+	}
+	fence := "```"
+	for strings.Contains(*c.Suggestion, fence) {
+		fence += "`"
+	}
+	return "\n\n" + fence + "suggestion\n" + *c.Suggestion + fence
 }
 
 // reviewStatus replaces the status line while a Draft Comment is in progress.
