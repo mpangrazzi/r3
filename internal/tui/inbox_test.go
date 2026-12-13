@@ -162,3 +162,28 @@ func pruneQueries(h *apptest.Harness) (qs []string) {
 	}
 	return
 }
+
+func TestInboxRowsShowReviewedProgressOfOpenedPRs(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("7", 120, 30)
+	s.Keys("n", "x")
+	expect(t, s.Frame(), []string{"1/2 reviewed"}, nil)
+
+	inboxReplies(h, []string{prJSON(7, "Add widget sizes", "octocat"), prJSON(8, "Fix gadget leak", "hubot")}, nil, nil)
+	in := h.StartInbox(120, 30)
+	in.Settle()
+	expect(t, rowOf(in.Frame(), "#7"), []string{"1/2 reviewed"}, nil)
+	expect(t, rowOf(in.Frame(), "#8"), nil, []string{"reviewed"})
+
+	in.Keys("enter", "n", "x", "q")
+	expect(t, rowOf(in.Frame(), "#7"), []string{"2/2 reviewed"}, nil)
+}
+
+func rowOf(frame, s string) string {
+	for _, l := range strings.Split(frame, "\n") {
+		if strings.Contains(l, s) {
+			return l
+		}
+	}
+	return ""
+}

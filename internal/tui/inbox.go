@@ -31,16 +31,18 @@ type section struct {
 // inboxState is the Inbox screen's data and navigation. loaded is false until
 // the searches return.
 type inboxState struct {
-	loaded bool
-	err    error
-	in     github.Inbox
-	filter string
-	cursor int
+	loaded   bool
+	err      error
+	in       github.Inbox
+	progress map[int]progress // Reviewed progress of the PRs r3 has opened
+	filter   string
+	cursor   int
 }
 
 type inboxMsg struct {
-	in  github.Inbox
-	err error
+	in       github.Inbox
+	progress map[int]progress
+	err      error
 }
 
 // openedMsg carries the full metadata of the PR the Reviewer chose, and its
@@ -75,7 +77,11 @@ func (m *Model) initInbox() tea.Cmd {
 				return inboxMsg{err: err}
 			}
 			in, err := github.FetchInbox(r.Owner, r.Name)
-			return inboxMsg{in, err}
+			var nums []int
+			for _, it := range slices.Concat(in.Direct, in.TeamOrDirect, in.Mine) {
+				nums = append(nums, it.Number)
+			}
+			return inboxMsg{in, savedProgress(r.Owner, r.Name, nums), err}
 		},
 		prune(r, 0))
 }
@@ -135,7 +141,7 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 	s := m.inbox
 	switch msg := msg.(type) {
 	case inboxMsg:
-		s.loaded, s.in, s.err = true, msg.in, msg.err
+		s.loaded, s.in, s.progress, s.err = true, msg.in, msg.progress, msg.err
 		return nil, true
 	case openedMsg:
 		if msg.err != nil {
@@ -212,7 +218,7 @@ func (m *Model) inboxView() string {
 				if i == s.cursor {
 					cur = len(lines)
 				}
-				lines = append(lines, inboxRow(it, i == s.cursor))
+				lines = append(lines, inboxRow(it, i == s.cursor, s.progress[it.Number]))
 				i++
 			}
 			if len(sec.items) == 0 {
@@ -234,9 +240,13 @@ func (m *Model) inboxView() string {
 	return strings.Join(append(body, status), "\n")
 }
 
-func inboxRow(it github.InboxItem, on bool) string {
+func inboxRow(it github.InboxItem, on bool, p progress) string {
+	done := ""
+	if p.Total > 0 {
+		done = fmt.Sprintf(" · %d/%d reviewed", p.Done, p.Total)
+	}
 	return cursor(on, fmt.Sprintf("#%d %s", it.Number, it.Title)) +
-		dim.Render(fmt.Sprintf("  @%s · %s · +%d -%d", it.Author, age(it.Created), it.Additions, it.Deletions))
+		dim.Render(fmt.Sprintf("  @%s · %s · +%d -%d%s", it.Author, age(it.Created), it.Additions, it.Deletions, done))
 }
 
 func age(t time.Time) string {
