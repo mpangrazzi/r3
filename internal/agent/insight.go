@@ -4,6 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
@@ -175,4 +179,45 @@ func changeText(c *analysis.Change, max int) string {
 		fmt.Fprintf(&b, "%s %c%s\n", num, l.Kind, text)
 	}
 	return b.String()
+}
+
+var lineSuffix = regexp.MustCompile(`:(\d+)(?::\d+)?$`)
+
+// Anchor parses each Finding's file and line as written by a model or a
+// linter: the file's first word, relative to dir, with a ":line" suffix taken
+// as the line when none was given. A file that is not in dir loses its
+// anchor, and a line outside its file becomes 0; the text is kept.
+func Anchor(dir string, fs []Finding) []Finding {
+	lines := map[string]int{} // file -> its line count, -1 when it is not a file in dir
+	for i, f := range fs {
+		file, _, _ := strings.Cut(strings.TrimSpace(f.File), " ")
+		if m := lineSuffix.FindStringSubmatch(file); m != nil {
+			file = file[:len(file)-len(m[0])]
+			if f.Line == 0 {
+				f.Line, _ = strconv.Atoi(m[1])
+			}
+		}
+		if filepath.IsAbs(file) {
+			file, _ = filepath.Rel(dir, file)
+		}
+		file = filepath.ToSlash(filepath.Clean(file))
+		n, ok := lines[file]
+		if !ok {
+			n = -1
+			if b, err := os.ReadFile(filepath.Join(dir, file)); err == nil && filepath.IsLocal(file) {
+				n = strings.Count(string(b), "\n") + 1
+			}
+			lines[file] = n
+		}
+		switch {
+		case n < 0:
+			f.File, f.Line = "", 0
+		case f.Line < 0 || f.Line > n:
+			f.File, f.Line = file, 0
+		default:
+			f.File = file
+		}
+		fs[i] = f
+	}
+	return fs
 }

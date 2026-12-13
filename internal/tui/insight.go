@@ -178,6 +178,7 @@ func (m *Model) startRun(d agent.InsightDef, sc agent.Scope, q string) tea.Cmd {
 	return func() tea.Msg {
 		var res agent.InsightResult
 		err := agent.Run(ctx, job, &res)
+		res.Findings = agent.Anchor(job.Dir, res.Findings)
 		if err == nil && path != "" {
 			store.WriteJSON(path, cached{base, stamp(d, res.Findings)}) // the cache is an optimisation: a failed write costs a rerun
 		}

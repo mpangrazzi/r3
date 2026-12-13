@@ -168,15 +168,7 @@ func RunLinters(ctx context.Context, dir string, perf bool, run []Linter, cs []*
 			notes = append(notes, fmt.Sprintf("%s failed: %s", l.Tool, strings.TrimSpace(nonBlank(stderr.String(), err.Error()))))
 			continue
 		}
-		for i := range got {
-			if filepath.IsAbs(got[i].File) {
-				if rel, err := filepath.Rel(dir, got[i].File); err == nil {
-					got[i].File = rel
-				}
-			}
-			got[i].File = filepath.ToSlash(got[i].File)
-		}
-		fs = append(fs, FilterChanged(got, cs)...)
+		fs = append(fs, FilterChanged(Anchor(dir, got), cs)...)
 	}
 	return
 }
