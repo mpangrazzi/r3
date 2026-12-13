@@ -4,8 +4,10 @@
 package repo
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
 )
@@ -127,22 +130,87 @@ func (r *Repo) Diff(w Worktree) (string, error) {
 		"--src-prefix=a/", "--dst-prefix=b/", w.Base, w.Head)
 }
 
-// Blob is path's content at rev, or nil where rev has no such file.
-// ponytail: one git process per blob; batch through `git cat-file --batch` if large PRs need it.
-func (r *Repo) Blob(rev, path string) []byte {
-	out, err := gitRaw(r.Dir, "cat-file", "blob", rev+":"+path)
+// Blobs reads file contents through one `git cat-file --batch` process, so
+// that the thousands of blobs of a large PR cost one process, not one each.
+// It is safe for concurrent use. Close it when done.
+type Blobs struct {
+	mu  sync.Mutex
+	cmd *exec.Cmd
+	in  io.WriteCloser
+	out *bufio.Reader // nil once the stream broke
+}
+
+func (r *Repo) Blobs() (*Blobs, error) {
+	cmd := exec.Command("git", "cat-file", "--batch")
+	cmd.Dir = r.Dir
+	in, err := cmd.StdinPipe()
 	if err != nil {
+		return nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("git cat-file: %w", err)
+	}
+	return &Blobs{cmd: cmd, in: in, out: bufio.NewReader(out)}, nil
+}
+
+// Get is path's content at rev, or nil where rev has no such file.
+// ponytail: a path with a newline breaks the batch protocol; feed `cat-file --batch -z` if one shows up.
+func (b *Blobs) Get(rev, path string) []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.out == nil || strings.Contains(path, "\n") {
 		return nil
 	}
-	return []byte(out)
+	body, err := b.read(rev + ":" + path)
+	if err != nil {
+		b.out = nil
+	}
+	return body
+}
+
+// read asks for one object. A missing one answers "<spec> missing".
+func (b *Blobs) read(spec string) ([]byte, error) {
+	if _, err := io.WriteString(b.in, spec+"\n"); err != nil {
+		return nil, err
+	}
+	hdr, err := b.out.ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	f := strings.Fields(hdr)
+	if len(f) != 3 {
+		return nil, nil
+	}
+	size, err := strconv.Atoi(f[2])
+	if err != nil {
+		return nil, fmt.Errorf("git cat-file: bad header %q", hdr)
+	}
+	body := make([]byte, size+1) // the content, then a newline
+	if _, err := io.ReadFull(b.out, body); err != nil {
+		return nil, err
+	}
+	if f[1] != "blob" {
+		return nil, nil
+	}
+	return body[:size], nil
+}
+
+// Close ends the cat-file process.
+func (b *Blobs) Close() error {
+	b.in.Close()
+	return b.cmd.Wait()
 }
 
 // NoiseInput reads what Noise detection needs: the head's root .gitattributes
 // and the first lines of each changed file's head blob.
-func (r *Repo) NoiseInput(w Worktree) (analysis.Input, error) {
+func (r *Repo) NoiseInput(w Worktree, b *Blobs) (analysis.Input, error) {
 	in := analysis.Input{Heads: map[string]string{}}
 	// A missing .gitattributes is normal.
-	in.Attributes, _ = gitRaw(r.Dir, "show", w.Head+":.gitattributes")
+	in.Attributes = string(b.Get(w.Head, ".gitattributes"))
 	names, err := gitRaw(r.Dir, "diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", w.Base, w.Head)
 	if err != nil {
 		return in, err
@@ -151,8 +219,8 @@ func (r *Repo) NoiseInput(w Worktree) (analysis.Input, error) {
 		if f == "" {
 			continue
 		}
-		if body, err := gitRaw(r.Dir, "show", w.Head+":"+f); err == nil {
-			lines := strings.SplitN(body, "\n", 6)
+		if body := b.Get(w.Head, f); body != nil {
+			lines := strings.SplitN(string(body), "\n", 6)
 			in.Heads[f] = strings.Join(lines[:min(5, len(lines))], "\n")
 		}
 	}

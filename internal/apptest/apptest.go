@@ -30,16 +30,20 @@ const Owner, Repo = "acme", "widgets"
 type PR struct {
 	Number        int
 	Title, Author string
-	Base, Head    map[string]string
+	// Fork makes the head branch live in another repository.
+	Fork       bool
+	Base, Head map[string]string
 }
 
 // Reply is a canned answer a fake tool gives when its args start with Args,
-// after waiting Delay.
+// after waiting Delay. Files (path relative to its working directory →
+// content) are written first, as an Edit agent would.
 type Reply struct {
 	Args           []string
 	Stdout, Stderr string
 	Code           int
 	Delay          time.Duration
+	Files          map[string]string
 }
 
 // Call is one recorded invocation of a fake tool.
@@ -63,6 +67,7 @@ type Harness struct {
 	// origin, src and n: the fixture's remote, its working tree and PR number.
 	origin, src string
 	n           int
+	meta        map[string]any // the PR metadata gh answers with
 }
 
 var (
@@ -161,17 +166,26 @@ func New(t testing.TB, pr PR) *Harness {
 			adds, dels, files = adds+a, dels+d, files+1
 		}
 	}
-	meta, _ := json.Marshal(map[string]any{
+	headRepo := Owner + "/" + Repo
+	if pr.Fork {
+		headRepo = "stranger/" + Repo
+	}
+	h.meta = map[string]any{
 		"number": pr.Number, "title": pr.Title, "body": "",
 		"user":      map[string]any{"login": pr.Author},
 		"additions": adds, "deletions": dels, "changed_files": files,
-		"base": map[string]any{"ref": "main", "sha": baseSHA},
-		"head": map[string]any{"ref": "feature", "sha": headSHA},
-	})
+		"base": map[string]any{"ref": "main", "sha": baseSHA, "repo": map[string]any{"full_name": Owner + "/" + Repo}},
+		"head": map[string]any{"ref": "feature", "sha": headSHA, "repo": map[string]any{"full_name": headRepo}},
+	}
 	h.Reply("gh", Reply{Args: []string{"auth", "status"}})
 	h.Reply("gh", Reply{Args: []string{"api", "graphql"}, Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`})
-	h.Reply("gh", Reply{Args: []string{"api", fmt.Sprintf("repos/%s/%s/pulls/%d", Owner, Repo, pr.Number)}, Stdout: string(meta)})
+	h.replyMeta()
 	return h
+}
+
+func (h *Harness) replyMeta() {
+	meta, _ := json.Marshal(h.meta)
+	h.Reply("gh", Reply{Args: []string{"api", fmt.Sprintf("repos/%s/%s/pulls/%d", Owner, Repo, h.n)}, Stdout: string(meta)})
 }
 
 // MoveHead force-pushes refs/pull/N/head to a new commit that applies files
@@ -182,6 +196,8 @@ func (h *Harness) MoveHead(files map[string]string) {
 	h.Git(h.src, "add", "-A")
 	h.Git(h.src, "commit", "-q", "--allow-empty", "-m", "push")
 	h.Git(h.src, "push", "-q", "-f", h.origin, fmt.Sprintf("HEAD:refs/pull/%d/head", h.n))
+	h.meta["head"].(map[string]any)["sha"] = h.Git(h.src, "rev-parse", "HEAD")
+	h.replyMeta()
 }
 
 // Reply registers a canned answer for a fake tool. The newest matching reply wins.
@@ -237,6 +253,12 @@ func (h *Harness) Calls(tool string) []Call {
 		calls = append(calls, c)
 	}
 	return calls
+}
+
+// Fake puts a fake tool on PATH; it records its calls and answers with Reply.
+func (h *Harness) Fake(tool string) {
+	h.t.Helper()
+	must(h.t, os.Symlink(fakeBin, filepath.Join(h.fakes, tool)))
 }
 
 // Remove takes a tool (gh, claude or git) off PATH.
@@ -397,6 +419,11 @@ func (s *Screen) Keys(keys ...string) {
 		s.Settle()
 		s.pending = before
 	}
+}
+
+// Close shuts r3 down as main does when the program exits.
+func (s *Screen) Close() {
+	s.m.(interface{ Close() }).Close()
 }
 
 // Styled is the current view with its ANSI styling.

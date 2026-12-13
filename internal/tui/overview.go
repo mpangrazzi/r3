@@ -127,6 +127,7 @@ func (m *Model) overviewLoaded(msg overviewMsg) {
 func (m *Model) Close() {
 	m.stopInsights()
 	m.stopOverview()
+	m.stopEdits()
 }
 
 func (m *Model) stopOverview() {

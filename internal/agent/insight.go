@@ -72,6 +72,8 @@ var Insights = []InsightDef{
 		Task: "Look for performance regressions in the changed code: allocations in hot loops, N+1 queries, quadratic algorithms, missing cancellation or timeouts. Each Finding names the cost and where it grows."},
 	{Name: "Style", Key: "style", Widest: ThemeScope, Cacheable: true,
 		Task: "Check the changed lines against this repository's own conventions. Read CLAUDE.md, AGENTS.md, CONTRIBUTING.md and the linter and formatter configuration if they exist, and look at how neighbouring code is written. Report only changed lines that break a convention, and quote the convention."},
+	{Name: "Tests", Key: "tests", Widest: ThemeScope,
+		Task: "Command-backed: finds the tests that exercise the selection and runs them."},
 	{Name: "Ask", Key: "ask", Widest: PRScope,
 		Task: "Answer the reviewer's question about the code below. Each Finding is one point of your answer, anchored to the line it is about."},
 }
@@ -107,15 +109,22 @@ const (
 func InsightJob(d InsightDef, s Scope, c Context, q string) Job {
 	var b strings.Builder
 	b.WriteString(insightInstructions)
+	if q != "" {
+		d.Task += "\n\nQuestion: " + q
+	}
+	writeSelection(&b, s, c, d.Task)
+	return Job{Kind: Insight, Prompt: b.String(), Schema: insightSchema, Dir: c.Dir, Model: c.Model}
+}
+
+// writeSelection writes the PR's title and description, the task and the
+// Changes of s, cut to fit the prompt.
+func writeSelection(b *strings.Builder, s Scope, c Context, task string) {
 	body := c.Body
 	if len(body) > maxBody {
 		body = body[:maxBody] + "\n[description cut]"
 	}
-	fmt.Fprintf(&b, "\n---\nRepository: %s\nPull request: %s\n\n%s\n\nTask: %s\n", c.Repo, c.Title, strings.TrimSpace(body), d.Task)
-	if q != "" {
-		fmt.Fprintf(&b, "\nQuestion: %s\n", q)
-	}
-	fmt.Fprintf(&b, "\n# Selection: %s\n", s.Label)
+	fmt.Fprintf(b, "\n---\nRepository: %s\nPull request: %s\n\n%s\n\nTask: %s\n", c.Repo, c.Title, strings.TrimSpace(body), task)
+	fmt.Fprintf(b, "\n# Selection: %s\n", s.Label)
 	per := max(20, changeLines/max(1, len(s.Changes)))
 	kept := 0
 	for _, ch := range s.Changes {
@@ -127,9 +136,8 @@ func InsightJob(d InsightDef, s Scope, c Context, q string) Job {
 		kept++
 	}
 	if kept < len(s.Changes) {
-		fmt.Fprintf(&b, "\n[truncated: %d of %d Changes did not fit and are not shown]\n", len(s.Changes)-kept, len(s.Changes))
+		fmt.Fprintf(b, "\n[truncated: %d of %d Changes did not fit and are not shown]\n", len(s.Changes)-kept, len(s.Changes))
 	}
-	return Job{Kind: Insight, Prompt: b.String(), Schema: insightSchema, Dir: c.Dir, Model: c.Model}
 }
 
 func changeText(c *analysis.Change, max int) string {

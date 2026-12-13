@@ -22,6 +22,8 @@ type PR struct {
 	Files     int
 	BaseRef   string
 	HeadSHA   string
+	// Fork is set when the head branch lives in another repository.
+	Fork bool
 }
 
 // Check fails with the exact fix command when gh is missing or logged out.
@@ -53,8 +55,18 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 		Additions    int
 		Deletions    int
 		ChangedFiles int `json:"changed_files"`
-		Base         struct{ Ref string }
-		Head         struct{ SHA string }
+		Base         struct {
+			Ref  string
+			Repo struct {
+				FullName string `json:"full_name"`
+			}
+		}
+		Head struct {
+			SHA  string
+			Repo struct {
+				FullName string `json:"full_name"`
+			}
+		}
 	}
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return PR{}, fmt.Errorf("parsing PR %d: %w", number, err)
@@ -69,6 +81,7 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 		Files:     raw.ChangedFiles,
 		BaseRef:   raw.Base.Ref,
 		HeadSHA:   raw.Head.SHA,
+		Fork:      raw.Head.Repo.FullName != raw.Base.Repo.FullName,
 	}, nil
 }
 

@@ -47,8 +47,8 @@ func TestShallowCloneWithoutMergeBaseNamesUnshallow(t *testing.T) {
 	h.Git(h.Clone, "push", "-q", "-f", "origin", "HEAD:refs/pull/7/head")
 	s := h.Open("7", 200, 30)
 
-	// The error wraps in a narrow pane; compare with the box and spaces removed.
-	if f := s.Frame(); !strings.Contains(strings.NewReplacer("│", "", " ", "").Replace(f), "gitfetch--unshallow") {
+	// The error wraps in a narrow pane; compare with the box, spaces and line breaks removed.
+	if f := s.Frame(); !strings.Contains(strings.NewReplacer("│", "", " ", "", "\n", "").Replace(f), "gitfetch--unshallow") {
 		t.Errorf("want the error to name the fix:\n%s", f)
 	}
 	if fetchCalls(h, "--deepen=3200") != 1 || fetchCalls(h, "--deepen=6400") != 0 {

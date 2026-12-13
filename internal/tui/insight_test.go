@@ -116,7 +116,7 @@ func TestAskTakesAFreeFormQuestionAndIsNotCached(t *testing.T) {
 	h := apptest.New(t, sizes)
 	s := onLarge(t, h)
 
-	s.Keys(" ", "6", "w", "h", "y", "?", "enter")
+	s.Keys(" ", "7", "w", "h", "y", "?", "enter")
 
 	cs := insightCalls(h)
 	if len(cs) != 1 || !strings.Contains(prompt(cs[0]), "Question: why?") {
@@ -127,7 +127,7 @@ func TestAskTakesAFreeFormQuestionAndIsNotCached(t *testing.T) {
 	s = onLarge(t, h)
 	s.Keys(" ")
 	expect(t, s.Frame(), []string{"No Findings yet"}, []string{"Magic number"})
-	s.Keys("6", "w", "h", "y", "?", "enter")
+	s.Keys("7", "w", "h", "y", "?", "enter")
 	if n := len(insightCalls(h)); n != 2 {
 		t.Errorf("reopening should ask again, got %d runs", n)
 	}
@@ -182,13 +182,13 @@ func TestFindingsComeBackFromTheCacheEvenAfterAForcePushMovedTheChange(t *testin
 	t.Errorf("the rebased Finding does not jump to `return 99`:\n%s", s.Frame())
 }
 
-func TestInsightsAreUnavailableInDegradedModeWithTheReason(t *testing.T) {
+func TestLLMInsightsAreUnavailableInDegradedModeWithTheReason(t *testing.T) {
 	for _, tc := range []struct {
 		name, reason string
 		setup        func(h *apptest.Harness)
 	}{
-		{"--no-llm", "Insights off (--no-llm)", func(h *apptest.Harness) { h.Options.NoLLM = true }},
-		{"no claude", "Insights off: claude is not installed", func(h *apptest.Harness) { h.Remove("claude") }},
+		{"--no-llm", "LLM Insights off (--no-llm)", func(h *apptest.Harness) { h.Options.NoLLM = true }},
+		{"no claude", "LLM Insights off: claude is not installed", func(h *apptest.Harness) { h.Remove("claude") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := apptest.New(t, sizes)
@@ -196,7 +196,7 @@ func TestInsightsAreUnavailableInDegradedModeWithTheReason(t *testing.T) {
 			s := h.Open("7", 120, 40)
 			s.Keys("j", " ", "1")
 
-			expect(t, s.Frame(), []string{tc.reason}, []string{"1 Explain"})
+			expect(t, s.Frame(), []string{tc.reason}, nil)
 			if n := len(insightCalls(h)); n != 0 {
 				t.Errorf("an Insight ran in degraded mode")
 			}
