@@ -17,10 +17,12 @@ type Suggestion struct {
 }
 
 // SuggestionFor turns an Edit's diff into the Suggestion that delivers it,
-// or says why it cannot be one. The rule is the conservative one, safe
-// whatever GitHub accepts: one file, its changed lines contiguous, and the
-// whole replaced range inside a single hunk of the PR diff on the RIGHT side.
-// Ticket 03's spike on where GitHub accepts suggestions may widen it.
+// or says why it cannot be one. The rule is the spec's Suggestion
+// eligibility: one file, its changed lines contiguous, and the whole replaced
+// range inside a single hunk of the PR diff on the RIGHT side. Spike 03
+// (docs/research/2026-12-13-suggestion-placement-spike.md) found the API
+// laxer (ranges across hunks, LEFT); r3 stays stricter until applying those
+// is verified.
 //
 // The Edit's lines must also read as the PR head does there: an Edit made on
 // top of another accepted Edit numbers its lines by a file GitHub never saw.
