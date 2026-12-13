@@ -178,6 +178,7 @@ func (m *Model) queueEdit(instr string, sc agent.Scope) tea.Cmd {
 		}
 	}
 	r, wt := m.repo, m.wt
+	wt.Head = cmp.Or(m.ed.dl.pushed, wt.Head) // the PR worktree's HEAD
 	return func() tea.Msg {
 		scr, err := r.AddScratch(dir, wt, patches)
 		return editAddedMsg{e, dir, scr, err}

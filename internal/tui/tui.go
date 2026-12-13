@@ -208,7 +208,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 	case checkedOutMsg:
-		if m.wt, m.err, m.note = msg.wt, msg.err, msg.wt.Note; m.err == nil {
+		if m.wt, m.err, m.note = msg.wt, msg.err, cmp.Or(msg.wt.Note, m.note); m.err == nil { // m.note: Edits left by an earlier session (delivery.go)
 			return m, m.load(msg.wt)
 		}
 	case loadedMsg:

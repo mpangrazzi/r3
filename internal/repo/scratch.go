@@ -31,16 +31,11 @@ func (r *Repo) ScratchDir(number int) (string, error) {
 	return os.MkdirTemp(dir, "edit-")
 }
 
-// AddScratch checks the PR worktree's HEAD (w's head, or a Commit r3 pushed
-// on top) out, detached, at path (from ScratchDir) and applies the given
-// patches, the Edits accepted so far, so that the Edit starts from what the
-// PR worktree holds.
+// AddScratch checks w's head out, detached, at path (from ScratchDir) and
+// applies the given patches, the Edits accepted so far, so that the Edit
+// starts from what the PR worktree holds.
 func (r *Repo) AddScratch(path string, w Worktree, patches []string) (Scratch, error) {
-	head, err := git(w.Path, "rev-parse", "HEAD")
-	if err != nil {
-		return Scratch{}, err
-	}
-	if _, err := git(r.Dir, "worktree", "add", "--quiet", "--detach", path, head); err != nil {
+	if _, err := git(r.Dir, "worktree", "add", "--quiet", "--detach", path, w.Head); err != nil {
 		return Scratch{}, err
 	}
 	for _, p := range patches {

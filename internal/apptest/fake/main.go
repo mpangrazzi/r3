@@ -3,8 +3,7 @@
 // working directory to $R3_FAKE_DIR/<name>.calls and answers with the first
 // canned reply in $R3_FAKE_DIR/<name>.replies whose Args are a prefix of its
 // own args, after writing the reply's Files into its working directory, as
-// an Edit agent would. With $R3_FAKE_DIR/<name>.real it records the call and
-// runs the real tool instead.
+// an Edit agent would.
 package main
 
 import (
@@ -14,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"syscall"
 	"time"
 )
 
@@ -38,10 +36,6 @@ func main() {
 	name := filepath.Base(os.Args[0])
 	args := os.Args[1:]
 	dir := os.Getenv("R3_FAKE_DIR")
-
-	if real, err := os.ReadFile(filepath.Join(dir, name+".real")); err == nil {
-		passThrough(dir, name, string(real), args)
-	}
 
 	var stdin []byte
 	if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice == 0 {
@@ -75,18 +69,4 @@ func main() {
 	}
 	fmt.Fprintf(os.Stderr, "fake %s: no canned reply for %q\n", name, args)
 	os.Exit(1)
-}
-
-// passThrough records the call without its stdin, which belongs to the real
-// tool (git cat-file --batch streams it), then becomes the real tool.
-func passThrough(dir, name, real string, args []string) {
-	wd, _ := os.Getwd()
-	line, _ := json.Marshal(call{Args: args, Dir: wd})
-	if f, err := os.OpenFile(filepath.Join(dir, name+".calls"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-		f.Write(append(line, '\n'))
-		f.Close()
-	}
-	err := syscall.Exec(real, append([]string{real}, args...), os.Environ())
-	fmt.Fprintln(os.Stderr, "fake:", err)
-	os.Exit(127)
 }

@@ -64,7 +64,6 @@ func TestAnEligibleEditBecomesOneSuggestionInTheSubmittedReview(t *testing.T) {
 
 func TestAnEditOnTwoFilesIsCommitOnlyAndPushesOneCommitWithoutForce(t *testing.T) {
 	h := apptest.New(t, widgets)
-	h.Record("git")
 	s := onReturn99(h)
 	head := h.Git(h.HeadRepo, "rev-parse", apptest.HeadRef)
 	files := largeReturns("100")
@@ -96,6 +95,13 @@ func TestAnEditOnTwoFilesIsCommitOnlyAndPushesOneCommitWithoutForce(t *testing.T
 		t.Errorf("README change not pushed: %q", got)
 	}
 	noForcePush(t, h, 1)
+
+	h.Reply("claude", editReply(map[string]string{"README.md": "# widgets\n"}))
+	runEdit(s, "after the push")
+	cs := editCalls(h)
+	if got, pushed := h.Git(cs[len(cs)-1].Dir, "rev-parse", "HEAD"), h.Git(h.HeadRepo, "rev-parse", apptest.HeadRef); got != pushed {
+		t.Errorf("an Edit after the push started from %s, not the pushed commit %s", got, pushed)
+	}
 }
 
 // noForcePush checks that r3 pushed n times, never forced. Fetch refspecs
@@ -103,9 +109,9 @@ func TestAnEditOnTwoFilesIsCommitOnlyAndPushesOneCommitWithoutForce(t *testing.T
 func noForcePush(t *testing.T, h *apptest.Harness, n int) {
 	t.Helper()
 	var pushes [][]string
-	for _, c := range h.Calls("git") {
-		if slices.Contains(c.Args, "push") {
-			pushes = append(pushes, c.Args)
+	for _, c := range h.GitCalls() {
+		if args := strings.Fields(c); slices.Contains(args, "push") {
+			pushes = append(pushes, args)
 		}
 	}
 	if len(pushes) != n {
@@ -122,7 +128,6 @@ func noForcePush(t *testing.T, h *apptest.Harness, n int) {
 
 func TestAMovedBranchStopsThePushRefetchesAndShowsWhatIsNew(t *testing.T) {
 	h := apptest.New(t, widgets)
-	h.Record("git")
 	s := onReturn99(h)
 	head := h.Git(h.HeadRepo, "rev-parse", apptest.HeadRef)
 	files := largeReturns("100")
@@ -150,8 +155,8 @@ func TestAMovedBranchStopsThePushRefetchesAndShowsWhatIsNew(t *testing.T) {
 		t.Errorf("the Edit is no longer staged for the next Commit")
 	}
 	var fetched bool
-	for _, c := range h.Calls("git") {
-		fetched = fetched || slices.Contains(c.Args, "fetch") && slices.Contains(c.Args, "+refs/heads/feature:refs/r3/pull/7/branch")
+	for _, c := range h.GitCalls() {
+		fetched = fetched || strings.HasPrefix(c, "fetch ") && strings.Contains(c, " +refs/heads/feature:refs/r3/pull/7/branch")
 	}
 	if !fetched {
 		t.Errorf("the branch was not re-fetched")

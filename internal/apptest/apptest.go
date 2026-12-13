@@ -278,16 +278,6 @@ func (h *Harness) Fake(tool string) {
 	must(h.t, os.Symlink(fakeBin, filepath.Join(h.fakes, tool)))
 }
 
-// Record puts a recording stand-in for the real tool (git) first on PATH:
-// Calls lists its invocations (without stdin), and the real tool runs them.
-func (h *Harness) Record(tool string) {
-	h.t.Helper()
-	real, err := exec.LookPath(tool)
-	must(h.t, err)
-	must(h.t, os.WriteFile(filepath.Join(h.fakes, tool+".real"), []byte(real), 0o644))
-	h.Fake(tool)
-}
-
 // Remove takes a tool (gh, claude or git) off PATH.
 func (h *Harness) Remove(tool string) {
 	h.t.Helper()

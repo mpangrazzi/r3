@@ -35,6 +35,7 @@ type deliverState struct {
 	busy   string  // what the Commit is waiting on, or ""
 	cancel context.CancelFunc
 	moved  []string // what is new on the PR's branch after a refused push
+	pushed string   // the Commit r3 pushed last, now the PR worktree's HEAD
 }
 
 type messageMsg struct{ text string }
@@ -116,6 +117,7 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			for _, e := range d.commit {
 				e.step = delivered
 			}
+			d.pushed = msg.sha
 			m.note = fmt.Sprintf("Pushed %s to %s %s", msg.sha[:min(7, len(msg.sha))], m.pr.HeadRepo, m.pr.HeadRef)
 		}
 		d.busy, d.commit = "", nil
