@@ -51,6 +51,7 @@ type Call struct {
 	Args  []string
 	Stdin string
 	Dir   string // the working directory it ran in
+	Pid   int
 }
 
 type Harness struct {

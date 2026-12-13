@@ -38,6 +38,7 @@ type run struct {
 	kind   string   // "" an LLM run, "lint" or "tests": see command.go
 	note   string   // why a command run has nothing to show
 	out    []string // streamed output of a tests run
+	bench  agent.BenchOutcome
 }
 
 // insightState is the Insight drawer: see insight.go. wide widens the scope
@@ -48,8 +49,9 @@ type insightState struct {
 	runs    []*run
 	sel     int // selected Finding of the scope on show
 	ask     input
-	tried   map[string]bool // cache entries already looked for
-	consent *consentAsk     // set while the drawer asks to run the PR's code
+	tried   map[string]bool             // cache entries already looked for
+	consent *consentAsk                 // set while the drawer asks to run the PR's code
+	benches map[string][]agent.BenchCmd // matching benchmarks by scope
 }
 
 type insightMsg struct {
@@ -64,6 +66,7 @@ func insightKeys() []keyDef {
 		{"space", "insights", "open or close the Insight drawer for the selection", (*Model).toggleDrawer},
 		{"w", "widen insight scope", "drawer scope: the Change, its Theme, the whole PR", (*Model).widen},
 		{"]", "next finding", "select the next Finding and jump to its line", func(m *Model) tea.Cmd { m.stepFinding(1); return nil }},
+		{"ctrl+x", "cancel insights", "stop every running Insight, including Bench's two runs", func(m *Model) tea.Cmd { m.cancelInsights(); return nil }},
 		{"[", "previous finding", "select the previous Finding and jump to its line", func(m *Model) tea.Cmd { m.stepFinding(-1); return nil }},
 	}
 	for i, d := range agent.Insights {
@@ -389,6 +392,9 @@ func (m *Model) drawerView() string {
 	default:
 		var menu []string
 		for i, d := range agent.Insights {
+			if d.Key == "bench" && len(m.benchPlan(sc)) == 0 {
+				continue
+			}
 			item := fmt.Sprintf("%d %s", i+1, d.Name)
 			if sc.Kind > d.Widest {
 				item = dim.Render(item)

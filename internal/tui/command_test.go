@@ -49,7 +49,7 @@ func TestNoLinterRunsBeforeConsentThenFindingsAreFilteredToChangedLines(t *testi
 
 	cs := h.Calls("golangci-lint")
 	if len(cs) != 1 || !slices.Contains(cs[0].Args, "prealloc,perfsprint") || !slices.Contains(cs[0].Args, "--enable-only") {
-		t.Fatalf("want one performance-rules run, got %q", cs)
+		t.Fatalf("want one performance-rules run, got %v", cs)
 	}
 	expect(t, s.Frame(), []string{"Perf", "slice growth in Large", "widget/size.go:8"}, []string{"pre-existing problem", "Allow?"})
 
@@ -130,7 +130,7 @@ func TestTestsInsightRunsMatchingTestsAfterConsentAndStreamsOutput(t *testing.T)
 
 	cs := h.Calls("go")
 	if len(cs) != 1 {
-		t.Fatalf("want one go test run, got %q", cs)
+		t.Fatalf("want one go test run, got %v", cs)
 	}
 	j, _ := json.Marshal(cs[0].Args)
 	if !strings.Contains(string(j), `"^(TestLargeIsBig)$"`) || strings.Contains(string(j), "TestSmall") {

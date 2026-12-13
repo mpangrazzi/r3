@@ -1,0 +1,9 @@
+goos: linux
+goarch: amd64
+pkg: example.com/widget
+cpu: Fake CPU
+,base.txt,,head.txt,,,
+,sec/op,CI,sec/op,CI,vs base,P
+Large-8,1.2e-06,1%,1.8e-06,2%,+50.00%,p=0.000 n=10
+Small-8,5e-07,1%,5e-07,1%,~,p=0.481 n=10
+geomean,7.746e-07,,9.487e-07,,+22.47%,

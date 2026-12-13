@@ -29,6 +29,7 @@ type call struct {
 	Args  []string
 	Stdin string
 	Dir   string
+	Pid   int
 }
 
 func main() {
@@ -41,7 +42,7 @@ func main() {
 		stdin, _ = io.ReadAll(os.Stdin)
 	}
 	wd, _ := os.Getwd()
-	line, _ := json.Marshal(call{Args: args, Stdin: string(stdin), Dir: wd})
+	line, _ := json.Marshal(call{Args: args, Stdin: string(stdin), Dir: wd, Pid: os.Getpid()})
 	f, err := os.OpenFile(filepath.Join(dir, name+".calls"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fake:", err)
