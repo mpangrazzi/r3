@@ -49,6 +49,7 @@ type Call struct {
 	Args  []string
 	Stdin string
 	Dir   string // the working directory it ran in
+	Pid   int
 }
 
 type Harness struct {
@@ -306,6 +307,14 @@ func (s *Screen) send(msg tea.Msg) {
 	var cmd tea.Cmd
 	s.m, cmd = s.m.Update(msg)
 	s.pending = append(s.pending, cmd)
+}
+
+// Close quits r3 as the Reviewer does: it stops what is still running. It is
+// safe to call while another goroutine is inside Settle.
+func (s *Screen) Close() {
+	if c, ok := s.m.(interface{ Close() }); ok {
+		c.Close()
+	}
 }
 
 // Settle runs scheduled commands, feeding their messages back, until none remain.
