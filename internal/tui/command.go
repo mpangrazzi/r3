@@ -21,6 +21,8 @@ import (
 // consentAsk is the prompt on screen; then runs once the Reviewer says yes.
 type consentAsk struct {
 	fork bool
+	info string // what is about to run and how long it takes
+	ok   bool   // the head SHA is already consented to: only confirm
 	then func() tea.Cmd
 }
 
@@ -83,6 +85,8 @@ func (m *Model) commandInsight(d agent.InsightDef, sc agent.Scope) (cmd tea.Cmd,
 		return m.startLint(d, sc), true
 	case "tests":
 		return m.startTests(d, sc), false
+	case "bench":
+		return m.startBench(d, sc), false
 	}
 	return nil, true
 }
@@ -172,6 +176,9 @@ func (m *Model) commandUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		msg.r.out = append(msg.r.out, msg.line)
 		return nextLine(msg.r, msg.ch), true
+	case benchMsg:
+		m.benchDone(msg)
+		return nil, true
 	case tea.KeyPressMsg:
 		c := m.ins.consent
 		if c == nil {
@@ -194,18 +201,31 @@ func (m *Model) commandUpdate(msg tea.Msg) (tea.Cmd, bool) {
 
 // consentLines is the prompt shown in the drawer.
 func (m *Model) consentLines() []string {
-	if m.ins.consent.fork {
-		return []string{
+	c := m.ins.consent
+	if c.ok {
+		return []string{c.info, "y start · any other key cancels"}
+	}
+	var ls []string
+	if c.fork {
+		ls = []string{
 			warn.Render("!! FORK PR: this runs code written by someone else on your machine !!"),
 			warn.Render(fmt.Sprintf("Head %.8s comes from another repository. Run its linters and tests?", m.pr.HeadSHA)),
 			"y run it · any other key cancels",
 		}
+	} else {
+		ls = []string{warn.Render(fmt.Sprintf("This runs the PR's linters and tests on your machine (head %.8s). Allow?", m.pr.HeadSHA)), "y allow · any other key cancels"}
 	}
-	return []string{warn.Render(fmt.Sprintf("This runs the PR's linters and tests on your machine (head %.8s). Allow?", m.pr.HeadSHA)), "y allow · any other key cancels"}
+	if c.info != "" {
+		ls = append([]string{c.info}, ls...)
+	}
+	return ls
 }
 
 // commandLines renders a command run: its status, and the tail of its output.
 func commandLines(r *run) []string {
+	if r.kind == "bench" {
+		return benchLines(r)
+	}
 	name := r.def.Name
 	if r.kind == "lint" {
 		name += " lint"

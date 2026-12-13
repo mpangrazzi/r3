@@ -74,6 +74,8 @@ var Insights = []InsightDef{
 		Task: "Check the changed lines against this repository's own conventions. Read CLAUDE.md, AGENTS.md, CONTRIBUTING.md and the linter and formatter configuration if they exist, and look at how neighbouring code is written. Report only changed lines that break a convention, and quote the convention."},
 	{Name: "Tests", Key: "tests", Widest: ThemeScope,
 		Task: "Command-backed: finds the tests that exercise the selection and runs them."},
+	{Name: "Bench", Key: "bench", Widest: ThemeScope,
+		Task: "Command-backed: runs the Go benchmarks that mention the selection on base and head, and compares them with benchstat."},
 	{Name: "Ask", Key: "ask", Widest: PRScope,
 		Task: "Answer the reviewer's question about the code below. Each Finding is one point of your answer, anchored to the line it is about."},
 }
