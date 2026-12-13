@@ -154,3 +154,20 @@ func TestTestsInsightSaysWhenThereAreNoTests(t *testing.T) {
 		t.Errorf("go ran with no tests to run")
 	}
 }
+
+func TestCommandInsightsStillRunWithoutClaude(t *testing.T) {
+	h := apptest.New(t, sizesWithTests(false))
+	h.Remove("claude")
+	h.Fake("go")
+	h.Reply("go", apptest.Reply{Stdout: "--- PASS: TestLargeIsBig (0.00s)\nPASS\n"})
+	s := onLarge(t, h)
+
+	s.Keys(" ", "1")
+	expect(t, s.Frame(), []string{"claude is not installed"}, nil)
+
+	s.Keys(tests, "y")
+	if n := len(h.Calls("go")); n != 1 {
+		t.Fatalf("the Tests Insight needs no claude, but go test ran %d times", n)
+	}
+	expect(t, s.Frame(), []string{"--- PASS: TestLargeIsBig"}, nil)
+}

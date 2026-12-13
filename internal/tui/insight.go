@@ -82,13 +82,14 @@ func (m *Model) widen() tea.Cmd {
 	return nil
 }
 
-// insightOff is why Insights cannot run, or "".
+// insightOff is why LLM-backed Insights cannot run, or "". Command-backed
+// ones (linters, Tests) need no claude and run regardless.
 func (m *Model) insightOff() string {
 	if m.llm.opts.NoLLM {
-		return "Insights off (--no-llm)"
+		return "LLM Insights off (--no-llm)"
 	}
 	if _, err := exec.LookPath("claude"); err != nil {
-		return "Insights off: claude is not installed"
+		return "LLM Insights off: claude is not installed"
 	}
 	return ""
 }
@@ -124,21 +125,27 @@ func (m *Model) scope() agent.Scope {
 
 func (m *Model) runInsight(i int) tea.Cmd {
 	m.ins.open = true
-	if m.insightOff() != "" {
-		return nil
-	}
 	d, sc := agent.Insights[i], m.scope()
 	if sc.Kind > d.Widest {
 		m.note = d.Name + " needs a narrower scope: press w"
 		return nil
 	}
+	off := m.insightOff()
 	if d.Name == "Ask" {
+		if off != "" {
+			m.note = off
+			return nil
+		}
 		m.ins.ask = input{on: true}
 		return nil
 	}
 	cmd, llm := m.commandInsight(d, sc)
 	if llm {
-		cmd = tea.Batch(m.startRun(d, sc, ""), cmd)
+		if off != "" {
+			m.note = off
+		} else {
+			cmd = tea.Batch(m.startRun(d, sc, ""), cmd)
+		}
 	}
 	return cmd
 }
@@ -371,9 +378,10 @@ func (m *Model) drawerView() string {
 	h := m.drawerH()
 	sc := m.scope()
 	lines := []string{bold.Render("Insights") + dim.Render("  ·  "+sc.Label+"  ·  w widens · [ ] Findings · space closes")}
+	if off := m.insightOff(); off != "" {
+		lines = append(lines, warn.Render(off))
+	}
 	switch {
-	case m.insightOff() != "":
-		return box(append(lines, "", warn.Render(m.insightOff())), m.w, h, false)
 	case m.ins.consent != nil:
 		lines = append(lines, m.consentLines()...)
 	case m.ins.ask.on:
