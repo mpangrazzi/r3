@@ -589,6 +589,10 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 	return codeView{out, owner, drafts, rowOf}
 }
 
+// maxHighlighted bounds the highlight cache: a full cache is dropped whole.
+// ponytail: drop-all, not LRU; a scroll past it re-highlights one screen.
+const maxHighlighted = 20000
+
 // highlight colours one line of code. Tabs become spaces so that every cell
 // is counted and boxes keep their exact width.
 func (m *Model) highlight(file, text string) string {
@@ -596,6 +600,9 @@ func (m *Model) highlight(file, text string) string {
 	k := file + "\x00" + text
 	if s, ok := m.hl[k]; ok {
 		return s
+	}
+	if len(m.hl) >= maxHighlighted {
+		clear(m.hl)
 	}
 	lx := lexers.Match(file)
 	if lx == nil {
