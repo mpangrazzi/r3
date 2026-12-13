@@ -74,21 +74,21 @@ func (m *Model) guarded(then func() tea.Cmd) tea.Cmd {
 // commandInsight starts the command-backed half of d, if it has one. llm
 // says whether d also runs its LLM half.
 func (m *Model) commandInsight(d agent.InsightDef, sc agent.Scope) (cmd tea.Cmd, llm bool) {
-	switch d.Key {
-	case "perf", "style":
+	switch d.Backend {
+	case agent.Lint:
 		return m.startLint(d, sc), true
-	case "tests":
+	case agent.Tests:
 		return m.startTests(d, sc), false
-	case "bench":
+	case agent.Bench:
 		return m.startBench(d, sc), false
 	}
 	return nil, true
 }
 
-// addCommandRun adds a run of kind, replacing a finished one of the same kind.
-func (m *Model) addCommandRun(d agent.InsightDef, sc agent.Scope, kind string) *run {
+// addCommandRun adds the command run of d, replacing a finished one.
+func (m *Model) addCommandRun(d agent.InsightDef, sc agent.Scope) *run {
 	for i, r := range m.ins.runs {
-		if r.def.Name == d.Name && r.sc.Key() == sc.Key() && r.kind == kind {
+		if r.def.Name == d.Name && r.sc.Key() == sc.Key() && r.kind == d.Backend {
 			if r.state == running {
 				m.note = d.Name + " is already running"
 				return nil
@@ -97,7 +97,7 @@ func (m *Model) addCommandRun(d agent.InsightDef, sc agent.Scope, kind string) *
 			break
 		}
 	}
-	r := &run{def: d, sc: sc, kind: kind}
+	r := &run{def: d, sc: sc, kind: d.Backend}
 	m.ins.runs = append(m.ins.runs, r)
 	m.ins.sel = 0
 	return r
@@ -106,7 +106,7 @@ func (m *Model) addCommandRun(d agent.InsightDef, sc agent.Scope, kind string) *
 func (m *Model) startLint(d agent.InsightDef, sc agent.Scope) tea.Cmd {
 	perf := d.Key == "perf"
 	plan, notes := agent.LintPlan(m.wt.Path, perf, sc.Changes)
-	r := m.addCommandRun(d, sc, "lint")
+	r := m.addCommandRun(d, sc)
 	if r == nil {
 		return nil
 	}
@@ -131,7 +131,7 @@ func (m *Model) startLint(d agent.InsightDef, sc agent.Scope) tea.Cmd {
 }
 
 func (m *Model) startTests(d agent.InsightDef, sc agent.Scope) tea.Cmd {
-	r := m.addCommandRun(d, sc, "tests")
+	r := m.addCommandRun(d, sc)
 	if r == nil {
 		return nil
 	}
@@ -184,7 +184,7 @@ func (m *Model) commandUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			return c.then(), true
 		}
 		for _, r := range m.ins.runs { // refused: nothing will run
-			if r.state == running && r.kind != "" {
+			if r.state == running && r.kind.Command() {
 				r.state, r.note = done, "not run: consent refused"
 			}
 		}
@@ -217,21 +217,22 @@ func (m *Model) consentLines() []string {
 
 // commandLines renders a command run: its status, and the tail of its output.
 func commandLines(r *run) []string {
-	if r.kind == "bench" {
+	if r.kind == agent.Bench {
 		return benchLines(r)
 	}
+	lint := r.kind == agent.Lint
 	name := r.def.Name
-	if r.kind == "lint" {
+	if lint {
 		name += " lint"
 	}
 	switch {
-	case r.state == running && r.kind == "lint":
+	case r.state == running && lint:
 		return []string{dim.Render("… " + name + " running")}
-	case r.kind == "lint" && r.note != "" && len(r.fs) == 0:
+	case lint && r.note != "" && len(r.fs) == 0:
 		return []string{dim.Render("– " + name + ": " + r.note)}
-	case r.kind == "lint" && len(r.fs) == 0:
+	case lint && len(r.fs) == 0:
 		return []string{dim.Render("✓ " + name + ": nothing on the changed lines")}
-	case r.kind == "lint":
+	case lint:
 		if r.note != "" {
 			return []string{dim.Render("– " + name + ": " + r.note)}
 		}

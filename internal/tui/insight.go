@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -34,9 +35,9 @@ type run struct {
 	fs     []agent.Finding
 	err    error
 	cancel context.CancelFunc
-	kind   string   // "" an LLM run, "lint" or "tests": see command.go
-	note   string   // why a command run has nothing to show
-	out    []string // streamed output of a tests run
+	kind   agent.Backend // LLM or Ask for a claude run, even of a Lint Insight; else see command.go
+	note   string        // why a command run has nothing to show
+	out    []string      // streamed output of a tests run
 	bench  agent.BenchOutcome
 }
 
@@ -133,7 +134,7 @@ func (m *Model) runInsight(i int) tea.Cmd {
 		return nil
 	}
 	off := m.insightOff()
-	if d.Name == "Ask" {
+	if d.Backend == agent.Ask {
 		if off != "" {
 			m.note = off
 			return nil
@@ -155,7 +156,7 @@ func (m *Model) runInsight(i int) tea.Cmd {
 func (m *Model) startRun(d agent.InsightDef, sc agent.Scope, q string) tea.Cmd {
 	m.loadCached(sc)
 	for i, r := range m.ins.runs {
-		if r.def.Name == d.Name && r.sc.Key() == sc.Key() && r.q == q && r.kind == "" {
+		if r.def.Name == d.Name && r.sc.Key() == sc.Key() && r.q == q && !r.kind.Command() {
 			if r.state == failed {
 				m.ins.runs = append(m.ins.runs[:i], m.ins.runs[i+1:]...)
 				break
@@ -166,6 +167,9 @@ func (m *Model) startRun(d agent.InsightDef, sc agent.Scope, q string) tea.Cmd {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &run{def: d, sc: sc, q: q, cancel: cancel}
+	if d.Backend == agent.Ask {
+		r.kind = agent.Ask
+	}
 	m.ins.runs = append(m.ins.runs, r)
 	m.ins.sel = 0
 	job := agent.InsightJob(d, sc, agent.Context{
@@ -230,7 +234,8 @@ func (m *Model) insightUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		case submit:
 			q := strings.TrimSpace(m.ins.ask.text)
 			m.ins.ask = input{}
-			return m.startRun(agent.Insights[len(agent.Insights)-1], m.scope(), q), true
+			ask := slices.IndexFunc(agent.Insights, func(d agent.InsightDef) bool { return d.Backend == agent.Ask })
+			return m.startRun(agent.Insights[ask], m.scope(), q), true
 		}
 		return nil, true
 	}
@@ -387,7 +392,7 @@ func (m *Model) drawerView() string {
 	default:
 		var menu []string
 		for i, d := range agent.Insights {
-			if d.Key == "bench" && len(m.benchPlan(sc)) == 0 {
+			if d.Backend == agent.Bench && len(m.benchPlan(sc)) == 0 {
 				continue
 			}
 			item := fmt.Sprintf("%d %s", i+1, d.Name)
@@ -400,7 +405,7 @@ func (m *Model) drawerView() string {
 	}
 	rs, fs := m.shown(sc)
 	for _, r := range rs {
-		if r.kind != "" {
+		if r.kind.Command() {
 			lines = append(lines, commandLines(r)...)
 			continue
 		}

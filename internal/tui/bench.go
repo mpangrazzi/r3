@@ -57,7 +57,7 @@ func (m *Model) startBench(d agent.InsightDef, sc agent.Scope) tea.Cmd {
 		m.note = "no benchmark covers the selection"
 		return nil
 	}
-	r := m.addCommandRun(d, sc, "bench")
+	r := m.addCommandRun(d, sc)
 	if r == nil {
 		return nil
 	}
@@ -130,7 +130,7 @@ func (m *Model) cancelInsights() {
 	waiting := m.ins.consent != nil // nothing started: no message will come back
 	m.ins.consent = nil
 	for _, r := range m.ins.runs {
-		if waiting && r.state == running && r.kind == "bench" {
+		if waiting && r.state == running && r.kind == agent.Bench {
 			r.state, r.note = done, "cancelled"
 		}
 	}
