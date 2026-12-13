@@ -25,19 +25,21 @@ const (
 	Message              // a commit message for Edits
 )
 
-// kinds is the only place tools and turn caps are set. acceptEdits lets
-// touch, mv and cp run without Bash, hence the explicit Bash ban for Edits.
-// The caps bound a run that wanders: reading answers need a few lookups, an
-// Edit reads, writes and rereads. A run over its cap fails as error_max_turns.
+// kinds is the only place tools, turn caps and cost caps are set. acceptEdits
+// lets touch, mv and cp run without Bash, hence the explicit Bash ban for
+// Edits. The caps bound a run that wanders: reading answers need a few
+// lookups, an Edit reads, writes and rereads. A run over its cap fails as
+// error_max_turns or error_max_budget_usd.
 var kinds = [...]struct {
-	tools    string
-	maxTurns int
-	flags    []string
+	tools     string
+	maxTurns  int
+	maxBudget string // US dollars
+	flags     []string
 }{
-	Overview: {tools: "Read,Grep,Glob", maxTurns: 8},
-	Insight:  {tools: "Read,Grep,Glob", maxTurns: 12},
-	Message:  {tools: "Read,Grep,Glob", maxTurns: 4},
-	Edit:     {tools: "Read,Grep,Glob,Edit,Write", maxTurns: 40, flags: []string{"--permission-mode", "acceptEdits", "--disallowedTools", "Bash"}},
+	Overview: {tools: "Read,Grep,Glob", maxTurns: 8, maxBudget: "1.00"},
+	Insight:  {tools: "Read,Grep,Glob", maxTurns: 12, maxBudget: "1.00"},
+	Message:  {tools: "Read,Grep,Glob", maxTurns: 4, maxBudget: "0.25"},
+	Edit:     {tools: "Read,Grep,Glob,Edit,Write", maxTurns: 40, maxBudget: "3.00", flags: []string{"--permission-mode", "acceptEdits", "--disallowedTools", "Bash"}},
 }
 
 // Job is one `claude -p` run.
@@ -79,7 +81,7 @@ func Run(ctx context.Context, j Job, out any) error {
 	}
 	k := kinds[j.Kind]
 	args := append([]string{"-p", j.Prompt, "--model", j.Model, "--output-format", "json",
-		"--setting-sources", "user", "--strict-mcp-config", "--allowedTools", k.tools, "--max-turns", strconv.Itoa(k.maxTurns)},
+		"--setting-sources", "user", "--strict-mcp-config", "--allowedTools", k.tools, "--max-turns", strconv.Itoa(k.maxTurns), "--max-budget-usd", k.maxBudget},
 		k.flags...)
 	cmd := exec.CommandContext(ctx, "claude", append(args, "--json-schema", j.Schema)...)
 	cmd.Dir = j.Dir // stdin stays nil: the null device
