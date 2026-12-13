@@ -88,12 +88,13 @@ func (r *Review) Risky(t Theme) bool {
 // their order. Risk does not matter here.
 func Order(r *Review) {
 	for _, t := range r.Themes {
-		slices.SortStableFunc(t.ChangeIDs, func(a, b string) int { return cmpRank(RankOf(r.Changes[a]), RankOf(r.Changes[b])) })
+		slices.SortStableFunc(t.ChangeIDs, func(a, b string) int { return CompareRank(RankOf(r.Changes[a]), RankOf(r.Changes[b])) })
 	}
-	slices.SortStableFunc(r.Themes, func(a, b Theme) int { return cmpRank(r.ThemeRank(a), r.ThemeRank(b)) })
+	slices.SortStableFunc(r.Themes, func(a, b Theme) int { return CompareRank(r.ThemeRank(a), r.ThemeRank(b)) })
 }
 
-func cmpRank(a, b Rank) int {
+// CompareRank orders a before b when a is read first.
+func CompareRank(a, b Rank) int {
 	switch {
 	case a.Less(b):
 		return -1

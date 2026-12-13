@@ -29,7 +29,7 @@ var sizes = apptest.PR{
 	},
 }
 
-var digestEntry = regexp.MustCompile(`(?m)^## (\S+) (\S+)$`)
+var digestEntry = regexp.MustCompile(`(?m)^## (\S+)\n(\S+) · `)
 
 // changeIDs opens the PR once, with claude failing, and reads the Change IDs
 // r3 sent in the Overview digest, by symbol.

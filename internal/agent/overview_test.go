@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -29,21 +30,51 @@ func TestDigestOfAThousandChangesStaysUnderTheCapAndSaysItIsTruncated(t *testing
 	r.Themes = append(r.Themes, analysis.Theme{Title: "Noise", Noise: true, ChangeIDs: []string{"lockfile"}})
 	r.Changes["lockfile"] = &analysis.Change{ID: "lockfile", File: "go.sum", Kind: "modified"}
 	r.Changes["id000-00"].Signals = []analysis.Signal{{Metric: "cyclomatic", Before: 8, After: 17, Threshold: 15}, {Metric: "params", After: 2, Threshold: 8}}
+	r.Changes["id009-99"].Public = true           // ranked first though listed last
+	r.Changes["id000-01"].File = "pkg0/f_test.go" // ranked below every logic Change
 
 	j, _, _ := agent.OverviewJob(r, "Big refactor", strings.Repeat("why ", 50000), "/wt", "sonnet")
 	p := j.Prompt
 
-	if tokens := len(p) / 4; tokens > agent.MaxDigestTokens {
-		t.Errorf("digest is about %d tokens, over the cap of %d", tokens, agent.MaxDigestTokens)
+	if tokens := (len(p) + len(j.Schema)) / 4; tokens > agent.MaxDigestTokens {
+		t.Errorf("digest and schema are about %d tokens, over the cap of %d", tokens, agent.MaxDigestTokens)
 	}
 	if !strings.Contains(p, "truncated") {
 		t.Error("digest does not say it was truncated")
 	}
-	if !strings.Contains(p, "## id000-00 F0_0") || strings.Contains(p, "id009-99") || strings.Contains(p, "lockfile") {
+	if !strings.Contains(p, "## id000-00\n") || !strings.Contains(p, "## id009-99\n") || strings.Contains(p, "id000-01") || strings.Contains(p, "id008-99") || strings.Contains(p, "lockfile") {
 		t.Error("want the highest-ranked Changes kept, the lowest dropped and Noise left out")
 	}
 	if !strings.Contains(p, "signals: cyclomatic 8→17 (over 15), params 0→2 (limit 8)") {
 		t.Error("digest lacks the Change's Signals")
+	}
+	var schema struct {
+		Properties struct {
+			Themes struct {
+				Items struct {
+					Properties struct {
+						ChangeIDs struct {
+							Items struct {
+								Enum []string `json:"enum"`
+							} `json:"items"`
+						} `json:"change_ids"`
+					} `json:"properties"`
+				} `json:"items"`
+			} `json:"themes"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(j.Schema), &schema); err != nil {
+		t.Fatal(err)
+	}
+	enum := schema.Properties.Themes.Items.Properties.ChangeIDs.Items.Enum
+	listed := regexp.MustCompile(`(?m)^## (\S+)$`).FindAllStringSubmatch(p, -1)
+	if len(enum) == 0 || len(enum) != len(listed) {
+		t.Fatalf("schema allows %d IDs, digest lists %d", len(enum), len(listed))
+	}
+	for i, m := range listed {
+		if enum[i] != m[1] {
+			t.Fatalf("schema ID %d is %q, digest lists %q", i, enum[i], m[1])
+		}
 	}
 }
 
