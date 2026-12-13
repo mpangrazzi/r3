@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -143,17 +144,22 @@ func (m *Model) Init() tea.Cmd {
 func (m *Model) load(wt repo.Worktree) tea.Cmd {
 	r := m.repo
 	return func() tea.Msg {
-		diff, err := r.Diff(wt)
-		if err != nil {
-			return loadedMsg{err: err}
-		}
 		blobs, err := r.Blobs()
 		if err != nil {
 			return loadedMsg{err: err}
 		}
+		// The diff and the Noise input are independent git reads: overlap them.
+		var diff string
+		var diffErr error
+		done := make(chan struct{})
+		go func() {
+			diff, diffErr = r.Diff(wt)
+			close(done)
+		}()
 		var hunks *analysis.Review
 		in, err := r.NoiseInput(wt, blobs)
-		if err == nil {
+		<-done
+		if err = cmp.Or(err, diffErr); err == nil {
 			hunks, err = analysis.Analyze(diff, in)
 		}
 		if err != nil {

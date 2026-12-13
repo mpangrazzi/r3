@@ -111,7 +111,9 @@ func TestLargePRBudgets(t *testing.T) {
 		t.Errorf("first paint median %s is over its %s budget", med, firstPaintBudget)
 	}
 
-	s.Settle() // symbols parsed
+	start := time.Now()
+	s.Settle()
+	t.Logf("symbols parsed in %s after first paint (no budget; off the UI loop)", time.Since(start).Round(time.Millisecond))
 	tree := frames(s, "j", 400)
 	t.Logf("tree scroll: %s (budget %s)", summary(tree), frameBudget)
 
