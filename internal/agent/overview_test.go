@@ -28,7 +28,8 @@ func TestDigestOfAThousandChangesStaysUnderTheCapAndSaysItIsTruncated(t *testing
 	r.Changes["lockfile"] = &analysis.Change{ID: "lockfile", File: "go.sum", Kind: "modified"}
 	r.Changes["id000-00"].Signals = []analysis.Signal{{Metric: "cyclomatic", Before: 8, After: 17, Threshold: 15}, {Metric: "params", After: 2, Threshold: 8}}
 
-	p := agent.OverviewJob(r, "Big refactor", strings.Repeat("why ", 50000), "/wt", "sonnet").Prompt
+	j, _, _ := agent.OverviewJob(r, "Big refactor", strings.Repeat("why ", 50000), "/wt", "sonnet")
+	p := j.Prompt
 
 	if tokens := len(p) / 4; tokens > agent.MaxDigestTokens {
 		t.Errorf("digest is about %d tokens, over the cap of %d", tokens, agent.MaxDigestTokens)
@@ -56,12 +57,12 @@ func TestDigestJobReportsHowManyChangesDidNotFit(t *testing.T) {
 		th.ChangeIDs = append(th.ChangeIDs, c.ID)
 	}
 	r.Themes = []analysis.Theme{th}
-	j := agent.OverviewJob(r, "t", "", "/wt", "sonnet")
-	if j.Total != 500 || j.Omitted == 0 || j.Omitted >= 500 {
-		t.Errorf("Total, Omitted = %d, %d", j.Total, j.Omitted)
+	_, omitted, total := agent.OverviewJob(r, "t", "", "/wt", "sonnet")
+	if total != 500 || omitted == 0 || omitted >= 500 {
+		t.Errorf("total, omitted = %d, %d", total, omitted)
 	}
-	if j2 := agent.OverviewJob(&analysis.Review{Changes: map[string]*analysis.Change{}}, "t", "", "/wt", "sonnet"); j2.Omitted != 0 {
-		t.Errorf("empty digest omits %d", j2.Omitted)
+	if _, omitted, _ := agent.OverviewJob(&analysis.Review{Changes: map[string]*analysis.Change{}}, "t", "", "/wt", "sonnet"); omitted != 0 {
+		t.Errorf("empty digest omits %d", omitted)
 	}
 }
 

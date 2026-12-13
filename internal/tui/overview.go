@@ -55,8 +55,8 @@ func (m *Model) startOverview() tea.Cmd {
 	r, pr, wt, owner, name := m.review, m.pr, m.wt, m.repo.Owner, m.repo.Name
 	model := agent.Model(m.llm.opts.Model)
 	return func() tea.Msg {
-		job := agent.OverviewJob(r, pr.Title, pr.Body, wt.Path, model)
-		msg := overviewMsg{review: r, omitted: job.Omitted, total: job.Total}
+		job, omitted, total := agent.OverviewJob(r, pr.Title, pr.Body, wt.Path, model)
+		msg := overviewMsg{review: r, omitted: omitted, total: total}
 		path, err := store.Cache("overview", owner, name, wt.Head+".json")
 		if err != nil {
 			msg.err = err

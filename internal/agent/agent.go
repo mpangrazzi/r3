@@ -45,8 +45,6 @@ type Job struct {
 	Schema string
 	Dir    string // the worktree the agent works in
 	Model  string
-	// Omitted of Total digest entries did not fit the Overview prompt.
-	Omitted, Total int
 }
 
 // Model is the claude model every job runs on: flag (--model), else
