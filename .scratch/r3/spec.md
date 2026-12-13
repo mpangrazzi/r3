@@ -170,7 +170,7 @@ type Review struct{ Goal string; Themes []Theme; Changes map[string]*Change }
 
 **Commit eligibility**: the Reviewer has push access, and either the head repo is the base repo, or `maintainer_can_modify` is true and the fork is user-owned.
 
-**Keys** (every key is a row of the key table in `internal/tui/keys.go`, which `?` lists): `j/k` move · `l/enter` in · `h/esc` out · `d` full diff of Noise · `+` expand · `s` side-by-side · `o` open in `$EDITOR` · `x` Reviewed · `n/N` next/prev unreviewed (or search hit) · `u` new-only filter · `c` comment · `v` select range · `P` pending review (`e` edit, `x` delete, `s` submit) · `r/R` reply/resolve · `space` Insights drawer · `w` widen scope · `[`/`]` Findings · `1`-`6` run an Insight · `/` search · `:` palette · `?` help · `q` quit.
+**Keys** (every key is a row of the key table in `internal/tui/keys.go`, which `?` lists): `j/k` move · `l/enter` in · `h/esc` out · `d` full diff of Noise · `+` expand · `s` side-by-side · `o` open in `$EDITOR` · `x` Reviewed · `n/N` next/prev unreviewed (or search hit) · `u` new-only filter · `c` comment · `v` select range · `P` pending review (`e` edit, `x` delete, `s` submit) · `r/R` reply/resolve · `space` Insights drawer · `w` widen scope · `[`/`]` Findings · `1`-`6` run an Insight · `f`/`C` Finding to Edit / Draft Comment · `e` Edit · `E` next Edit · `a` accept · `X` discard · `t` retry · `/` search · `:` palette · `?` help · `q` quit.
 
 ### Performance budgets
 
