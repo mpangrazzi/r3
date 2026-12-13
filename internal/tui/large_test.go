@@ -119,17 +119,31 @@ func TestLargePRBudgets(t *testing.T) {
 	toBigChange(t, s)
 	code := frames(s, "j", 1000)
 	t.Logf("code scroll: %s (budget %s)", summary(code), frameBudget)
-	expect(t, s.Frame(), []string{"x += 11999"}, nil)
+	expect(t, s.Frame(), []string{"  994 ▌+     x += 11960", "▶    1032 ▌+     x += 11998"}, nil)
 
 	for name, fs := range map[string][]time.Duration{"tree": tree, "code": code} {
 		if worst := slices.Max(fs); worst > frameBudget {
 			t.Errorf("slowest %s frame %s is over the %s budget", name, worst, frameBudget)
 		}
 	}
+	if heap := heapMiB(s); heap > heapCeiling {
+		t.Errorf("heap in use after scrolling is %d MiB, over the %d MiB ceiling", heap, heapCeiling)
+	} else {
+		t.Logf("heap in use after scrolling: %d MiB (ceiling %d MiB)", heap, heapCeiling)
+	}
+}
+
+// heapCeiling bounds the live heap with the fixture open and scrolled: the
+// Review model plus what was highlighted, never the whole PR highlighted.
+const heapCeiling = 64
+
+// heapMiB is the live heap while s is still open.
+func heapMiB(s *apptest.Screen) uint64 {
 	runtime.GC()
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
-	t.Logf("heap in use after scrolling: %d MiB", ms.HeapInuse>>20)
+	runtime.KeepAlive(s)
+	return ms.HeapInuse >> 20
 }
 
 func BenchmarkFirstPaint(b *testing.B) {
@@ -152,6 +166,7 @@ func BenchmarkScrollCode(b *testing.B) {
 	for b.Loop() {
 		frames(s, "j", 1)
 	}
+	b.ReportMetric(float64(heapMiB(s)), "heap-MiB")
 }
 
 func median(ds []time.Duration) time.Duration {

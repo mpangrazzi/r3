@@ -354,7 +354,11 @@ func (m *Model) render() string {
 	default:
 		rs := m.rows()
 		cr := m.cursorRow(rs)
-		for i, r := range rs {
+		// Only the rows in view are built: the pane keeps the cursor on its last row.
+		h := max(0, bodyH-2)
+		first := max(0, cr-h+1)
+		for i, r := range rs[first:min(len(rs), first+h)] {
+			i += first
 			t := m.review.Themes[r.theme]
 			var label string
 			if r.change < 0 {
@@ -369,12 +373,15 @@ func (m *Model) render() string {
 			}
 			left = append(left, cursor(i == cr && m.nav.focus != inCode, label))
 		}
-		left = window(left, cr, bodyH-2)
 		if m.nav.focus == onTheme {
 			right = m.themeOverview(m.review.Themes[m.nav.theme])
 		} else {
 			c := m.change()
-			m.vis = [2]int{0, bodyH}
+			top := 0
+			if m.nav.focus == inCode {
+				top = m.posOf(c.ID).top
+			}
+			m.vis = [2]int{top, top + bodyH}
 			v := m.codeRows(c)
 			if m.nav.focus == inCode {
 				p := m.posOf(c.ID)
@@ -489,19 +496,24 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 		return fmt.Sprintf("%4d", n)
 	}
 	for i, l := range c.Lines {
-		nums := dim.Render(num(l.Old) + " " + num(l.New))
-		if m.rv.phase == selecting && i >= lo && i <= hi {
-			nums = accent.Render(num(l.Old) + " " + num(l.New)) // inside the visual selection
-		}
 		rowOf = append(rowOf, len(out))
-		code := m.highlightLine(c.File, l)
-		switch l.Kind {
-		case '+':
-			out = append(out, nums+addSty.Render(" ▌+ ")+code)
-		case '-':
-			out = append(out, nums+delSty.Render(" ▌- ")+code)
-		default:
-			out = append(out, nums+"    "+code)
+		// Only rows in the visible window are built; the others are never shown.
+		if len(out) < m.vis[0] || len(out) > m.vis[1] {
+			out = append(out, "")
+		} else {
+			nums := dim.Render(num(l.Old) + " " + num(l.New))
+			if m.rv.phase == selecting && i >= lo && i <= hi {
+				nums = accent.Render(num(l.Old) + " " + num(l.New)) // inside the visual selection
+			}
+			code := m.highlightLine(c.File, l)
+			switch l.Kind {
+			case '+':
+				out = append(out, nums+addSty.Render(" ▌+ ")+code)
+			case '-':
+				out = append(out, nums+delSty.Render(" ▌- ")+code)
+			default:
+				out = append(out, nums+"    "+code)
+			}
 		}
 		out, owner = m.threadRows(out, owner, pl.at[i])
 		rows, ks := m.draftRows(c, i)
