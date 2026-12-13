@@ -114,25 +114,45 @@ func TestLargePRBudgets(t *testing.T) {
 	start := time.Now()
 	s.Settle()
 	t.Logf("symbols parsed in %s after first paint (no budget; off the UI loop)", time.Since(start).Round(time.Millisecond))
-	tree := frames(s, "j", 400)
-	t.Logf("tree scroll: %s (budget %s)", summary(tree), frameBudget)
 
-	s.Keys("h", "h")
-	toBigChange(t, s)
-	code := frames(s, "j", 1000)
-	t.Logf("code scroll: %s (budget %s)", summary(code), frameBudget)
-	expect(t, s.Frame(), []string{"  994 ▌+     x += 11960", "▶    1032 ▌+     x += 11998"}, nil)
-
-	for name, fs := range map[string][]time.Duration{"tree": tree, "code": code} {
-		if worst := slices.Max(fs); worst > frameBudget {
-			t.Errorf("slowest %s frame %s is over the %s budget", name, worst, frameBudget)
+	// A frame over budget fails only if it recurs in each of three fresh
+	// opens, so that a stall from another process on the machine does not
+	// fail the test, while a slow frame r3 causes every time still does.
+	for pass := 1; ; pass++ {
+		over := scrollPass(t, s)
+		if over == "" {
+			break
 		}
+		if pass == 3 {
+			t.Error(over)
+			break
+		}
+		t.Logf("pass %d: %s; retrying in a fresh open", pass, over)
+		s = h.Open("1", 160, 45)
 	}
 	if heap := heapMiB(s); heap > heapCeiling {
 		t.Errorf("heap in use after scrolling is %d MiB, over the %d MiB ceiling", heap, heapCeiling)
 	} else {
 		t.Logf("heap in use after scrolling: %d MiB (ceiling %d MiB)", heap, heapCeiling)
 	}
+}
+
+// scrollPass scrolls the tree from the top, then the code pane of the big
+// Change, and names the slowest frame if it was over budget.
+func scrollPass(t *testing.T, s *apptest.Screen) (over string) {
+	tree := frames(s, "j", 400)
+	t.Logf("tree scroll: %s (budget %s)", summary(tree), frameBudget)
+	s.Keys("h", "h")
+	toBigChange(t, s)
+	code := frames(s, "j", 1000)
+	t.Logf("code scroll: %s (budget %s)", summary(code), frameBudget)
+	expect(t, s.Frame(), []string{"  994 ▌+     x += 11960", "▶    1032 ▌+     x += 11998"}, nil)
+	for name, fs := range map[string][]time.Duration{"tree": tree, "code": code} {
+		if worst := slices.Max(fs); worst > frameBudget {
+			return fmt.Sprintf("slowest %s frame %s is over the %s budget", name, worst, frameBudget)
+		}
+	}
+	return ""
 }
 
 // heapCeiling bounds the live heap with the fixture open and scrolled: the
