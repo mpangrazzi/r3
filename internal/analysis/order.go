@@ -104,21 +104,40 @@ func CompareRank(a, b Rank) int {
 	return 0
 }
 
-// riskRules is the table: a path segment glob or a symbol substring (any case)
-// → label. The first match wins.
-var riskRules = []struct{ label, glob, symbol string }{
-	{"auth", "auth*", "auth"},
-	{"auth", "oauth*", ""},
-	{"permissions", "*permission*", "permission"},
-	{"crypto", "*crypto*", "crypt"},
-	{"secrets", "*secret*", "secret"},
-	{"secrets", "", "password"},
-	{"secrets", "", "token"},
-	{"migration", "migration*", "migrat"},
-	{"sql", "*.sql", "sql"},
-	{"concurrency", "", "mutex"},
-	{"concurrency", "", "atomic"},
-	{"concurrency", "", "semaphore"},
+// riskRules is the table: a path segment glob, a symbol substring (any case)
+// or a substring of an added line → label. The first match wins. Content
+// is matched with substrings, not regexps, to keep a 50k-line PR's first
+// paint in budget.
+var riskRules = []struct {
+	label, glob, symbol string
+	content             []string
+}{
+	{label: "auth", glob: "auth*", symbol: "auth"},
+	{label: "auth", glob: "oauth*"},
+	{label: "permissions", glob: "*permission*", symbol: "permission"},
+	{label: "crypto", glob: "*crypto*", symbol: "crypt"},
+	{label: "secrets", glob: "*secret*", symbol: "secret"},
+	{label: "secrets", symbol: "password"},
+	{label: "secrets", symbol: "token"},
+	{label: "migration", glob: "migration*", symbol: "migrat"},
+	{label: "sql", glob: "*.sql", symbol: "sql"},
+	{label: "concurrency", symbol: "mutex"},
+	{label: "concurrency", symbol: "atomic"},
+	{label: "concurrency", symbol: "semaphore"},
+	{label: "concurrency", content: []string{".Lock()", ".RLock()", "sync.", "go func", "make(chan", " chan ", "<-chan", "chan<-", "threading."}},
+	{label: "sql", content: quoted("SELECT ", "INSERT INTO", "UPDATE ", "DELETE FROM")},
+	{label: "exec", content: []string{"exec.Command", "os/exec", "subprocess.", "child_process"}},
+	{label: "crypto", content: []string{"crypto/"}},
+}
+
+// quoted is each word at the start of a string literal.
+func quoted(words ...string) (out []string) {
+	for _, w := range words {
+		for _, q := range []string{`"`, "'", "`"} {
+			out = append(out, q+w)
+		}
+	}
+	return
 }
 
 func riskOf(c *Change) string {
@@ -126,7 +145,10 @@ func riskOf(c *Change) string {
 	sym := strings.ToLower(c.Symbol)
 	for _, r := range riskRules {
 		if r.glob != "" && slices.ContainsFunc(segs, func(s string) bool { ok, _ := path.Match(r.glob, s); return ok }) ||
-			r.symbol != "" && strings.Contains(sym, r.symbol) {
+			r.symbol != "" && strings.Contains(sym, r.symbol) ||
+			len(r.content) > 0 && slices.ContainsFunc(c.Lines, func(l Line) bool {
+				return l.Kind == '+' && slices.ContainsFunc(r.content, func(s string) bool { return strings.Contains(l.Text, s) })
+			}) {
 			return r.label
 		}
 	}
