@@ -28,6 +28,8 @@ type Worktree struct {
 	Path string
 	// Base is the merge-base of the PR's base branch and Head.
 	Base, Head string
+	// Note tells the Reviewer what Checkout did beyond the ordinary, if anything.
+	Note string
 }
 
 // Check fails with the exact fix command when git is missing.
@@ -61,14 +63,24 @@ func Find(dir string) (*Repo, error) {
 	return &Repo{Dir: top, Owner: m[1], Name: m[2]}, nil
 }
 
+// maxDeepen caps one `git fetch --deepen` step; past it the Reviewer unshallows by hand.
+const maxDeepen = 3200
+
 // Checkout fetches PR number's head and its base branch into refs/r3/, then
 // checks the head out, detached, in the PR's cached worktree, creating it on
 // first use and reusing it after.
 func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
 	ns := fmt.Sprintf("refs/r3/pull/%d/", number)
-	if _, err := git(r.Dir, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin",
+	refspecs := []string{
 		fmt.Sprintf("+refs/pull/%d/head:%shead", number, ns),
-		"+refs/heads/"+baseRef+":"+ns+"base"); err != nil {
+		"+refs/heads/" + baseRef + ":" + ns + "base",
+	}
+	fetch := func(extra ...string) error {
+		args := append([]string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head"}, extra...)
+		_, err := git(r.Dir, append(append(args, "origin"), refspecs...)...)
+		return err
+	}
+	if err := fetch(); err != nil {
 		return Worktree{}, err
 	}
 	head, err := git(r.Dir, "rev-parse", ns+"head")
@@ -76,8 +88,22 @@ func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
 		return Worktree{}, err
 	}
 	base, err := git(r.Dir, "merge-base", ns+"base", head)
+	var note string
 	if err != nil {
-		return Worktree{}, err
+		if shallow, _ := git(r.Dir, "rev-parse", "--is-shallow-repository"); shallow != "true" {
+			return Worktree{}, err
+		}
+		// A shallow clone may lack the history joining base and head: deepen in doubling steps.
+		for step := 50; err != nil && step <= maxDeepen; step *= 2 {
+			if ferr := fetch(fmt.Sprintf("--deepen=%d", step)); ferr != nil {
+				return Worktree{}, ferr
+			}
+			note = fmt.Sprintf("shallow clone: deepened history by %d commits to find the merge-base", step)
+			base, err = git(r.Dir, "merge-base", ns+"base", head)
+		}
+		if err != nil {
+			return Worktree{}, fmt.Errorf("no merge-base after deepening this shallow clone by %d commits. Fix: git fetch --unshallow", maxDeepen)
+		}
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
@@ -86,13 +112,13 @@ func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
 	path := filepath.Join(cache, "r3", "worktrees", r.Owner, r.Name, strconv.Itoa(number))
 	if _, err := os.Stat(path); err == nil {
 		_, err = git(path, "checkout", "--quiet", "--detach", head)
-		return Worktree{Path: path, Base: base, Head: head}, err
+		return Worktree{Path: path, Base: base, Head: head, Note: note}, err
 	}
 	if _, err := git(r.Dir, "worktree", "prune"); err != nil {
 		return Worktree{}, err
 	}
 	_, err = git(r.Dir, "worktree", "add", "--quiet", "--detach", path, head)
-	return Worktree{Path: path, Base: base, Head: head}, err
+	return Worktree{Path: path, Base: base, Head: head, Note: note}, err
 }
 
 // Diff is the PR's diff in git's patch format, base to head.

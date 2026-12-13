@@ -182,6 +182,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.w, m.h = msg.Width, msg.Height
 	case loadedMsg:
 		m.review, m.err, m.wt, m.parsing = msg.review, msg.err, msg.wt, msg.symbols != nil
+		m.note = msg.wt.Note
 		return m, msg.symbols
 	case symbolsMsg:
 		return m, m.symbolsLoaded(msg)

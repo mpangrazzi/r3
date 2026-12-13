@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] App-seam test: a shallow clone of the fixture origin opens the PR, and the recorded git calls show a bounded deepen, not a full unshallow.
 - [ ] A non-shallow clone makes no extra fetch.

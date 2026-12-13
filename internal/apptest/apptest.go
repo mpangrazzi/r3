@@ -119,7 +119,9 @@ func New(t testing.TB, pr PR) *Harness {
 	for _, tool := range []string{"gh", "claude"} {
 		must(t, os.Symlink(fakeBin, filepath.Join(h.fakes, tool)))
 	}
-	must(t, os.Symlink(realGit, filepath.Join(h.tools, "git")))
+	// git is real, behind a wrapper that records r3's calls (see GitCalls).
+	must(t, os.WriteFile(filepath.Join(h.tools, "git"), []byte(
+		"#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$R3_FAKE_DIR/git.calls\"\nexec "+realGit+" \"$@\"\n"), 0o755))
 
 	t.Setenv("HOME", h.Home)
 	t.Setenv("XDG_CACHE_HOME", "")
@@ -193,6 +195,31 @@ func (h *Harness) Reply(tool string, r Reply) {
 	b, err := json.Marshal(append([]Reply{r}, rs...))
 	must(h.t, err)
 	must(h.t, os.WriteFile(path, b, 0o644))
+}
+
+// GitCalls returns r3's git invocations so far, each as its space-joined args.
+func (h *Harness) GitCalls() []string {
+	h.t.Helper()
+	b, err := os.ReadFile(filepath.Join(h.fakes, "git.calls"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	must(h.t, err)
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+// Shallow advances the origin's main by a commit, then replaces the Clone
+// with a depth-1 clone, so the PR's base is cut off from its history.
+// (file:// because git ignores --depth for plain local paths.)
+func (h *Harness) Shallow() {
+	h.t.Helper()
+	h.Git(h.src, "checkout", "-q", "-b", "trunk", "HEAD~1")
+	h.Git(h.src, "commit", "-q", "--allow-empty", "-m", "main moves on")
+	h.Git(h.src, "push", "-q", h.origin, "trunk:main")
+	must(h.t, os.RemoveAll(h.Clone))
+	h.Git(filepath.Dir(h.Clone), "clone", "-q", "--depth", "1", "file://"+h.origin, h.Clone)
+	h.Git(h.Clone, "remote", "set-url", "origin", "https://github.com/"+Owner+"/"+Repo+".git")
+	h.Git(h.Clone, "config", "url.file://"+filepath.Dir(filepath.Dir(h.origin))+"/.insteadOf", "https://github.com/")
 }
 
 // Calls returns every invocation of a fake tool so far, in order.
