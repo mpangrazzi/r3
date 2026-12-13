@@ -2,7 +2,8 @@
 // It is installed under the tool's name. Each run appends its args, stdin and
 // working directory to $R3_FAKE_DIR/<name>.calls and answers with the first
 // canned reply in $R3_FAKE_DIR/<name>.replies whose Args are a prefix of its
-// own args.
+// own args, after writing the reply's Files into its working directory, as
+// an Edit agent would.
 package main
 
 import (
@@ -21,6 +22,7 @@ type reply struct {
 	Stderr string
 	Code   int
 	Delay  time.Duration
+	Files  map[string]string
 }
 
 type call struct {
@@ -55,6 +57,10 @@ func main() {
 	for _, r := range replies {
 		if len(r.Args) <= len(args) && slices.Equal(r.Args, args[:len(r.Args)]) {
 			time.Sleep(r.Delay)
+			for name, content := range r.Files {
+				os.MkdirAll(filepath.Dir(name), 0o755)
+				os.WriteFile(name, []byte(content), 0o644)
+			}
 			fmt.Fprint(os.Stdout, r.Stdout)
 			fmt.Fprint(os.Stderr, r.Stderr)
 			os.Exit(r.Code)

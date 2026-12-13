@@ -78,6 +78,7 @@ type Model struct {
 	pos    map[string]*pos // code-pane cursor per Change ID
 	llm    llmState        // the Goal and Themes overlay: see overview.go
 	ins    insightState    // the Insight drawer: see insight.go
+	ed     editState       // Edits: see edit.go
 }
 
 var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
@@ -167,6 +168,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if cmd, ok := m.viewKey(k); ok {
 			return m, cmd
 		}
+	}
+	if cmd, ok := m.editUpdate(msg); ok {
+		return m, cmd
 	}
 	if cmd, ok := m.insightUpdate(msg); ok {
 		return m, cmd
@@ -363,6 +367,9 @@ func (m *Model) render() string {
 				right = v.rows
 			}
 		}
+		if e := m.editPane(); e != nil {
+			right = e
+		}
 	}
 	if m.ov == helpOverlay || m.ov == paletteOverlay || m.ov == signalsOverlay {
 		return lipgloss.JoinVertical(lipgloss.Left, m.header(), m.goalLine(), m.overlayView(bodyH), m.status())
@@ -378,7 +385,7 @@ func (m *Model) render() string {
 
 func (m *Model) header() string {
 	return ansi.Truncate(bold.Render(fmt.Sprintf(" #%d %s ", m.pr.Number, m.pr.Title))+
-		dim.Render(fmt.Sprintf(" @%s · +%d -%d · %d files", m.pr.Author, m.pr.Additions, m.pr.Deletions, m.pr.Files))+m.headerProgress(), m.w, "…")
+		dim.Render(fmt.Sprintf(" @%s · +%d -%d · %d files", m.pr.Author, m.pr.Additions, m.pr.Deletions, m.pr.Files))+m.headerProgress()+m.editTag(), m.w, "…")
 }
 
 func (m *Model) goalLine() string {
@@ -390,6 +397,9 @@ func (m *Model) goalLine() string {
 }
 
 func (m *Model) status() string {
+	if s := m.editStatus(); s != "" {
+		return s
+	}
 	if s := m.searchStatus(); s != "" {
 		return s
 	}

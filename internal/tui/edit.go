@@ -1,0 +1,481 @@
+package tui
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/mpangrazzi/r3/internal/agent"
+	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/repo"
+)
+
+// editStep is where an Edit is in its life: queued → running → ready, then
+// accepted, discarded or conflict; failed from any of the first three.
+type editStep int
+
+const (
+	queued   editStep = iota // its worktree is being made
+	editing                  // claude is running in it
+	ready                    // its diff waits for the Reviewer
+	accepted                 // applied to the PR worktree
+	discarded
+	conflict // its diff no longer applies to the PR worktree
+	editFailed
+)
+
+var stepNames = [...]string{"queued", "running", "ready", "accepted", "discarded", "conflict", "failed"}
+
+// edit is one Edit. Only queued, running and ready Edits own a worktree
+// (dir); every other step has released it.
+type edit struct {
+	n       int // "Edit n"
+	instr   string
+	sc      agent.Scope
+	step    editStep
+	dir     string
+	diff    string
+	summary string
+	err     error
+	cancel  context.CancelFunc
+}
+
+func (e *edit) live() bool { return e.step != accepted && e.step != discarded }
+
+// editState is the Edit queue, the instruction prompt and the Edit whose
+// diff is in the code pane.
+type editState struct {
+	list []*edit
+	in   input
+	sc   agent.Scope // what the instruction being typed is about
+	from *edit       // the Edit a retry replaces
+	show *edit
+	top  int // first diff row on show
+}
+
+type editAddedMsg struct {
+	e   *edit
+	dir string
+	scr repo.Scratch
+	err error
+}
+
+type editDoneMsg struct {
+	e    *edit
+	res  agent.EditResult
+	diff string
+	err  error
+}
+
+func editKeys() []keyDef {
+	return []keyDef{
+		{"e", "edit", "Edit: instruct the agent to change the line, range (v), Change or Theme", (*Model).startEdit},
+		{"E", "next edit", "show the next Edit's diff in the code pane", (*Model).nextEdit},
+		{"a", "accept edit", "accept the Edit on show: apply it to the PR worktree", (*Model).acceptEdit},
+		{"X", "discard edit", "discard the Edit on show", (*Model).discardEdit},
+		{"t", "retry edit", "retry the Edit on show with a refined instruction", (*Model).retryEdit},
+		{"f", "finding to edit", "turn the selected Finding into an Edit", (*Model).findingEdit},
+		{"C", "finding to comment", "turn the selected Finding into a Draft Comment on its line", (*Model).findingComment},
+	}
+}
+
+// editOff is why Edits cannot run, or "".
+func (m *Model) editOff() string {
+	if s := m.insightOff(); s != "" {
+		return strings.Replace(s, "Insights", "Edits", 1)
+	}
+	if m.wt.Path == "" {
+		return "the PR worktree is not ready yet"
+	}
+	return ""
+}
+
+func (m *Model) startEdit() tea.Cmd {
+	if s := m.editOff(); s != "" {
+		m.note = s
+		return nil
+	}
+	m.ed.sc, m.ed.from, m.ed.in = m.editScope(), nil, input{on: true}
+	if m.rv.phase == selecting {
+		m.rv.phase = reading
+	}
+	return nil
+}
+
+// editScope is what e is about: the cursor line or v range in the code
+// pane, else the Change, else the Theme.
+func (m *Model) editScope() agent.Scope {
+	t := m.review.Themes[m.nav.theme]
+	if m.nav.focus == onTheme {
+		s := agent.Scope{Kind: agent.ThemeScope, Label: "Theme: " + t.Title}
+		for _, id := range t.ChangeIDs {
+			s.Changes = append(s.Changes, m.review.Changes[id])
+		}
+		return s
+	}
+	c := m.change()
+	s := agent.Scope{Kind: agent.ChangeScope, Label: "Change: " + c.Symbol, Changes: []*analysis.Change{c}}
+	lo, hi := -1, -1
+	if m.nav.focus == inCode {
+		lo = m.cursorAt().line
+		hi = lo
+		if m.rv.phase == selecting {
+			lo, hi = m.selection()
+		}
+	}
+	if lo < 0 {
+		return s
+	}
+	_, a := lineSide(c.Lines[lo])
+	_, b := lineSide(c.Lines[hi])
+	where := fmt.Sprintf("line %d", a)
+	if a != b {
+		where = fmt.Sprintf("lines %d-%d", a, b)
+	}
+	s.Label = fmt.Sprintf("%s of %s in %s", where, c.File, c.Symbol)
+	return s
+}
+
+// queueEdit adds an Edit and starts making its worktree.
+func (m *Model) queueEdit(instr string, sc agent.Scope) tea.Cmd {
+	e := &edit{n: len(m.ed.list) + 1, instr: instr, sc: sc}
+	m.ed.list, m.ed.show = append(m.ed.list, e), nil
+	dir, err := m.repo.ScratchDir(m.pr.Number)
+	if err != nil {
+		m.fail(e, err)
+		return nil
+	}
+	e.dir = dir
+	var patches []string
+	for _, x := range m.ed.list {
+		if x.step == accepted {
+			patches = append(patches, x.diff)
+		}
+	}
+	r, wt := m.repo, m.wt
+	return func() tea.Msg {
+		scr, err := r.AddScratch(dir, wt, patches)
+		return editAddedMsg{e, dir, scr, err}
+	}
+}
+
+// editUpdate is Update's hook: Edit progress, the instruction prompt, and
+// scrolling or closing the Edit on show.
+func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
+	switch msg := msg.(type) {
+	case editAddedMsg:
+		e := msg.e
+		if e.step != queued { // discarded meanwhile
+			m.repo.RemoveScratch(msg.dir)
+			return nil, true
+		}
+		if msg.err != nil {
+			m.fail(e, msg.err)
+			return nil, true
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		e.step, e.cancel = editing, cancel
+		job := agent.EditJob(e.instr, e.sc, agent.Context{
+			Repo: m.repo.Owner + "/" + m.repo.Name, Title: m.pr.Title, Body: m.pr.Body,
+			Dir: msg.scr.Path, Model: cmp.Or(m.llm.opts.Model, os.Getenv("R3_MODEL"), "sonnet"),
+		})
+		r, scr := m.repo, msg.scr
+		return func() tea.Msg {
+			var res agent.EditResult
+			err := agent.Run(ctx, job, &res)
+			diff := ""
+			if err == nil {
+				diff, err = r.ScratchDiff(scr)
+			}
+			return editDoneMsg{e, res, diff, err}
+		}, true
+	case editDoneMsg:
+		e := msg.e
+		switch {
+		case e.step != editing: // discarded meanwhile, worktree and all
+		case msg.err != nil:
+			m.fail(e, msg.err)
+		case strings.TrimSpace(msg.diff) == "":
+			m.fail(e, errors.New("the agent changed nothing"))
+		default:
+			e.step, e.diff, e.summary = ready, msg.diff, msg.res.Summary
+			m.note = fmt.Sprintf("Edit %d ready · E to review", e.n)
+		}
+		return nil, true
+	case tea.PasteMsg:
+		if m.ed.in.on {
+			m.ed.in.text += msg.Content
+			return nil, true
+		}
+	case tea.KeyPressMsg:
+		if msg.String() == "ctrl+c" {
+			return nil, false
+		}
+		if m.ed.in.on {
+			submit, cancel := m.ed.in.key(msg)
+			switch {
+			case cancel:
+				m.ed.in = input{}
+			case submit:
+				if f := m.ed.from; f != nil && f.live() {
+					f.step = discarded
+					m.release(f)
+				}
+				instr := strings.TrimSpace(m.ed.in.text)
+				m.ed.in = input{}
+				return m.queueEdit(instr, m.ed.sc), true
+			}
+			return nil, true
+		}
+		if m.ed.show == nil {
+			return nil, false
+		}
+		switch msg.String() {
+		case "j", "down":
+			m.ed.top++
+		case "k", "up":
+			m.ed.top = max(0, m.ed.top-1)
+		case "esc":
+			m.ed.show = nil
+		default:
+			return nil, false
+		}
+		return nil, true
+	}
+	return nil, false
+}
+
+func (m *Model) fail(e *edit, err error) {
+	if errors.Is(err, agent.ErrNoClaude) {
+		err = errors.New("claude is not installed")
+	}
+	e.step, e.err = editFailed, err
+	m.release(e)
+	m.note = fmt.Sprintf("Edit %d failed: %v", e.n, err)
+}
+
+// release stops e's run and removes its worktree.
+func (m *Model) release(e *edit) {
+	if e.cancel != nil {
+		e.cancel()
+	}
+	if err := m.repo.RemoveScratch(e.dir); err != nil {
+		m.note = "removing an Edit worktree: " + err.Error()
+	}
+	e.dir = ""
+}
+
+// stopEdits releases every Edit; Close calls it when r3 exits or opens
+// another PR.
+func (m *Model) stopEdits() {
+	for _, e := range m.ed.list {
+		if e.dir != "" {
+			e.step = discarded
+			m.release(e)
+		}
+	}
+	m.ed = editState{}
+}
+
+// nextEdit shows the next live Edit after the one on show.
+func (m *Model) nextEdit() tea.Cmd {
+	at := -1
+	for i, e := range m.ed.list {
+		if e == m.ed.show {
+			at = i
+		}
+	}
+	for i := 1; i <= len(m.ed.list); i++ {
+		if e := m.ed.list[(at+i)%len(m.ed.list)]; e.live() {
+			m.ed.show, m.ed.top = e, 0
+			return nil
+		}
+	}
+	m.note = "No Edits: e on a line, a Change or a Theme makes one"
+	return nil
+}
+
+// onShow is the Edit on show if it is in one of steps.
+func (m *Model) onShow(steps ...editStep) *edit {
+	e := m.ed.show
+	for _, s := range steps {
+		if e != nil && e.step == s {
+			return e
+		}
+	}
+	m.note = "No such Edit on show: E shows the next one"
+	return nil
+}
+
+func (m *Model) acceptEdit() tea.Cmd {
+	e := m.onShow(ready)
+	if e == nil {
+		return nil
+	}
+	switch err := m.repo.Apply(m.wt, e.diff); {
+	case errors.Is(err, repo.ErrConflict):
+		e.step = conflict
+		m.note = fmt.Sprintf("Edit %d conflicts with what the PR worktree holds now: t re-runs it", e.n)
+	case err != nil:
+		m.note = err.Error()
+		return nil
+	default:
+		e.step, m.ed.show = accepted, nil
+		m.note = fmt.Sprintf("Edit %d accepted into the PR worktree", e.n)
+	}
+	m.release(e)
+	return nil
+}
+
+func (m *Model) discardEdit() tea.Cmd {
+	if e := m.onShow(queued, editing, ready, conflict, editFailed); e != nil {
+		e.step, m.ed.show = discarded, nil
+		m.release(e)
+	}
+	return nil
+}
+
+func (m *Model) retryEdit() tea.Cmd {
+	if e := m.onShow(queued, editing, ready, conflict, editFailed); e != nil {
+		m.ed.sc, m.ed.from, m.ed.in = e.sc, e, input{on: true, text: e.instr}
+	}
+	return nil
+}
+
+// selectedFinding is the Finding selected in the open drawer.
+func (m *Model) selectedFinding() (agent.Scope, agent.Finding, bool) {
+	if m.review != nil && len(m.review.Themes) > 0 && m.ins.open {
+		sc := m.scope()
+		if _, fs := m.shown(sc); len(fs) > 0 {
+			return sc, fs[clamp(m.ins.sel, 0, len(fs)-1)], true
+		}
+	}
+	m.note = "No Finding selected: space opens the Insight drawer"
+	return agent.Scope{}, agent.Finding{}, false
+}
+
+func (m *Model) findingEdit() tea.Cmd {
+	sc, f, ok := m.selectedFinding()
+	if !ok {
+		return nil
+	}
+	if s := m.editOff(); s != "" {
+		m.note = s
+		return nil
+	}
+	es := agent.Scope{Kind: agent.ChangeScope, Label: fmt.Sprintf("Finding at %s:%d", f.File, f.Line)}
+	for _, c := range sc.Changes {
+		if c.File == f.File {
+			es.Changes = append(es.Changes, c)
+		}
+	}
+	m.ed.sc, m.ed.from, m.ed.in = es, nil, input{on: true, text: f.Text}
+	return nil
+}
+
+// findingComment opens a Draft Comment on the Finding's line, its text
+// prefilled. GitHub only takes comments on lines of the diff.
+func (m *Model) findingComment() tea.Cmd {
+	sc, f, ok := m.selectedFinding()
+	if !ok {
+		return nil
+	}
+	m.jumpFinding(sc, f)
+	at := -1
+	if m.nav.focus == inCode {
+		at = m.cursorAt().line
+	}
+	if at < 0 || m.change().Lines[at].New != f.Line {
+		m.note = fmt.Sprintf("%s:%d is not a line of the diff, so it cannot take a comment", f.File, f.Line)
+		return nil
+	}
+	t, _ := m.targetFor(at, at)
+	m.rv.target, m.rv.edit, m.rv.in, m.rv.phase, m.rv.err = t, -1, input{on: true, text: f.Text}, composing, nil
+	return nil
+}
+
+// editTag is the header's Edit queue indicator.
+func (m *Model) editTag() string {
+	n := map[string]int{}
+	for _, e := range m.ed.list {
+		switch e.step {
+		case queued, editing:
+			n["running"]++
+		case ready:
+			n["ready"]++
+		case conflict:
+			n["in conflict"]++
+		}
+	}
+	var parts []string
+	for _, k := range []string{"running", "ready", "in conflict"} {
+		if n[k] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s %s", n[k], plural(n[k], "Edit"), k))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return warn.Render(" · " + strings.Join(parts, ", ") + " (E)")
+}
+
+func plural(n int, s string) string {
+	if n == 1 {
+		return s
+	}
+	return s + "s"
+}
+
+// editStatus is the status line while an instruction is being typed.
+func (m *Model) editStatus() string {
+	if !m.ed.in.on {
+		return ""
+	}
+	return ansi.Truncate(" Edit "+m.ed.sc.Label+" "+m.ed.in.view()+dim.Render(" · enter run · esc cancel"), m.w, "…")
+}
+
+// editPane is the code pane while an Edit is on show, else nil.
+func (m *Model) editPane() []string {
+	e := m.ed.show
+	if e == nil {
+		return nil
+	}
+	head := []string{bold.Render(fmt.Sprintf("Edit %d", e.n)) + dim.Render(" · "+stepNames[e.step]+" · ") + e.instr, dim.Render(e.sc.Label)}
+	switch e.step {
+	case queued, editing:
+		head = append(head, dim.Render("running… · X cancel · esc back"))
+	case ready:
+		if e.summary != "" {
+			head = append(head, e.summary)
+		}
+		head = append(head, dim.Render("a accept · X discard · t retry · E next · j/k scroll · esc back"))
+	case conflict:
+		head = append(head, warn.Render("conflict: it no longer applies to the PR worktree")+dim.Render(" · t re-run · X discard · esc back"))
+	case editFailed:
+		head = append(head, warn.Render("failed: "+e.err.Error())+dim.Render(" · t retry · X discard · esc back"))
+	}
+	head = append(head, "")
+	rows := strings.Split(strings.TrimRight(e.diff, "\n"), "\n")
+	m.ed.top = clamp(m.ed.top, 0, max(0, len(rows)-1))
+	for _, l := range rows[m.ed.top:] {
+		l = strings.ReplaceAll(l, "\t", "    ")
+		switch {
+		case strings.HasPrefix(l, "+++"), strings.HasPrefix(l, "---"), strings.HasPrefix(l, "diff "), strings.HasPrefix(l, "index "):
+			l = dim.Render(l)
+		case strings.HasPrefix(l, "+"):
+			l = addSty.Render(l)
+		case strings.HasPrefix(l, "-"):
+			l = delSty.Render(l)
+		case strings.HasPrefix(l, "@@"):
+			l = accent.Render(l)
+		}
+		head = append(head, l)
+	}
+	return head
+}

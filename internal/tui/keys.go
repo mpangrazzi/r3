@@ -54,7 +54,7 @@ func keyTable() []keyDef {
 		}},
 		{"", "signals", "explain this Change's Signals (palette)", func(m *Model) tea.Cmd { m.openSignals(); return nil }},
 		{"q", "quit", "quit (back to the inbox when opened from it)", nil},
-	}, insightKeys()...)
+	}, append(insightKeys(), editKeys()...)...)
 }
 
 // search is the state of `/`: while typing (ov == searchOverlay) and after
