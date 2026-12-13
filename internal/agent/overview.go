@@ -111,8 +111,8 @@ func entry(c *analysis.Change) string {
 	return b.String()
 }
 
-// Apply overlays g on r as a partition of r's Changes: unknown and Noise IDs
-// are dropped, a repeated ID stays in its first Theme, Changes g left out join
+// Apply overlays g on r as a partition of r's Changes: each ID is the first
+// word of its entry, unknown and Noise IDs are dropped, a repeated ID stays in its first Theme, Changes g left out join
 // the Theme holding most of their directory siblings (else "Other"), and r's
 // Noise Themes come last. Themes keep g's order; Changes within each are in
 // rank order. r is not modified.
@@ -132,7 +132,13 @@ func (g OverviewResult) Apply(r *analysis.Review) *analysis.Review {
 	siblings := map[string]map[int]int{} // directory -> index into themes -> Changes there
 	for _, gt := range g.Themes {
 		t := analysis.Theme{Title: gt.Title, Why: gt.Why}
-		for _, id := range gt.ChangeIDs {
+		for _, raw := range gt.ChangeIDs {
+			// A model may echo more than the ID ("<ID> <Symbol>"): the ID is the first word.
+			f := strings.Fields(raw)
+			if len(f) == 0 {
+				continue
+			}
+			id := f[0]
 			if c := r.Changes[id]; c != nil && !placed[id] {
 				placed[id] = true
 				t.ChangeIDs = append(t.ChangeIDs, id)

@@ -1,0 +1,27 @@
+{
+  "goal": "Update the table example to use the new lipgloss-rendered table bubble, with dependencies temporarily pinned to a validation branch.",
+  "themes": [
+    {
+      "title": "Table example migrated to new API",
+      "why": "main() drops explicit columns/height and sets headers/rows differently, so it's worth checking it matches the new table bubble API.",
+      "change_ids": [
+        "e58159146cd62b8a main"
+      ]
+    },
+    {
+      "title": "Window-size-driven height and bare render",
+      "why": "Update now resizes the table to the full window height, and View drops baseStyle. Check that the height ignores any header or padding and that the border is gone intentionally.",
+      "change_ids": [
+        "5347058c06c052ed model.Update",
+        "dd3b272d7ec6a6c9 model.View"
+      ]
+    },
+    {
+      "title": "Temporary lipgloss pin in go.mod",
+      "why": "This points at a pre-release lipgloss pseudo-version and the PR says it must be removed before merging, so it shouldn't land as is.",
+      "change_ids": [
+        "8c4b220d454b4ad5 go.mod:9 require ("
+      ]
+    }
+  ]
+}

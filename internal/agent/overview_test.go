@@ -1,7 +1,9 @@
 package agent_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -98,5 +100,37 @@ func TestApplyPutsUnplacedChangesWithTheirDirectorySiblings(t *testing.T) {
 	}
 	if !slices.Equal(got["Other"], []string{"z1"}) {
 		t.Errorf("only the Change with no placed sibling is Other: %v", got)
+	}
+}
+
+// The real model echoed the digest's heading: "<ID> <Symbol>" (PR 1168).
+func TestApplyKeepsThemesWhenTheModelEchoesIDsWithTheirSymbol(t *testing.T) {
+	b, err := os.ReadFile("testdata/overview-1168.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var g agent.OverviewResult
+	if err := json.Unmarshal(b, &g); err != nil {
+		t.Fatal(err)
+	}
+	r := &analysis.Review{Changes: map[string]*analysis.Change{}}
+	th := analysis.Theme{Title: "examples/table"}
+	for id, file := range map[string]string{"e58159146cd62b8a": "examples/table/main.go", "5347058c06c052ed": "examples/table/main.go", "dd3b272d7ec6a6c9": "examples/table/main.go", "8c4b220d454b4ad5": "go.mod"} {
+		r.Changes[id] = &analysis.Change{ID: id, File: file, Kind: "modified"}
+		th.ChangeIDs = append(th.ChangeIDs, id)
+	}
+	r.Themes = []analysis.Theme{th}
+
+	var got []string
+	for _, t := range g.Apply(r).Themes {
+		got = append(got, fmt.Sprintf("%s %v", t.Title, t.ChangeIDs))
+	}
+	want := []string{
+		"Table example migrated to new API [e58159146cd62b8a]",
+		"Window-size-driven height and bare render [5347058c06c052ed dd3b272d7ec6a6c9]",
+		"Temporary lipgloss pin in go.mod [8c4b220d454b4ad5]",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("Themes:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
