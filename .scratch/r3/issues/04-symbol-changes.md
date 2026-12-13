@@ -4,10 +4,10 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Analysis-seam tables: for each supported language, a fixture diff produces the expected symbol Changes, including a hunk spanning two functions (two Changes) and a top-level edit (hunk fallback).
-- [ ] A Change ID is unchanged when the same edit is moved down by 50 lines, and changes when one character of the edit changes.
-- [ ] The code pane highlights the changed words within modified lines.
-- [ ] Every tree-sitter object is closed (no leaks under a parse-loop test).
-- [ ] The tree is navigable before parsing finishes on a 200-file fixture (App seam).
+- [x] Analysis-seam tables: for each supported language, a fixture diff produces the expected symbol Changes, including a hunk spanning two functions (two Changes) and a top-level edit (hunk fallback).
+- [x] A Change ID is unchanged when the same edit is moved down by 50 lines, and changes when one character of the edit changes.
+- [x] The code pane highlights the changed words within modified lines.
+- [x] Every tree-sitter object is closed (no leaks under a parse-loop test).
+- [x] The tree is navigable before parsing finishes on a 200-file fixture (App seam).

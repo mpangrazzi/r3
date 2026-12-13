@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Analysis-seam tables per language and metric, using cases from the reference tools' own test data where possible (gocyclo, gocognit or Sonar examples, funlen, revive, ruff C901, pylint, eslint, sonarjs), with expected values matching those tools.
 - [ ] Quirks reproduced and tested: gocyclo counts `&&`/`||` but ruff C901 does not; funlen excludes signature and brace lines while eslint includes them; pylint does not treat `with` as nesting; revive does not count unnamed params.

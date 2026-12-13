@@ -1,0 +1,299 @@
+// Package repo owns git: the Reviewer's clone, PR heads fetched from
+// pull/N/head, the cached worktree each PR is reviewed in, and its diff.
+// It never touches the clone's own working tree or current branch.
+package repo
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/proc"
+	"github.com/mpangrazzi/r3/internal/store"
+)
+
+// Repo is a local clone of a GitHub repository.
+type Repo struct {
+	Dir         string
+	Owner, Name string
+}
+
+// Worktree is a PR checked out at its head in r3's cache.
+type Worktree struct {
+	Path string
+	// Base is the merge-base of the PR's base branch and Head.
+	Base, Head string
+	// Note tells the Reviewer what Checkout did beyond the ordinary, if anything.
+	Note string
+}
+
+// Check fails with the exact fix command when git is missing.
+func Check() error {
+	if _, err := exec.LookPath("git"); err != nil {
+		fix := "see https://git-scm.com/downloads"
+		if runtime.GOOS == "darwin" {
+			fix = "xcode-select --install"
+		}
+		return fmt.Errorf("git is not installed. Fix: %s", fix)
+	}
+	return nil
+}
+
+var originRe = regexp.MustCompile(`github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$`)
+
+// Find returns the clone containing dir and the GitHub repo its origin names.
+func Find(dir string) (*Repo, error) {
+	// Both are on the way to the first paint: run them at once.
+	var url string
+	var urlErr error
+	done := make(chan struct{})
+	go func() {
+		url, urlErr = git(dir, "config", "--get", "remote.origin.url")
+		close(done)
+	}()
+	top, err := git(dir, "rev-parse", "--show-toplevel")
+	<-done
+	if err != nil {
+		return nil, errors.New("not inside a git clone. Run r3 from a clone of the PR's repository")
+	}
+	if urlErr != nil {
+		return nil, errors.New("this clone has no origin remote")
+	}
+	m := originRe.FindStringSubmatch(url)
+	if m == nil {
+		return nil, fmt.Errorf("origin %s is not a GitHub repository", url)
+	}
+	return &Repo{Dir: top, Owner: m[1], Name: m[2]}, nil
+}
+
+// maxDeepen caps one `git fetch --deepen` step; past it the Reviewer unshallows by hand.
+const maxDeepen = 3200
+
+// Checkout fetches PR number's head and its base branch into refs/r3/, then
+// checks the head out, detached, in the PR's cached worktree, creating it on
+// first use and reusing it after.
+func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
+	ns := fmt.Sprintf("refs/r3/pull/%d/", number)
+	refspecs := []string{
+		fmt.Sprintf("+refs/pull/%d/head:%shead", number, ns),
+		"+refs/heads/" + baseRef + ":" + ns + "base",
+	}
+	fetch := func(extra ...string) error {
+		args := append([]string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head"}, extra...)
+		_, err := git(r.Dir, append(append(args, "origin"), refspecs...)...)
+		return err
+	}
+	if err := fetch(); err != nil {
+		return Worktree{}, err
+	}
+	head, err := git(r.Dir, "rev-parse", ns+"head")
+	if err != nil {
+		return Worktree{}, err
+	}
+	base, err := git(r.Dir, "merge-base", ns+"base", head)
+	var note string
+	if err != nil {
+		if shallow, _ := git(r.Dir, "rev-parse", "--is-shallow-repository"); shallow != "true" {
+			return Worktree{}, err
+		}
+		// A shallow clone may lack the history joining base and head: deepen in doubling steps.
+		for step := 50; err != nil && step <= maxDeepen; step *= 2 {
+			if ferr := fetch(fmt.Sprintf("--deepen=%d", step)); ferr != nil {
+				return Worktree{}, ferr
+			}
+			note = fmt.Sprintf("shallow clone: deepened history by %d commits to find the merge-base", step)
+			base, err = git(r.Dir, "merge-base", ns+"base", head)
+		}
+		if err != nil {
+			return Worktree{}, fmt.Errorf("no merge-base after deepening this shallow clone by %d commits. Fix: git fetch --unshallow", maxDeepen)
+		}
+	}
+	path, err := r.worktreePath(number)
+	if err != nil {
+		return Worktree{}, err
+	}
+	if _, err := os.Stat(path); err == nil {
+		_, err = git(path, "checkout", "--quiet", "--detach", head)
+		return Worktree{Path: path, Base: base, Head: head, Note: note}, err
+	}
+	if _, err := git(r.Dir, "worktree", "prune"); err != nil {
+		return Worktree{}, err
+	}
+	_, err = git(r.Dir, "worktree", "add", "--quiet", "--detach", path, head)
+	return Worktree{Path: path, Base: base, Head: head, Note: note}, err
+}
+
+func (r *Repo) worktreePath(number int) (string, error) {
+	return store.Cache("worktrees", r.Owner, r.Name, strconv.Itoa(number))
+}
+
+// Diff is the PR's diff in git's patch format, base to head.
+func (r *Repo) Diff(w Worktree) (string, error) {
+	return gitRaw(r.Dir, "diff", "--no-color", "--no-ext-diff", "--find-renames",
+		"--src-prefix=a/", "--dst-prefix=b/", w.Base, w.Head)
+}
+
+// Blobs reads file contents through one `git cat-file --batch` process, so
+// that the thousands of blobs of a large PR cost one process, not one each.
+// It is safe for concurrent use. Close it when done.
+type Blobs struct {
+	mu  sync.Mutex
+	cmd *exec.Cmd
+	in  io.WriteCloser
+	out *bufio.Reader // nil once the stream broke
+}
+
+func (r *Repo) Blobs() (*Blobs, error) {
+	cmd := exec.Command("git", "cat-file", "--batch")
+	cmd.Dir = r.Dir
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("git cat-file: %w", err)
+	}
+	return &Blobs{cmd: cmd, in: in, out: bufio.NewReader(out)}, nil
+}
+
+// Get is path's content at rev, or nil where rev has no such file.
+// ponytail: a path with a newline breaks the batch protocol; feed `cat-file --batch -z` if one shows up.
+func (b *Blobs) Get(rev, path string) []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.out == nil || strings.Contains(path, "\n") {
+		return nil
+	}
+	body, err := b.read(rev + ":" + path)
+	if err != nil {
+		b.out = nil
+	}
+	return body
+}
+
+// read asks for one object. A missing one answers "<spec> missing".
+func (b *Blobs) read(spec string) ([]byte, error) {
+	if _, err := io.WriteString(b.in, spec+"\n"); err != nil {
+		return nil, err
+	}
+	hdr, err := b.out.ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	f := strings.Fields(hdr)
+	if len(f) != 3 {
+		return nil, nil
+	}
+	size, err := strconv.Atoi(f[2])
+	if err != nil {
+		return nil, fmt.Errorf("git cat-file: bad header %q", hdr)
+	}
+	body := make([]byte, size+1) // the content, then a newline
+	if _, err := io.ReadFull(b.out, body); err != nil {
+		return nil, err
+	}
+	if f[1] != "blob" {
+		return nil, nil
+	}
+	return body[:size], nil
+}
+
+// Close ends the cat-file process.
+func (b *Blobs) Close() error {
+	b.in.Close()
+	return b.cmd.Wait()
+}
+
+// NoiseInput reads what Noise detection needs: the head's root .gitattributes
+// and the first lines of each changed file's head blob.
+func (r *Repo) NoiseInput(w Worktree, b *Blobs) (analysis.Input, error) {
+	in := analysis.Input{Heads: map[string]string{}}
+	// A missing .gitattributes is normal.
+	in.Attributes = string(b.Get(w.Head, ".gitattributes"))
+	names, err := gitRaw(r.Dir, "diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", w.Base, w.Head)
+	if err != nil {
+		return in, err
+	}
+	for _, f := range strings.Split(names, "\x00") {
+		if f == "" {
+			continue
+		}
+		if body := b.Get(w.Head, f); body != nil {
+			lines := strings.SplitN(string(body), "\n", 6)
+			in.Heads[f] = strings.Join(lines[:min(5, len(lines))], "\n")
+		}
+	}
+	return in, nil
+}
+
+func git(dir string, args ...string) (string, error) {
+	out, err := gitRaw(dir, args...)
+	return strings.TrimSpace(out), err
+}
+
+func gitRaw(dir string, args ...string) (string, error) {
+	out, err := proc.Run(dir, nil, "git", args...)
+	return string(out), err
+}
+
+// Cached lists the PRs that have a cached worktree.
+func (r *Repo) Cached() ([]int, error) {
+	dir, err := store.Cache("worktrees", r.Owner, r.Name)
+	if err != nil {
+		return nil, err
+	}
+	es, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	var nums []int
+	for _, e := range es {
+		if n, err := strconv.Atoi(e.Name()); err == nil && e.IsDir() {
+			nums = append(nums, n)
+		}
+	}
+	return nums, nil
+}
+
+// Prune removes the cached worktrees, and their refs/r3/pull/N/* refs, of the
+// given PRs. PRs without a cached worktree are skipped. State is not touched.
+func (r *Repo) Prune(numbers []int) error {
+	var errs []error
+	for _, n := range numbers {
+		path, err := r.worktreePath(n)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		if _, err := git(r.Dir, "worktree", "remove", "--force", path); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		refs, err := git(r.Dir, "for-each-ref", "--format=%(refname)", fmt.Sprintf("refs/r3/pull/%d/", n))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for ref := range strings.FieldsSeq(refs) {
+			if _, err := git(r.Dir, "update-ref", "-d", ref); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}

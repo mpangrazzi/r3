@@ -4,7 +4,7 @@
 
 **Blocked by:** 02, 04, 05
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] App-seam tests with a fake `claude`: the recorded invocation includes the isolation flags, the tool allowlist, the JSON schema and the worktree as its working directory; a canned result renders the Goal and Themes.
 - [ ] The UI is interactive while the Overview runs (keys handled during a deliberately slow fake).

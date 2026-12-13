@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] App-seam test with a fake `gh`: a PR requested both directly and via a team appears only under "Requested from you".
 - [ ] The fuzzy filter matches on title, author and number.

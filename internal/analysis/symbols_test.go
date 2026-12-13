@@ -1,0 +1,234 @@
+package analysis_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mpangrazzi/r3/internal/analysis"
+)
+
+// gitDiff builds the fixture: the diff git itself produces from base to head.
+func gitDiff(t testing.TB, base, head map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "HOME="+dir)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	write := func(files map[string]string) {
+		for name, body := range files {
+			p := filepath.Join(dir, name)
+			if body == "" {
+				os.Remove(p)
+				continue
+			}
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	run("init", "-q")
+	write(base)
+	run("add", "-A")
+	run("-c", "user.name=f", "-c", "user.email=f@f", "commit", "-q", "--allow-empty", "-m", "base")
+	write(head)
+	run("add", "-A")
+	return run("diff", "--cached", "--no-color", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/")
+}
+
+func analyze(t testing.TB, base, head map[string]string) *analysis.Review {
+	t.Helper()
+	return analyzeDiff(t, gitDiff(t, base, head), base, head)
+}
+
+func analyzeDiff(t testing.TB, diff string, base, head map[string]string) *analysis.Review {
+	t.Helper()
+	r, err := analysis.Analyze(diff, analysis.Input{Blob: blobs(base, head)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func blobs(base, head map[string]string) func(analysis.Side, string) []byte {
+	return func(s analysis.Side, path string) []byte {
+		m := head
+		if s == analysis.Base {
+			m = base
+		}
+		if b, ok := m[path]; ok && b != "" {
+			return []byte(b)
+		}
+		return nil
+	}
+}
+
+type sym struct{ Symbol, Kind string }
+
+func symbols(r *analysis.Review) []sym {
+	var out []sym
+	for _, th := range r.Themes {
+		for _, id := range th.ChangeIDs {
+			c := r.Changes[id]
+			out = append(out, sym{c.Symbol, c.Kind})
+		}
+	}
+	return sorted(out)
+}
+
+// sorted makes Symbol lists comparable regardless of review order.
+func sorted(ss []sym) []sym {
+	slices.SortFunc(ss, func(a, b sym) int { return strings.Compare(a.Symbol+a.Kind, b.Symbol+b.Kind) })
+	return ss
+}
+
+func TestChangesAreTheSymbolsEachHunkTouches(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, base, head string
+		want                   []sym
+	}{
+		{
+			name: "Go", file: "shapes.go",
+			base: "package shapes\n\nconst Version = 1\n\ntype Point struct {\n\tX, Y int\n}\n\nfunc (p *Point) Move(dx int) {\n\tp.X += dx\n}\n\nfunc Area(w, h int) int {\n\treturn w * h\n}\n\nfunc Gone() {}\n" + pad(20) + "func Last() {}\n",
+			head: "package shapes\n\nconst Version = 2\n\ntype Point struct {\n\tX, Y, Z int\n}\n\nfunc (p *Point) Move(dx int) {\n\tp.X += dx * 2\n}\n\nfunc Area(w, h int) int {\n\treturn w * h * 1\n}\n" + pad(20) + "func Last() {}\n\nfunc New() *Point { return &Point{} }\n",
+			want: []sym{{"shapes.go:1", "modified"}, {"Point", "modified"}, {"(*Point).Move", "modified"}, {"Area", "modified"}, {"Gone", "deleted"}, {"New", "added"}},
+		},
+		{
+			name: "Python", file: "box.py",
+			base: "import os\n\nLIMIT = 1\n\nclass Box:\n    def size(self):\n        return 1\n\ndef area(w, h):\n    return w * h\n",
+			head: "import os\n\nLIMIT = 2\n\nclass Box:\n    def size(self):\n        return 2\n\ndef area(w, h):\n    return w * h + 0\n",
+			want: []sym{{"box.py:1", "modified"}, {"Box.size", "modified"}, {"area", "modified"}},
+		},
+		{
+			name: "JavaScript", file: "box.js",
+			base: "const limit = 1;\n\nclass Box {\n  size() {\n    return 1;\n  }\n}\n\nfunction area(w, h) {\n  return w * h;\n}\n\nconst twice = (x) => x * 2;\n",
+			head: "const limit = 2;\n\nclass Box {\n  size() {\n    return 2;\n  }\n}\n\nfunction area(w, h) {\n  return w * h + 0;\n}\n\nconst twice = (x) => x * 3;\n",
+			want: []sym{{"box.js:1", "modified"}, {"Box.size", "modified"}, {"area", "modified"}, {"twice", "modified"}},
+		},
+		{
+			name: "TypeScript", file: "shape.ts",
+			base: "export const limit = 1;\n\nexport interface Shape {\n  area(): number;\n}\n\nexport function area(s: Shape): number {\n  return s.area();\n}\n\ntype Id = string;\n",
+			head: "export const limit = 2;\n\nexport interface Shape {\n  area(): number;\n  name: string;\n}\n\nexport function area(s: Shape): number {\n  return s.area() + 0;\n}\n\ntype Id = number;\n",
+			want: []sym{{"shape.ts:1", "modified"}, {"Shape", "modified"}, {"area", "modified"}, {"Id", "modified"}},
+		},
+		{
+			name: "TSX", file: "app.tsx",
+			base: "const title = \"a\";\n\nexport function App() {\n  return <div>{title}</div>;\n}\n\nexport const Card = () => <span>card</span>;\n",
+			head: "const title = \"b\";\n\nexport function App() {\n  return <div className=\"x\">{title}</div>;\n}\n\nexport const Card = () => <span>card!</span>;\n",
+			want: []sym{{"app.tsx:1", "modified"}, {"App", "modified"}, {"Card", "modified"}},
+		},
+		{
+			name: "no grammar", file: "notes.txt",
+			base: "a\nb\n",
+			head: "a\nc\n",
+			want: []sym{{"notes.txt:1", "modified"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := analyze(t, map[string]string{tc.file: tc.base}, map[string]string{tc.file: tc.head})
+			if got := symbols(r); !reflect.DeepEqual(got, sorted(tc.want)) {
+				t.Errorf("Changes:\n got %v\nwant %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func pad(n int) string { return strings.Repeat("\n", n) }
+
+func TestASymbolEditedInTwoHunksIsOneChange(t *testing.T) {
+	body := "func Long() {\n\ta := 1\n" + strings.Repeat("\t_ = a\n", 20) + "\tb := 2\n\t_ = b\n}\n"
+	edited := strings.Replace(strings.Replace(body, "a := 1", "a := 10", 1), "b := 2", "b := 20", 1)
+	r := analyze(t, map[string]string{"l.go": "package l\n\n" + body}, map[string]string{"l.go": "package l\n\n" + edited})
+	if got := symbols(r); !reflect.DeepEqual(got, []sym{{"Long", "modified"}}) {
+		t.Errorf("Changes: %v", got)
+	}
+}
+
+func TestDocCommentsAndDecoratorsBelongToTheirSymbol(t *testing.T) {
+	r := analyze(t,
+		map[string]string{"d.go": "package d\n\nfunc A() {}\n", "d.py": "x = 1\n"},
+		map[string]string{
+			"d.go": "package d\n\nfunc A() {}\n\n// B is new.\n// It has a doc comment.\nfunc B() {}\n",
+			"d.py": "x = 1\n\n\n@cache\ndef f():\n    pass\n",
+		})
+	if got := symbols(r); !reflect.DeepEqual(got, []sym{{"B", "added"}, {"f", "added"}}) {
+		t.Errorf("Changes: %v", got)
+	}
+}
+
+func TestAddedAndDeletedFilesAreSymbolsToo(t *testing.T) {
+	r := analyze(t,
+		map[string]string{"old.py": "def gone():\n    pass\n"},
+		map[string]string{"old.py": "", "new.go": "package n\n\nfunc Fresh() {}\n"})
+	want := []sym{{"new.go:1", "added"}, {"Fresh", "added"}, {"gone", "deleted"}}
+	if got := symbols(r); !reflect.DeepEqual(got, sorted(want)) {
+		t.Errorf("Changes:\n got %v\nwant %v", got, want)
+	}
+}
+
+func TestSymbolChangeIDIsAContentHash(t *testing.T) {
+	src := "package m\n\n%sfunc F() int {\n\treturn %s\n}\n"
+	id := func(above, before, after string) string {
+		r := analyze(t,
+			map[string]string{"m.go": sprintf(src, above, before)},
+			map[string]string{"m.go": sprintf(src, above, after)})
+		if len(r.Changes) != 1 {
+			t.Fatalf("want one Change, got %v", symbols(r))
+		}
+		for id := range r.Changes {
+			return id
+		}
+		return ""
+	}
+	moved := strings.Repeat("var _ = 0\n", 50)
+	if id("", "1", "2") != id(moved, "1", "2") {
+		t.Error("moving the edit down 50 lines changed its ID")
+	}
+	if id("", "1", "2") == id("", "1", "3") {
+		t.Error("changing one character of the edit kept its ID")
+	}
+	f := id("", "1", "2")
+	src = strings.Replace(src, "func F", "func G", 1)
+	if f == id("", "1", "2") {
+		t.Error("the same edit in another symbol has the same ID")
+	}
+}
+
+func sprintf(format string, a ...string) string {
+	for _, s := range a {
+		format = strings.Replace(format, "%s", s, 1)
+	}
+	return format
+}
+
+func TestModifiedLinesCarryTheChangedWords(t *testing.T) {
+	r := analyze(t,
+		map[string]string{"w.go": "package w\n\nfunc W() int {\n\treturn width * 2\n\tpanic(1)\n}\n"},
+		map[string]string{"w.go": "package w\n\nfunc W() int {\n\treturn height * 2 // tall\n\tos.Exit(2)\n}\n"})
+	var got []string
+	for _, c := range r.Changes {
+		for _, l := range c.Lines {
+			for _, w := range l.Words {
+				got = append(got, string(l.Kind)+l.Text[w.Start:w.End])
+			}
+		}
+	}
+	want := []string{"-width", "+height", "+ // tall"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("changed words: got %q, want %q", got, want)
+	}
+}

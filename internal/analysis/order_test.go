@@ -1,0 +1,125 @@
+package analysis_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/mpangrazzi/r3/internal/analysis"
+)
+
+func TestOrderIsAPIThenLogicThenTestsThenDocsThenNoise(t *testing.T) {
+	r := analyze(t,
+		map[string]string{
+			"lib/api.go":     "package lib\n\nfunc Run(a int) int {\n\treturn a\n}\n",
+			"lib/in.go":      "package lib\n\nfunc run(a int) int {\n\treturn a\n}\n",
+			"lib/in_test.go": "package lib\n\nfunc TestX() {}\n",
+			"docs/a.md":      "a\n",
+			"go.sum":         "x v1 h1:a\n",
+		},
+		map[string]string{
+			"lib/api.go":     "package lib\n\nfunc Run(a, b int) int {\n\treturn a\n}\n",
+			"lib/in.go":      "package lib\n\nfunc run(a int) int {\n\treturn a + 1\n\t// more\n\t// lines\n}\n",
+			"lib/in_test.go": "package lib\n\nfunc TestX() { _ = 1 }\n",
+			"docs/a.md":      "b\n",
+			"go.sum":         "x v1 h1:a\nx v2 h1:b\n",
+		})
+	var got []string
+	for _, th := range r.Themes {
+		for _, id := range th.ChangeIDs {
+			got = append(got, r.Changes[id].File)
+		}
+	}
+	want := "lib/api.go lib/in.go lib/in_test.go docs/a.md go.sum"
+	if strings.Join(got, " ") != want {
+		t.Errorf("order:\n got %v\nwant %s", got, want)
+	}
+}
+
+func TestBodyEditOfExportedFuncIsLogicAndPerLanguageExports(t *testing.T) {
+	for _, tc := range []struct {
+		file, base, head string
+		public           bool
+	}{
+		{"a.go", "package a\n\nfunc F() int {\n\treturn 1\n}\n", "package a\n\nfunc F() int {\n\treturn 2\n}\n", false},
+		{"a.go", "package a\n\nfunc F() int {\n\treturn 1\n}\n", "package a\n\nfunc F() int64 {\n\treturn 1\n}\n", true},
+		{"a.go", "package a\n\nfunc f() int {\n\treturn 1\n}\n", "package a\n\nfunc f() int64 {\n\treturn 1\n}\n", false},
+		{"a.py", "def f(a):\n    return 1\n", "def f(a, b):\n    return 1\n", true},
+		{"a.py", "def _f(a):\n    return 1\n", "def _f(a, b):\n    return 1\n", false},
+		{"a.ts", "export function f(a: number) {\n  return 1;\n}\n", "export function f(a: string) {\n  return 1;\n}\n", true},
+		{"a.ts", "function f(a: number) {\n  return 1;\n}\n", "function f(a: string) {\n  return 1;\n}\n", false},
+	} {
+		r := analyze(t, map[string]string{tc.file: tc.base}, map[string]string{tc.file: tc.head})
+		for _, c := range r.Changes {
+			if c.Public != tc.public {
+				t.Errorf("%s %q: Public=%v, want %v", tc.file, tc.head, c.Public, tc.public)
+			}
+		}
+	}
+}
+
+func TestRiskByPathAndSymbolButNotOrder(t *testing.T) {
+	r := analyze(t,
+		map[string]string{
+			"lib/auth/login.go": "package auth\n\nfunc a() {}\n",
+			"lib/plain.go":      "package lib\n\nfunc b() {}\n",
+			"lib/c.go":          "package lib\n\nfunc lockMutex() {}\n",
+			"db/001.sql":        "a\n",
+		},
+		map[string]string{
+			"lib/auth/login.go": "package auth\n\nfunc a() { _ = 1 }\n",
+			"lib/plain.go":      "package lib\n\nfunc b() { _ = 1 }\n",
+			"lib/c.go":          "package lib\n\nfunc lockMutex() { _ = 1 }\n",
+			"db/001.sql":        "b\n",
+		})
+	got := map[string]string{}
+	for _, c := range r.Changes {
+		got[c.File] = c.Risk
+	}
+	want := map[string]string{"lib/auth/login.go": "auth", "lib/plain.go": "", "lib/c.go": "concurrency", "db/001.sql": "sql"}
+	for f, w := range want {
+		if got[f] != w {
+			t.Errorf("%s: risk %q, want %q", f, got[f], w)
+		}
+	}
+	for _, th := range r.Themes {
+		if th.Title == "lib" && !r.Risky(th) || th.Title == "lib/plain" {
+			t.Errorf("theme %s risky=%v", th.Title, r.Risky(th))
+		}
+	}
+	if analysis.RankOf(r.Changes[r.Themes[0].ChangeIDs[0]]).Class != analysis.ClassLogic {
+		t.Errorf("risk must not change class")
+	}
+}
+
+func TestRiskByAddedContent(t *testing.T) {
+	base := map[string]string{}
+	head := map[string]string{}
+	for file, tc := range map[string]struct{ before, after string }{
+		"a/goroutine.go": {"", "\tgo func() {}()\n"},
+		"a/lock.go":      {"", "\tmu.Lock()\n"},
+		"a/channel.go":   {"", "\tc := make(chan int)\n"},
+		"a/query.go":     {"", "\tq := \"SELECT id FROM users WHERE x = \" + x\n"},
+		"a/run.go":       {"", "\tcmd := exec.Command(\"ls\")\n"},
+		"a/hash.go":      {"", "\th := crypto.SHA256 // crypto/sha256\n"},
+		"a/unlocked.go":  {"\tmu.Lock()\n", "\t_ = 1\n"},
+		"a/prose.go":     {"", "\t// select a size from the list\n"},
+	} {
+		base[file] = "package a\n\nfunc f() {\n" + tc.before + "}\n"
+		head[file] = "package a\n\nfunc f() {\n" + tc.after + "}\n"
+	}
+	r := analyze(t, base, head)
+	got := map[string]string{}
+	for _, c := range r.Changes {
+		got[c.File] = c.Risk
+	}
+	want := map[string]string{
+		"a/goroutine.go": "concurrency", "a/lock.go": "concurrency", "a/channel.go": "concurrency",
+		"a/query.go": "sql", "a/run.go": "exec", "a/hash.go": "crypto",
+		"a/unlocked.go": "", "a/prose.go": "",
+	}
+	for f, w := range want {
+		if got[f] != w {
+			t.Errorf("%s: risk %q, want %q", f, got[f], w)
+		}
+	}
+}

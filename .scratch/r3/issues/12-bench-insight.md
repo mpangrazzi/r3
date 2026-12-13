@@ -4,7 +4,7 @@
 
 **Blocked by:** 11
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] The Bench Insight is hidden when no benchmark matches the changed symbols.
 - [ ] Parsing benchstat CSV is tested on fixtures covering a regression, an improvement, `~` and a "need >= 4 samples" warning.

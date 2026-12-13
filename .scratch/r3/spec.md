@@ -47,7 +47,7 @@ The deterministic structure appears at once. The LLM-written Goal and Themes str
 21. As a Reviewer, I want `n`/`N` to jump to the next/previous unreviewed Change, skipping Noise, so that working through a review is one key per step.
 22. As a Reviewer, I want Reviewed marks to survive rebases and force-pushes when a Change's content didn't change, so that I never re-read approved code.
 23. As a Reviewer, I want a Reviewed mark to clear automatically when the Author changes that Change's content, so that I can't miss a modification.
-24. As a Reviewer, I want a "new since my last review" filter, so that a re-review shows only what changed.
+24. As a Reviewer, I want a "new since my last review" filter, so that a re-review shows only what changed. `u` shows the unreviewed Changes. That equals "new or changed since my last review", because a Reviewed mark is keyed by content and clears on any change to it (ADR 0005).
 25. As a Reviewer, I want overall and per-Theme progress counts, so that I know how much is left.
 
 ### Signals
@@ -131,7 +131,7 @@ The deterministic structure appears at once. The LLM-written Goal and Themes str
 2. **GitHub**: owns `gh`. PR metadata (including head repo owner type and `maintainer_can_modify`), inbox searches (`user-review-requested:@me`, `review-requested:@me`, authored), review threads via GraphQL (read with resolved state, reply, resolve), pending Review with comments and Suggestions, submit with verdict.
 3. **Analysis** (pure, the core): takes a diff plus base and head blobs and returns the deterministic **Review model**: Changes (symbol identity, kind, lines with word-level spans, content hash), Signals per Change, Noise classification, risk markers, fallback Themes (by package/directory) and deterministic order (public API > logic > tests > config/docs > Noise, size as tiebreak). Parses in parallel; results can stream.
 4. **Agent**: owns `claude -p`. Three job kinds: *Overview* (Goal + Themes from a digest), *Insight* (Findings for a selection), *Edit* (instruction + scope → changes in a temporary worktree). Handles isolation flags, schemas, cost and turn caps, cancellation, and unavailability (degraded mode).
-5. **Insights**: the catalog. LLM-backed (Explain, Impact, Risks, Ask, the LLM half of Perf and Style) through Agent. Command-backed (Style and Perf linters on changed lines, Tests run, Bench via `go test -bench -count=10` on base and head, then benchstat CSV) behind the run-PR-code consent (ADR 0007). All return Findings anchored to file and line.
+5. **Insights**: the catalog and its runners live in `internal/agent` (`Insights`, `InsightJob`, `LintPlan`/`RunLinters`, `FindTests`, Bench); the TUI only dispatches on each entry's typed `Backend`. LLM-backed (Explain, Impact, Risks, Ask, the LLM half of Perf and Style) through Agent. Command-backed (Style and Perf linters on changed lines, Tests run, Bench via `go test -bench -count=10` on base and head, then benchstat CSV) behind the run-PR-code consent (ADR 0007). All return Findings anchored to file and line.
 6. **Store**: two roots. *Cache* (`~/Library/Caches/r3`, XDG on Linux): Overview by head SHA, Insight results by (Insight, Change content hash), Bench by (base SHA, head SHA), highlight cache by blob SHA, PR worktrees. *State* (`~/Library/Application Support/r3`): Reviewed marks by content hash, unsent Draft Comments and Suggestions, consent records. State is never auto-deleted.
 7. **TUI**: Bubble Tea app with two screens. *Inbox*. *Review* in the Split layout from the prototype: header + Goal bar; left Theme → Change tree; right code pane; bottom Insight/Edit drawer; status line; plus help overlay, command palette, side-by-side toggle, Edit queue indicator.
 
@@ -152,7 +152,7 @@ type Theme struct{ Title, Why string; Noise bool; ChangeIDs []string }
 type Review struct{ Goal string; Themes []Theme; Changes map[string]*Change }
 ```
 
-**Overview job** input is a digest: PR title and body, then per non-Noise Change its ID, symbol signature, file, kind, stats, Signals and first ~20 diff lines. A hard token cap drops the lowest-ranked Changes first and says so in the prompt. Output schema: `{goal: string, themes: [{title, why, change_ids: [string]}]}`, ordered by attention. Post-processing enforces the partition: unknown IDs are dropped, duplicates keep their first assignment, unassigned Changes go to "Other", and Noise is appended last.
+**Overview job** input is a digest: PR title and body, then per non-Noise Change its ID, symbol signature, file, kind, stats, Signals and first ~20 diff lines. A hard token cap drops the lowest-ranked Changes first and says so in the prompt. Each Change's digest heading is its ID alone. Output schema: `{goal: string, themes: [{title, why, change_ids: [string]}]}`, ordered by attention, with `change_ids` items an `enum` of the IDs the digest lists (the enum counts against the token cap). Post-processing enforces the partition: each entry's first word is its ID, unknown IDs are dropped, duplicates keep their first assignment, an unassigned Change joins the Theme holding most of its directory siblings, and goes to "Other" only when no sibling was placed. Noise is appended last.
 
 **Thresholds** (built in for v1; repo config overrides deferred):
 
@@ -164,13 +164,13 @@ type Review struct{ Goal string; Themes []Theme; Changes map[string]*Change }
 | Nesting | 5 (revive max-control-nesting) | 5 (pylint) | 4 (eslint `max-depth`) |
 | Parameters | 8 (revive argument-limit) | 5 (pylint max-args) | 3 (eslint `max-params`) |
 
-**Counting rules** follow the standard tool per language (gocyclo, funlen, revive for Go; ruff C901 and pylint for Python; eslint for TS/JS). Cognitive complexity uses the SonarSource model everywhere. The precise per-tool rules are in the research file §1b. A Signal is "over" when After > Threshold.
+**Counting rules** follow the standard tool per language (gocyclo, funlen, revive for Go; ruff C901 and pylint for Python; eslint for TS/JS). Cognitive complexity uses the SonarSource model everywhere. The precise per-tool rules are in the research file §1b. A Signal is "over" when After > Threshold. It is flagged prominently in the tree and counted on its Theme only when the PR *raised* it: over and After > Before. A function that was already over by the same amount stays quiet in the tree and dim in the code pane header, so the Reviewer is never asked about complexity this PR did not cause.
 
-**Suggestion eligibility**: a single file, contiguous lines, all within the PR diff on the RIGHT side. Exact GitHub behaviour is to be confirmed by a spike. Otherwise the Edit can only be delivered as a Commit.
+**Suggestion eligibility**: one file, one contiguous block of lines, all on the RIGHT side (`side` and `start_side` RIGHT), every line a line of the PR diff (added or context) and the whole block inside a single hunk. A deletion Edit (empty suggestion) qualifies. Otherwise the Edit can only be delivered as a Commit. Evidence (spike 2026-12-13, `docs/research/2026-12-13-suggestion-placement-spike.md`): GitHub rejects a pending-review comment whose `line` or `start_line` is outside the diff with 422 `Line could not be resolved`. It accepts a range spanning two hunks, and LEFT-side and empty suggestions. r3 stays stricter than the API on spanning ranges and LEFT, because the Reviewer would be replacing unseen lines or the Suggestion may not be applicable. Applicability was not verified.
 
 **Commit eligibility**: the Reviewer has push access, and either the head repo is the base repo, or `maintainer_can_modify` is true and the fork is user-owned.
 
-**Keys**: `j/k` move · `l/enter` in · `h/esc` out · `n/N` next/prev unreviewed · `x` Reviewed · `space` Insights · `e` Edit · `c` comment · `r/R` reply/resolve · `s` side-by-side · `o` open in `$EDITOR` · `/` search · `:` palette · `?` help · `q` quit.
+**Keys** (every key is a row of the key table in `internal/tui/keys.go`, which `?` lists): `j/k` move · `l/enter` in · `h/esc` out · `d` full diff of Noise · `+` expand · `s` side-by-side · `o` open in `$EDITOR` · `x` Reviewed · `n/N` next/prev unreviewed (or search hit) · `u` new-only filter · `c` comment · `v` select range · `P` pending review (`e` edit, `x` delete, `s` submit) · `r/R` reply/resolve · `space` Insights drawer · `w` widen scope · `[`/`]` Findings · `1`-`8` run an Insight · `f`/`C` Finding to Edit / Draft Comment · `e` Edit · `E` next Edit · `a` accept · `X` discard · `t` retry · `D` deliver accepted Edits (`tab` Suggestion or Commit, `X` discard, `enter` deliver) · `/` search · `:` palette · `?` help · `q` quit.
 
 ### Performance budgets
 
@@ -210,3 +210,11 @@ There is no prior art in the repo besides the prototype. These seams set the con
 - **Agent isolation must be verified before any agent ticket ships.** We confirmed that the flags exist (`claude --help`, v2.1.345), not that they behave as needed. A spike must show that a hook and an MCP server planted in a PR worktree do not run. The research also notes that `--bare` is planned to become the default for `-p`; r3 must pass its flags explicitly and re-check on CLI upgrades.
 - The remaining agent risk is prompt injection from the PR's code or `CLAUDE.md`. With read-only analysis tools, the worst case is a misleading Finding, and Edits are always reviewed before acceptance.
 - Most linter rules behind the thresholds are off by default in their own tools. "Default" here means "the documented value once enabled". The `?` badge help must say this honestly.
+
+### Known limits (v1)
+
+- No test discovery for TypeScript or JavaScript: the Tests Insight finds Go and Python tests only.
+- Symbols arrive in one pass. The hunk-level tree shows first, then the whole symbol-level Review replaces it; parsing does not stream per file.
+- Side-by-side view places a thread after the paired block of lines it belongs to, not under its exact row. It ignores `+` expansion, highlights every line of the Change rather than only the visible ones, and has no `v` range selection.
+- Reviewed marks are keyed by symbol-level content hashes, so `x`, `n`/`N` and `u` wait for the symbol pass: about 450 ms after first paint on the 1,000-file fixture (measured 440 to 475 ms).
+- The highlight cache is per line of text, not per blob SHA. It is emptied when another PR opens from the Inbox and dropped whole when it passes 20,000 lines; the large-PR heap test (64 MiB ceiling) checks it.

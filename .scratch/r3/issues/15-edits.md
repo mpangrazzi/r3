@@ -4,9 +4,9 @@
 
 **Blocked by:** 10, 14
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] App-seam tests with a fake `claude` that writes files: the invocation uses the Edit allowlist and the temporary worktree as its working directory, and never `Bash`; the PR worktree is unchanged until accept.
-- [ ] Two queued Edits touching the same lines: accepting the first succeeds and the second is flagged as a conflict, never applied.
-- [ ] Discarding removes the temporary worktree; no temporary worktrees outlive their Edit.
-- [ ] Finding → Draft Comment and Finding → Edit prefill correctly.
+- [x] App-seam tests with a fake `claude` that writes files: the invocation uses the Edit allowlist and the temporary worktree as its working directory, and never `Bash`; the PR worktree is unchanged until accept.
+- [x] Two queued Edits touching the same lines: accepting the first succeeds and the second is flagged as a conflict, never applied.
+- [x] Discarding removes the temporary worktree; no temporary worktrees outlive their Edit.
+- [x] Finding → Draft Comment and Finding → Edit prefill correctly.

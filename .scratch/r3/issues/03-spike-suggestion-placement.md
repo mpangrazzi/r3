@@ -4,8 +4,8 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Each placement case has its recorded request and response (status code plus error message).
-- [ ] The spec's "Suggestion eligibility" contract is updated to match the evidence.
-- [ ] The scratch repo is deleted, or its location is recorded in the findings.
+- [x] Each placement case has its recorded request and response (status code plus error message).
+- [x] The spec's "Suggestion eligibility" contract is updated to match the evidence.
+- [x] The scratch repo is deleted, or its location is recorded in the findings.

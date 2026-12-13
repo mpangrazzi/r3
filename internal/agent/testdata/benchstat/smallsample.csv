@@ -1,0 +1,5 @@
+,base.txt,,head.txt,,,
+,sec/op,CI,sec/op,CI,vs base,P
+Large-8,1e-06,,1.1e-06,,~,p=0.200 n=3
+¹ need >= 4 samples to detect a difference at alpha level 0.05
+¹ need >= 4 samples to detect a difference at alpha level 0.05

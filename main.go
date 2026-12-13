@@ -1,0 +1,53 @@
+// Command r3 reviews a GitHub pull request in the terminal, by intent rather
+// than by file. Run it inside a clone of the PR's repository.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/mpangrazzi/r3/internal/tui"
+)
+
+func main() {
+	var o tui.Options
+	flag.StringVar(&o.Model, "model", "", "claude model for every job: Goal and Themes, Insights, Edits, commit messages (default $R3_MODEL, then sonnet)")
+	flag.BoolVar(&o.NoLLM, "no-llm", false, "never run claude; show the deterministic view")
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: r3 [--model m] [--no-llm] [number|url]")
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+	args := flag.Args()
+	if len(args) > 1 {
+		flag.CommandLine.Parse(args[1:]) // flags may also follow the PR
+		args = append(args[:1], flag.Args()...)
+	}
+	if len(args) > 1 {
+		flag.Usage()
+		os.Exit(2)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "r3:", err)
+		os.Exit(1)
+	}
+	open := func() (*tui.Model, error) { return tui.OpenInbox(dir, o) }
+	if len(args) == 1 {
+		open = func() (*tui.Model, error) { return tui.Open(dir, args[0], o) }
+	}
+	m, err := open()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "r3:", err)
+		os.Exit(1)
+	}
+	_, err = tea.NewProgram(m).Run()
+	m.Close()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "r3:", err)
+		os.Exit(1)
+	}
+}
