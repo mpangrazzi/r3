@@ -1,0 +1,71 @@
+# Use r3
+
+This page covers what r3 shows you, how to open a review, and the keys.
+
+## What r3 shows
+
+GitHub lists a pull request's files in alphabetical order. In a 300-file PR, the one function that matters sits between a lockfile and some generated mocks. r3 groups the same PR by what it tries to do:
+
+- **Goal**: one sentence that says what the PR is for.
+- **Themes**: about six groups of Changes that cut across files, sorted by how much attention they need. Noise always comes last: lockfiles, generated or vendored code, pure renames, and whitespace.
+- **Changes**: one per changed function, method, or type, found with tree-sitter. Each Change has a highlighted diff, its review threads, and **Signals**. Signals show complexity, length, nesting, and parameter count before and after, against the limits of the language's standard linter.
+
+r3 builds the Changes from the diff, so they show up at once. An LLM writes the Goal and the Themes a few seconds later, and r3 caches them for each head commit.
+
+From any selection you can:
+
+- Run an **Insight**: Explain, Impact, Risks, Perf, Style, Tests, Bench, or Ask.
+- Turn a **Finding** into a Draft Comment.
+- Ask an agent for an **Edit**. The agent works in its own worktree. You review its diff, then send it as a GitHub suggestion or as a pushed commit.
+
+Reviewed marks follow the content of each Change. After a force-push, you reread only what changed. You submit the Review from the terminal.
+
+[GLOSSARY.md](../GLOSSARY.md) defines each term.
+
+## Open a review
+
+Run r3 inside a clone of the repository:
+
+```sh
+r3                 # inbox: PRs waiting on you or your teams, and your own PRs
+r3 1234            # open PR #1234
+r3 https://github.com/owner/repo/pull/1234
+r3 a1b2c3d         # review a local commit or a commit range, read-only
+```
+
+In the inbox, `tab` switches to local commits.
+
+Flags can go before or after the argument:
+
+| Flag | Meaning |
+|---|---|
+| `--provider p` | LLM provider: `claude` (default), `anthropic`, `openai`, `deepseek`, `openrouter`, `ollama`, or `openai-compat` |
+| `--model m` | Model name, or `provider:model`, for example `sonnet` or `openai:gpt-4o` |
+| `--effort e` | Effort for `claude`: `low`, `medium`, `high`, `xhigh`, or `max` |
+| `--colors c` | Colors: `textual-dark`, `tokyo-night`, `catppuccin`, `gruvbox`, or `github-light` |
+| `--no-llm` | Never run an LLM |
+
+## Keys
+
+r3 uses vim-like keys. Press `?` to list every key, or `:` to search them. The main keys:
+
+| Key | Action |
+|---|---|
+| `j` `k`, `l` `enter`, `h` `esc` | Move, go in, go out |
+| `tab` | Switch between the Map and the Diff |
+| `x` | Mark the Change as reviewed |
+| `n` `N` | Go to the next or previous unreviewed Change |
+| `u` | Show only unreviewed Changes |
+| `/` | Search symbols, paths, and diff text |
+| `+`, `s`, `z` | Show more context, side-by-side diff, full-width code |
+| `c`, `S`, `v` | Draft Comment, suggested change, select lines |
+| `r` `R`, `>` | Reply to or resolve a thread, go to the next open thread |
+| `P` | Pending Review: edit, delete, or submit with a verdict |
+| `space`, `1`-`8`, `w` | Open the Insight drawer, run an Insight, widen its scope |
+| `[` `]`, `f`, `C` | Step through Findings, turn one into an Edit or a Draft Comment |
+| `e`, `E`, `a`, `X`, `t` | Start an Edit, show the next one, accept, discard, retry |
+| `D` | Send accepted Edits as suggestions or as one pushed commit |
+| `{` `}` | Previous or next PR in a stack |
+| `o`, `O` | Open the line in `$EDITOR`, open the PR on GitHub |
+| `G`, `T` | Analysis settings, next colors |
+| `q` | Quit, or go back to the inbox |

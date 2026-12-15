@@ -1,0 +1,52 @@
+# Install r3
+
+r3 runs on macOS and Linux.
+
+## Install a release
+
+Install r3 v0.1.0 for your OS and CPU into `~/.local/bin`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mpangrazzi/r3/v0.1.0/install.sh | R3_VERSION=v0.1.0 bash
+```
+
+The script checks the download against the release checksums. To install somewhere else, set `R3_INSTALL_DIR`. To get the newest release instead, leave out `R3_VERSION`.
+
+You can also download a binary from the [v0.1.0 release](https://github.com/mpangrazzi/r3/releases/tag/v0.1.0) yourself:
+
+| OS | CPU | Binary |
+|---|---|---|
+| macOS | Apple silicon | [`r3_darwin_arm64.tar.gz`](https://github.com/mpangrazzi/r3/releases/download/v0.1.0/r3_darwin_arm64.tar.gz) |
+| macOS | Intel | [`r3_darwin_amd64.tar.gz`](https://github.com/mpangrazzi/r3/releases/download/v0.1.0/r3_darwin_amd64.tar.gz) |
+| Linux | x86-64 | [`r3_linux_amd64.tar.gz`](https://github.com/mpangrazzi/r3/releases/download/v0.1.0/r3_linux_amd64.tar.gz) |
+| Linux | ARM64 | [`r3_linux_arm64.tar.gz`](https://github.com/mpangrazzi/r3/releases/download/v0.1.0/r3_linux_arm64.tar.gz) |
+
+To install with Go instead, you need Go 1.26 or later and a C compiler, because the tree-sitter parsers are C code. On macOS, `xcode-select --install` gives you one.
+
+```sh
+go install github.com/mpangrazzi/r3@v0.1.0
+```
+
+To build from source:
+
+```sh
+git clone https://github.com/mpangrazzi/r3.git
+cd r3
+go build -o r3 .
+```
+
+## Check the requirements
+
+r3 needs:
+
+- `git`, and a local clone of the repository with its `origin` on github.com. r3 runs inside that clone and never changes its working tree or current branch.
+- [`gh`](https://cli.github.com), logged in with `gh auth login`. r3 makes every GitHub call through `gh`, so it uses the same account.
+- [`claude`](https://code.claude.com), the Claude Code CLI, logged in. It is the default LLM and the only one that can make Edits. You can skip it: use an [HTTP provider](configuration.md#llm-providers), or run with `--no-llm` to keep the view without the LLM features.
+
+If `git` or `gh` is missing or logged out, r3 stops and prints the command that fixes it.
+
+Some Insights run tools from the PR. r3 asks you once for each head commit before it runs any of the PR's code. These tools are optional:
+
+- Style and Perf: `golangci-lint` for Go, `ruff` for Python, `eslint` for JavaScript and TypeScript.
+- Tests: `go test` for Go, `pytest` for Python.
+- Bench: `go` and [`benchstat`](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat).
