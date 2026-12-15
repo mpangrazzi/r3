@@ -12,7 +12,7 @@
 
 </div>
 
-![r3 opening a PR: the Goal on top, Code Areas ranked by attention, then each Change with its diff](docs/images/demo.gif)
+![Reviewing Haystack PR #14160 in r3, from the inbox and PR Map through a Change, its Signals, and an Insight turned into a Draft Comment](docs/images/demo.gif)
 
 GitHub shows a pull request as files in alphabetical order. In a 300-file PR, the one function that matters sits between a lockfile and some generated mocks. r3 shows the same PR by what it does:
 

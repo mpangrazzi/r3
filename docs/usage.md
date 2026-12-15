@@ -22,9 +22,17 @@ Reviewed marks follow the content of each Change. After a force-push, you reread
 
 [GLOSSARY.md](../GLOSSARY.md) defines each term.
 
-![The PR Map: the Goal, then the Code Areas with their Changes and what to check](images/pr-map.png)
+The [demo](images/demo.gif) and screenshots pair the real diff from [Haystack PR #14160](https://github.com/deepset-ai/haystack/pull/14160) with a sample Goal, Code Areas, and Insight. The PR adds an optional progress bar.
 
-![A Change: the Code Areas tree, Signals, and the highlighted diff](images/review.png)
+![The PR Map groups 36 Changes into six Code Areas. The selected Async API area asks whether False overrides the environment setting.](images/pr-map.png)
+
+Open **Async API** with `enter`, then press `j` to see how `Pipeline.run_async` takes the new argument.
+
+![The Code Areas tree next to the highlighted run_async diff. The argument count rises from three to four.](images/review.png)
+
+Press `x` to mark that Change as reviewed and `n` to move to `Pipeline.stream`. Press `1` to run Explain, then `C` to turn the Finding into a Draft Comment. Edit it and press `enter` to save it locally. Press `P` to review your drafts before submitting.
+
+![The Explain Finding and a draft asking for a test beside the new progress_bar argument in Pipeline.stream](images/insights.png)
 
 ## Open a review
 
@@ -39,7 +47,7 @@ r3 a1b2c3d         # review a local commit or a commit range, read-only
 
 In the inbox, `tab` switches to local commits. Bot PRs carry a `[bot]` tag. The `+N -M` size goes from dim through amber to bold red as the PR grows, so big PRs stand out.
 
-![The inbox for deepset-ai/hayhooks](images/inbox.png)
+![The deepset-ai/haystack inbox filtered by “bar” with PR #14160 selected](images/inbox.png)
 
 Flags can go before or after the argument:
 
