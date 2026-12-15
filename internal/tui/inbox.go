@@ -458,13 +458,13 @@ func inboxRow(it github.InboxItem, on, highlight bool, p app.Progress, w int) st
 	stBadge := statusBadge(it.StatusLabel())
 	botBadge := ""
 	if it.IsBot {
-		botBadge = lipgloss.NewStyle().Foreground(currentPalette.accentColor).Render("[bot]") + " "
+		botBadge = lipgloss.NewStyle().Background(currentPalette.cyanColor).Foreground(currentPalette.tabActiveFG).Bold(true).Render("[bot]") + " "
 	}
 	dateCol := ""
 	if !it.Created.IsZero() {
 		dateCol = dim.Render(fmt.Sprintf("%6s", age(it.Created))) + "  "
 	}
-	meta := dim.Render(fmt.Sprintf("  @%s · +%d -%d%s", it.Author, it.Additions, it.Deletions, done))
+	meta := dim.Render(fmt.Sprintf("  @%s · ", it.Author)) + sizeStyle(it.Additions+it.Deletions).Render(fmt.Sprintf("+%d -%d", it.Additions, it.Deletions)) + dim.Render(done)
 	prefix := fmt.Sprintf("#%d ", it.Number)
 	budget := max(4, w-4-ansi.StringWidth(dateCol)-ansi.StringWidth(badge)-ansi.StringWidth(botBadge)-ansi.StringWidth(stBadge)-ansi.StringWidth(prefix)-ansi.StringWidth(meta))
 	title := ansi.Truncate(it.Title, budget, "…")
@@ -475,9 +475,25 @@ func inboxRow(it github.InboxItem, on, highlight bool, p app.Progress, w int) st
 		return "  " + dateCol + badge + botBadge + stBadge + bold.Render(prefix+title) + meta
 	}
 	if it.IsBot {
-		return "  " + dateCol + botBadge + stBadge + dim.Render(prefix+title) + meta
+		return "  " + dateCol + botBadge + stBadge + lipgloss.NewStyle().Foreground(currentPalette.cyanColor).Render(prefix+title) + meta
 	}
 	return "  " + dateCol + stBadge + prefix + title + meta
+}
+
+// sizeStyle colours a PR's changed-line count: the bigger the PR, the louder.
+// ponytail: fixed line thresholds; make them relative to the repo if they misfire.
+func sizeStyle(lines int) lipgloss.Style {
+	switch {
+	case lines >= 1000:
+		return overSty
+	case lines >= 400:
+		return delSty
+	case lines >= 100:
+		return warn
+	case lines >= 20:
+		return lipgloss.NewStyle().Foreground(currentPalette.textPrimary)
+	}
+	return dim
 }
 
 func age(t time.Time) string {
