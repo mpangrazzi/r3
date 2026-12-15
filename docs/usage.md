@@ -22,7 +22,7 @@ Reviewed marks follow the content of each Change. After a force-push, you reread
 
 [GLOSSARY.md](../GLOSSARY.md) defines each term.
 
-The [demo](images/demo.gif) and screenshots pair the real diff from [Haystack PR #14160](https://github.com/deepset-ai/haystack/pull/14160) with a sample Goal, Code Areas, and Insight. The PR adds an optional progress bar.
+The [demo](images/haystack-review.gif) and screenshots pair the real diff from [Haystack PR #14160](https://github.com/deepset-ai/haystack/pull/14160) with a sample Goal, Code Areas, and Insight. The PR adds an optional progress bar.
 
 ![The PR Map groups 36 Changes into six Code Areas. The selected Async API area asks whether False overrides the environment setting.](images/pr-map.png)
 
