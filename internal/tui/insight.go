@@ -91,9 +91,9 @@ func (m *Model) insightOff() string {
 	if m.llm.opts.NoLLM {
 		return "LLM Insights off (--no-llm)"
 	}
-	if prov, _ := agent.SplitProviderModel(m.modelSpec()); prov == "claude" {
-		if _, err := exec.LookPath("claude"); err != nil {
-			return "LLM Insights off: claude is not installed"
+	if p := agent.Provider(m.modelSpec()); strings.HasSuffix(p.Wire, "-cli") {
+		if _, err := exec.LookPath(p.Name); err != nil {
+			return "LLM Insights off: " + p.Name + " is not installed"
 		}
 	}
 	return ""
@@ -104,8 +104,8 @@ func (m *Model) llmOff(d agent.InsightDef) string {
 	if off := m.insightOff(); off != "" {
 		return off
 	}
-	if prov, _ := agent.SplitProviderModel(m.modelSpec()); d.NeedsRepo && prov != "claude" {
-		return fmt.Sprintf("%s needs claude to read the repository (current: %s)", d.Name, prov)
+	if p := agent.Provider(m.modelSpec()); d.NeedsRepo && !p.Repo {
+		return fmt.Sprintf("%s needs claude or codex to read the repository (current: %s)", d.Name, p.Name)
 	}
 	return ""
 }

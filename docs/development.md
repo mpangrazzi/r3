@@ -13,6 +13,12 @@ go test ./...
 
 The full test suite takes a few minutes. `TestLargePRBudgets` checks first paint, frame time, and memory on a generated 1,000-file PR. It skips itself when `CI` is set, because shared runners are too slow for its time limits.
 
+`TestLiveIsolation` runs the real `codex` and `agy` CLIs against a hostile worktree. It spends model calls and needs both CLIs logged in, so it runs only when you ask for it, and never in CI. Run it after you upgrade either CLI:
+
+```sh
+R3_LIVE_AGENTS=1 R3_LIVE_CODEX_MODEL=gpt-6-luna go test ./internal/agent -run Live -v
+```
+
 The tests use two seams:
 
 - **App seam** in `internal/apptest`: the real TUI against a real temporary git repository, with fake `gh` and `claude` programs first on `PATH`. Tests send keys and check the rendered screen and the recorded calls.

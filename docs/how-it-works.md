@@ -8,6 +8,7 @@ r3 builds the review from git first and adds LLM results on top.
 - r3 shows the view built from the diff first and adds the LLM results as they arrive. The UI never waits for the LLM ([ADR 0002](adr/0002-deterministic-first-llm-overlay.md)).
 - A Change is a symbol. r3 finds it by parsing both sides of each file with tree-sitter, for Go, Python, JavaScript, TypeScript, and TSX. For other files it falls back to diff hunks ([ADR 0004](adr/0004-change-is-a-symbol-via-tree-sitter.md)).
 - A reviewed mark is stored under a hash of the Change's content. The mark survives a rebase and clears when the content changes ([ADR 0005](adr/0005-reviewed-marks-keyed-by-content-hash.md)).
+- codex and agy never run inside the PR's worktree, because both would start the PR's own MCP servers there ([ADR 0009](adr/0009-codex-and-agy-cli-backends.md)).
 - Each Edit runs in its own temporary worktree. r3 never force-pushes ([ADR 0006](adr/0006-each-edit-in-its-own-worktree.md)).
 - r3 asks once for each head commit before it runs the PR's tests, benchmarks, or linters ([ADR 0007](adr/0007-consent-before-running-pr-code.md)).
 

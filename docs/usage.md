@@ -39,9 +39,9 @@ Flags can go before or after the argument:
 
 | Flag | Meaning |
 |---|---|
-| `--provider p` | LLM provider: `claude` (default), `anthropic`, `openai`, `deepseek`, `openrouter`, `ollama`, or `openai-compat` |
+| `--provider p` | LLM provider: `claude` (default), `codex`, `agy`, `anthropic`, `openai`, `deepseek`, `openrouter`, `ollama`, or `openai-compat` |
 | `--model m` | Model name, or `provider:model`, for example `sonnet` or `openai:gpt-4o` |
-| `--effort e` | Effort for `claude`: `low`, `medium`, `high`, `xhigh`, or `max` |
+| `--effort e` | Effort for `claude`, `codex`, or `agy`: `low`, `medium`, `high`, `xhigh`, or `max` |
 | `--colors c` | Colors: `textual-dark`, `tokyo-night`, `catppuccin`, `gruvbox`, or `github-light` |
 | `--no-llm` | Never run an LLM |
 

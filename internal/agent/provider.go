@@ -19,12 +19,18 @@ type ProviderSpec struct {
 	DefaultModel string
 	BaseURL      string
 	EnvKey       string // environment variable holding the API key ("" for local/CLI)
-	Wire         string // "claude-cli" | "anthropic" | "openai"
+	Wire         string // "claude-cli" | "codex-cli" | "agy-cli" | "anthropic" | "openai"
+	// Repo means the provider reads the PR worktree, so it can run the
+	// Insights that need the repository, and make Edits.
+	Repo   bool
+	Effort bool // takes --effort
 }
 
 // Providers is the registry of supported LLM backends.
 var Providers = []ProviderSpec{
-	{Name: "claude", DefaultModel: "sonnet", Wire: "claude-cli"},
+	{Name: "claude", DefaultModel: "sonnet", Wire: "claude-cli", Repo: true, Effort: true},
+	{Name: "codex", DefaultModel: "default", Wire: "codex-cli", Repo: true, Effort: true},
+	{Name: "agy", DefaultModel: "default", Wire: "agy-cli", Effort: true},
 	{Name: "anthropic", DefaultModel: "claude-sonnet-4-5-20250929", BaseURL: "https://api.anthropic.com/v1/messages", EnvKey: "ANTHROPIC_API_KEY", Wire: "anthropic"},
 	{Name: "openai", DefaultModel: "gpt-4o", BaseURL: "https://api.openai.com/v1/chat/completions", EnvKey: "OPENAI_API_KEY", Wire: "openai"},
 	{Name: "deepseek", DefaultModel: "deepseek-chat", BaseURL: "https://api.deepseek.com/v1/chat/completions", EnvKey: "DEEPSEEK_API_KEY", Wire: "openai"},
@@ -70,6 +76,13 @@ func ResolveModel(providerFlag, modelFlag string) string {
 	return spec.Name + ":" + m
 }
 
+// Provider is the spec of modelSpec's provider.
+func Provider(modelSpec string) ProviderSpec {
+	p, _ := SplitProviderModel(modelSpec)
+	spec, _ := lookupProvider(p)
+	return spec
+}
+
 // SplitProviderModel splits a canonical model string into provider and model.
 func SplitProviderModel(spec string) (provider, model string) {
 	if p, m, ok := strings.Cut(spec, ":"); ok {
@@ -90,7 +103,7 @@ var httpClient = &http.Client{Timeout: 120 * time.Second}
 
 func runHTTPProvider(ctx context.Context, spec ProviderSpec, model string, j Job, out any) error {
 	if j.Kind == Edit {
-		return &Error{Subtype: "unsupported", Detail: fmt.Sprintf("provider %q supports Overview, Insights, and Commit Messages; file Edits require --provider claude", spec.Name)}
+		return &Error{Subtype: "unsupported", Detail: fmt.Sprintf("provider %q supports Overview, Insights, and Commit Messages; file Edits require --provider claude or codex", spec.Name)}
 	}
 	baseURL := cmp.Or(os.Getenv("R3_BASE_URL"), spec.BaseURL)
 	if baseURL == "" {

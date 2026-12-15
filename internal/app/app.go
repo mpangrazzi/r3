@@ -22,7 +22,7 @@ import (
 
 // Options are r3's application options.
 type Options struct {
-	Provider string // --provider: claude, anthropic, openai, deepseek, openrouter, ollama, openai-compat
+	Provider string // --provider: claude, codex, agy, anthropic, openai, deepseek, openrouter, ollama, openai-compat
 	Model    string // --model: model name or provider:model (see agent.ResolveModel)
 	Effort   string // --effort: claude's effort level, low to max
 	Theme    string // --theme: UX + syntax color theme name

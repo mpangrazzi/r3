@@ -1,4 +1,4 @@
-// Package agent runs structured LLM jobs via the Claude CLI or HTTP API providers.
+// Package agent runs structured LLM jobs via the claude, codex or agy CLI, or HTTP API providers.
 // Claude CLI jobs run isolated from the PR's own Claude config (ADR 0003): user
 // settings only, no project MCP servers, a fixed tool allowlist, and the worktree
 // as working dir.
@@ -79,6 +79,12 @@ func Run(ctx context.Context, j Job, out any) error {
 		spec, ok := lookupProvider(prov)
 		if !ok {
 			return &Error{Subtype: "config", Detail: "unknown provider: " + prov}
+		}
+		switch spec.Wire {
+		case "agy-cli":
+			return runAgy(ctx, model, j, out)
+		case "codex-cli":
+			return runCodex(ctx, model, j, out)
 		}
 		return runHTTPProvider(ctx, spec, model, j, out)
 	}

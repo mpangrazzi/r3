@@ -232,7 +232,7 @@ func TestRepoReadingInsightsNeedClaude(t *testing.T) {
 	s := h.Open("7", 120, 40)
 	s.Keys("j", " ", "2")
 
-	expect(t, s.Frame(), []string{"Impact needs claude to read the repository (current: deepseek)"}, nil)
+	expect(t, s.Frame(), []string{"Impact needs claude or codex to read the repository (current: deepseek)"}, nil)
 	for item, grey := range map[string]bool{"2 Impact": true, "1 Explain": false, "3 Risks": false} {
 		if strings.Contains(s.Styled(), "244m"+item) != grey {
 			t.Errorf("%q greyed out = %v, want %v", item, !grey, grey)

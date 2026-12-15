@@ -32,17 +32,25 @@ type OverviewResult struct {
 	Goal        string               `json:"goal"`
 	Themes      []OverviewTheme      `json:"themes"`
 	Connections []OverviewConnection `json:"connections,omitempty"`
-	ChangeRoles map[string]string    `json:"change_roles,omitempty"`
+	ChangeRoles []OverviewRole       `json:"change_roles,omitempty"`
+}
+
+// OverviewRole is what one Change contributes to its Theme.
+type OverviewRole struct {
+	ID   string `json:"id"`
+	Role string `json:"role"`
 }
 
 // overviewSchema takes the JSON list of the digest's Change IDs, the only
 // values change_ids may hold.
-const overviewSchema = `{"type":"object","additionalProperties":false,"required":["goal","themes"],"properties":{` +
+// It is strict (every property required, no free-form maps) because codex's
+// --output-schema accepts nothing else.
+const overviewSchema = `{"type":"object","additionalProperties":false,"required":["goal","themes","connections","change_roles"],"properties":{` +
 	`"goal":{"type":"string"},` +
 	`"themes":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title","summary","why","change_ids"],"properties":{` +
 	`"title":{"type":"string"},"summary":{"type":"string"},"why":{"type":"string"},"change_ids":{"type":"array","items":{"type":"string","enum":%s}}}}},` +
 	`"connections":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["from","to","label"],"properties":{"from":{"type":"string"},"to":{"type":"string"},"label":{"type":"string"}}}},` +
-	`"change_roles":{"type":"object","additionalProperties":{"type":"string"}}}}`
+	`"change_roles":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","role"],"properties":{"id":{"type":"string"},"role":{"type":"string"}}}}}}`
 
 const (
 	// MaxDigestTokens caps the Overview prompt, estimated at 4 bytes a token.
@@ -67,7 +75,7 @@ const DefaultGoalPrompt = `One to two concise sentences describing the full PR g
 // fields hold.
 const DefaultThemesPrompt = `- themes: about six Themes, each a set of Changes that serve one purpose, which may cross files. Order them by how much reviewer attention they need, most first. Group test-only changes into a single Tests theme (or keep a test inside the single feature theme it covers) rather than creating multiple separate test themes, and consolidate scattered docs/config changes into one theme. Give each a short title, a 2-sentence summary explaining what this area does and what changed, and a one-line why: what the reviewer should verify or watch out for.
 - connections: directed relationships between Themes (using exact Theme titles for from and to) with a concise label explaining how they connect (e.g. "produces parsed Review consumed by", "persists state read by").
-- change_roles: a map from Change ID to a concise one-line explanation of what that Change contributes to its Theme, for at most 30 Changes: those whose symbol and file alone do not say it. Omit the rest.`
+- change_roles: a list of Change IDs, each with a concise one-line explanation of what that Change contributes to its Theme, for at most 30 Changes: those whose symbol and file alone do not say it. Omit the rest.`
 
 const overviewTail = `Put every Change ID listed below in exactly one Theme. Copy the ID from its heading exactly, without the symbol or anything else.
 Lockfiles, generated and vendored files, pure renames and whitespace-only edits are already set aside; they are not listed.
@@ -164,7 +172,8 @@ func (g OverviewResult) Apply(r *analysis.Review) *analysis.Review {
 	for id, c := range r.Changes {
 		changes[id] = c
 	}
-	for rawID, role := range g.ChangeRoles {
+	for _, cr := range g.ChangeRoles {
+		rawID, role := cr.ID, cr.Role
 		f := strings.Fields(rawID)
 		if len(f) == 0 || strings.TrimSpace(role) == "" {
 			continue

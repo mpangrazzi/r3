@@ -24,7 +24,7 @@ r3 also needs:
 
 - `git`, and a clone of the repository you review, with its `origin` on github.com.
 - [`gh`](https://cli.github.com), logged in with `gh auth login`.
-- [`claude`](https://code.claude.com), logged in, for the LLM features. Without it, run `r3 --no-llm` or pick an [HTTP provider](docs/configuration.md#llm-providers).
+- [`claude`](https://code.claude.com), logged in, for the LLM features. `codex` and `agy` work too (`--provider codex`). Without any of them, run `r3 --no-llm` or pick an [HTTP provider](docs/configuration.md#llm-providers).
 
 ## Quick start
 

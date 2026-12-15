@@ -13,15 +13,32 @@ r3 has no config file. It reads flags, environment variables, and the settings y
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY` | Keys for those providers. `ollama` needs none. |
 | `EDITOR` | Editor that `o` opens |
 
-`G` edits the model, the effort for `claude`, and the prompts that write the Goal and the Themes. Changes apply at once and are saved for every PR. A flag or an environment variable wins over the saved model.
+`G` edits the model, the effort, and the prompts that write the Goal and the Themes. Changes apply at once and are saved for every PR. A flag or an environment variable wins over the saved model.
 
 ## LLM providers
 
 By default r3 runs every LLM job with `claude -p`, kept apart from the PR's own Claude config. It loads your user settings only, no project MCP servers or hooks, gives Claude read-only tools, and caps turns and cost ([ADR 0003](adr/0003-claude-cli-sole-agent-backend.md)).
 
-An HTTP provider can write the Goal, the Themes, and most Insights instead ([ADR 0008](adr/0008-http-providers-for-analysis-only.md)). It sees only the prompt and can't read the repository. So Impact and the LLM part of Style are turned off, and Edits still need `claude`. r3 sends the PR's code to a third-party API only when you pick that provider.
+Two other agent CLIs can do the same work with your own login ([ADR 0009](adr/0009-codex-and-agy-cli-backends.md)). Neither runs inside the PR's worktree, because both would start the PR's own MCP servers there.
+
+- `codex` reads the worktree inside codex's read-only sandbox, so it runs every Insight. It makes Edits in the workspace-write sandbox, which allows writes only in the worktree and turns the network off.
+- `agy` sees only the prompt, like an HTTP provider. All its shell commands are denied.
+
+An HTTP provider can write the Goal, the Themes, and most Insights ([ADR 0008](adr/0008-http-providers-for-analysis-only.md)). It sees only the prompt and can't read the repository.
+
+| Provider | Goal, Themes, most Insights | Impact and Style (they read the repository) | Edits | `--effort` |
+|---|---|---|---|---|
+| `claude` | yes | yes | yes | yes |
+| `codex` | yes | yes | yes | yes, `max` runs as `xhigh` |
+| `agy` | yes | no | no | yes |
+| HTTP providers | yes | no | no | no |
+
+r3 sends the PR's code to a third-party service only when you pick that provider.
 
 ```sh
+r3 --provider codex 1234
+r3 --model codex:gpt-6-luna 1234
+r3 --provider agy 1234
 OPENAI_API_KEY=... r3 --provider openai 1234
 r3 --model ollama:qwen2.5-coder:14b 1234
 R3_BASE_URL=http://localhost:8000/v1/chat/completions r3 --provider openai-compat --model my-model 1234

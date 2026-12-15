@@ -102,11 +102,12 @@ func (m *Model) editOff() string {
 	if s := m.insightOff(); s != "" {
 		return strings.Replace(s, "Insights", "Edits", 1)
 	}
-	if prov, _ := agent.SplitProviderModel(m.modelSpec()); prov != "claude" {
-		return fmt.Sprintf("Edits require --provider claude (current: %s)", prov)
+	p := agent.Provider(m.modelSpec())
+	if !p.Repo {
+		return fmt.Sprintf("Edits require --provider claude or codex (current: %s)", p.Name)
 	}
-	if _, err := exec.LookPath("claude"); err != nil {
-		return "LLM Edits off: claude is not installed"
+	if _, err := exec.LookPath(p.Name); err != nil {
+		return "LLM Edits off: " + p.Name + " is not installed"
 	}
 	if m.wt.Path == "" {
 		return "the PR worktree is not ready yet"

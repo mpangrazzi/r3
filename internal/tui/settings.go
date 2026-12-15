@@ -29,7 +29,7 @@ const (
 )
 
 var (
-	modelPresets  = []string{"claude:sonnet", "claude:opus", "claude:haiku"}
+	modelPresets  = []string{"claude:sonnet", "claude:opus", "claude:haiku", "codex:default", "agy:default"}
 	effortPresets = []string{"", "low", "medium", "high", "xhigh", "max"}
 )
 
@@ -127,11 +127,11 @@ func (m *Model) settingsLines(w int) []string {
 	p := &m.set
 	tw := max(16, w-6)
 	effort := cmp.Or(p.s.Effort, "default")
-	if prov, _ := agent.SplitProviderModel(p.s.Model); prov != "claude" {
-		effort += dim.Render("  (claude only)")
+	if !agent.Provider(p.s.Model).Effort {
+		effort += dim.Render("  (not used by this provider)")
 	}
 	rows := []struct{ label, value, hint string }{
-		{"Model", p.s.Model, "←/→ sonnet, opus, haiku · enter types any provider:model"},
+		{"Model", p.s.Model, "←/→ claude, codex, agy · enter types any provider:model"},
 		{"Effort", effort, "←/→ low to max"},
 		{"Goal prompt", "", "enter edits · ctrl+j new line · ctrl+u clears · r resets"},
 		{"Themes prompt", "", "what the Themes, their links and Change roles say · enter edits · r resets"},

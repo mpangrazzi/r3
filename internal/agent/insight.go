@@ -136,7 +136,7 @@ const (
 func InsightJob(d InsightDef, s Scope, c Context, q string) Job {
 	var b strings.Builder
 	b.WriteString(insightInstructions)
-	if prov, _ := SplitProviderModel(c.Model); prov == "claude" {
+	if Provider(c.Model).Repo {
 		b.WriteString("Your working directory is a checkout of the PR head. Use Read, Grep and Glob to look at the surrounding code when you need it.\n")
 	} else {
 		b.WriteString("You see only the diff below, not the repository: say so rather than guess about code you cannot see.\n")

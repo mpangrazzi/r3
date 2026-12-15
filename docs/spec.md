@@ -2,7 +2,7 @@
 
 The design r3 v1 was built from: the problem, the user stories, and the decisions behind the code. Where it and the code disagree, the code wins; the key table in `internal/tui/keys.go` (listed by `?` in the app) is the reference for keys.
 
-**Vocabulary:** `GLOSSARY.md`. **Decisions:** `docs/adr/0001`–`0008`. **Facts:** `docs/research/2026-12-11-r3-facts.md`.
+**Vocabulary:** `GLOSSARY.md`. **Decisions:** `docs/adr/0001`–`0009`. **Facts:** `docs/research/2026-12-11-r3-facts.md`.
 
 ## Problem Statement
 
@@ -124,7 +124,7 @@ The deterministic structure appears at once. The LLM-written Goal and Themes str
 - **Single Go binary `r3`**, Go ≥ 1.26. Stack: Bubble Tea v2 and Lip Gloss v2 (`charm.land/...`), chroma v3 for highlighting, official `go-tree-sitter` pinned to a commit with per-language grammar modules (Go, Python, JavaScript, TypeScript, TSX), go-gitdiff to parse `git diff` output. External tools are invoked as subprocesses: `git`, `gh` (REST and GraphQL via `gh api`, so auth is gh's), `claude`, and the repo's own linters and test runners.
 - **Deterministic first, LLM overlay** (ADR 0002). Every LLM result is an overlay on a model that is already complete and usable without it.
 - **Local clone + cached worktree per PR** (ADR 0001), fetched from `pull/N/head`. The user's own working tree is never touched.
-- **Isolated agent runs** (ADR 0003): Edits always, and analysis by default, run through `claude -p`; the Overview and most Insights may instead go to an HTTP provider (ADR 0008). Every `claude -p` run uses `--setting-sources user --strict-mcp-config`, `--output-format json`, a per-job `--allowedTools` allowlist (analysis: `Read, Grep, Glob`; Edits: plus `Edit, Write` with `--permission-mode acceptEdits`; never `Bash`), process working directory = the relevant worktree, and `--json-schema` where output is structured. The result is read from `structured_output` only when `subtype == "success"`.
+- **Isolated agent runs** (ADR 0003): Edits always, and analysis by default, run through `claude -p`; the Overview and most Insights may instead go to an HTTP provider (ADR 0008), and everything may go to `codex`, or the Overview and most Insights to `agy`, both run outside the worktree (ADR 0009). Every `claude -p` run uses `--setting-sources user --strict-mcp-config`, `--output-format json`, a per-job `--allowedTools` allowlist (analysis: `Read, Grep, Glob`; Edits: plus `Edit, Write` with `--permission-mode acceptEdits`; never `Bash`), process working directory = the relevant worktree, and `--json-schema` where output is structured. The result is read from `structured_output` only when `subtype == "success"`.
 
 ### Modules (deep modules, small interfaces)
 
@@ -200,7 +200,7 @@ Plus:
 - Bench for languages other than Go.
 - Sandboxing PR code execution beyond consent.
 - Any aggregate "score".
-- LLM providers other than `claude -p` for Edits. HTTP providers run the Overview and the Insights that need no repository access (ADR 0008).
+- LLM providers other than `claude -p` and `codex` for Edits. HTTP providers and `agy` run the Overview and the Insights that need no repository access (ADR 0008, ADR 0009).
 - Mouse-first interaction (mouse may work incidentally; keyboard is the contract).
 - Writing PR descriptions, opening PRs, or merging. r3 never merges.
 

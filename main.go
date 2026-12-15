@@ -14,7 +14,7 @@ import (
 
 func main() {
 	var o tui.Options
-	flag.StringVar(&o.Provider, "provider", "", "LLM provider: claude, anthropic, openai, deepseek, openrouter, ollama, openai-compat (default $R3_PROVIDER, then claude)")
+	flag.StringVar(&o.Provider, "provider", "", "LLM provider: claude, codex, agy, anthropic, openai, deepseek, openrouter, ollama, openai-compat (default $R3_PROVIDER, then claude)")
 	flag.StringVar(&o.Model, "model", "", "LLM model or provider:model (e.g. deepseek:deepseek-chat, openai:gpt-4o, sonnet; default $R3_MODEL)")
 	flag.StringVar(&o.Effort, "effort", "", "claude effort: low, medium, high, xhigh, max (G changes it mid-session)")
 	flag.StringVar(&o.Theme, "colors", "", "color palette: textual-dark, tokyo-night, catppuccin, gruvbox, github-light (T cycles it)")

@@ -1,0 +1,73 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+)
+
+// agyNoTools denies agy every shell command. Headless agy also denies
+// write_file, since it cannot prompt. The user's own allow list (which may hold
+// gh or git push) would otherwise apply to a prompt that carries the PR's diff.
+const agyNoTools = `{"permissions":{"allow":[],"deny":["command(*)"]}}`
+
+// runAgy runs j through the Antigravity CLI. agy loads a workspace's
+// .agents/mcp_config.json and AGENTS.md even when the workspace is untrusted,
+// so it never runs in the worktree: it gets an empty temporary directory and
+// the prompt alone, like an HTTP provider (ADR 0009).
+func runAgy(ctx context.Context, model string, j Job, out any) error {
+	if j.Kind == Edit {
+		return &Error{Subtype: "unsupported", Detail: "provider \"agy\" supports Overview, Insights, and Commit Messages; file Edits require --provider claude or codex"}
+	}
+	if _, err := exec.LookPath("agy"); err != nil {
+		return &Error{Subtype: "not_installed", Detail: "agy is not installed"}
+	}
+	dir, err := os.MkdirTemp("", "r3-agy-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+
+	args := []string{"-p", j.Prompt, "--output-format", "json", "--json-schema", j.Schema, "--settings", agyNoTools}
+	if model != "default" {
+		args = append(args, "--model", model)
+	}
+	if j.Effort != "" {
+		args = append(args, "--effort", j.Effort)
+	}
+	cmd := exec.CommandContext(ctx, "agy", args...)
+	cmd.Dir = dir // stdin stays nil: the null device
+	stdout, runErr := cmd.Output()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var res struct {
+		Status           string          `json:"status"`
+		Response         string          `json:"response"`
+		StructuredOutput json.RawMessage `json:"structured_output"`
+	}
+	if err := json.Unmarshal(stdout, &res); err != nil || res.Status == "" {
+		detail := fmt.Sprint(runErr)
+		if len(stdout) > 0 {
+			detail = firstLine(string(stdout))
+		}
+		var ee *exec.ExitError
+		if errors.As(runErr, &ee) && len(ee.Stderr) > 0 {
+			detail = firstLine(string(ee.Stderr))
+		}
+		return &Error{Subtype: "no_result", Detail: detail}
+	}
+	if res.Status != "SUCCESS" {
+		return &Error{Subtype: res.Status, Detail: firstLine(res.Response)}
+	}
+	if len(res.StructuredOutput) == 0 || string(res.StructuredOutput) == "null" {
+		return &Error{Subtype: "no_structured_output", Detail: firstLine(res.Response)}
+	}
+	if err := json.Unmarshal(res.StructuredOutput, out); err != nil {
+		return &Error{Subtype: "invalid_output", Detail: err.Error()}
+	}
+	return nil
+}
