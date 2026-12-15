@@ -20,7 +20,7 @@ func TestCommentGoesOnTheCursorLineNotTheTopRow(t *testing.T) {
 	h := apptest.New(t, widgets)
 	s := inSizeGo(h)
 	s.Keys("j", "j") // 2 lines down: new line 8, "return 99"
-	expect(t, s.Frame(), []string{"▶       8"}, nil)
+	expect(t, s.Frame(), []string{"▶        8"}, nil)
 	s.Keys("c")
 	typeText(s, "why")
 	s.Keys("enter")

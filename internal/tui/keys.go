@@ -5,10 +5,13 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/mpangrazzi/r3/internal/app"
 )
 
 type overlay int
@@ -19,6 +22,7 @@ const (
 	paletteOverlay
 	signalsOverlay
 	searchOverlay
+	settingsOverlay
 )
 
 // keyDef is one key: the dispatcher runs do, the `?` overlay lists key and
@@ -32,17 +36,29 @@ type keyDef struct {
 
 func keyTable() []keyDef {
 	return append([]keyDef{
+		{"tab", "switch tab", "switch between the Map (Themes and how they connect) and the Diff", nil},
 		{"j/k", "move", "move down / up", nil},
 		{"l/enter", "in", "go in", nil},
 		{"h/esc", "out", "go out", nil},
 		{"d", "full diff", "full diff of a Noise Change", nil},
 		{"+", "expand", "expand the Change: surrounding lines, whole file, back", (*Model).expandChange},
 		{"s", "side-by-side", "toggle side-by-side diff (needs 160+ columns)", (*Model).toggleSide},
+		{"z", "zoom diff", "toggle full-width code pane (hide/show sidebar)", (*Model).toggleZoom},
+		{"T", "colors", "cycle the color palette (also ctrl+t in the Inbox, --colors at launch)", func(m *Model) tea.Cmd {
+			m.note = "Colors: " + m.cycleColorTheme()
+			return nil
+		}},
+		{"{", "prev stack PR", "open the parent (down-stack) PR in a stacked PR chain", (*Model).prevStackPR},
+		{"}", "next stack PR", "open the child (up-stack) PR in a stacked PR chain", (*Model).nextStackPR},
+		{"O", "open on GitHub", "open the PR in the browser, for CI logs and the conversation", (*Model).openBrowser},
+		{">", "next thread", "jump to the next unresolved review thread", (*Model).nextThread},
+		{"G", "analysis settings", "model, effort and the prompts that write the Goal and Themes; saved for every PR, applied at once", (*Model).openSettings},
 		{"o", "open in editor", "open the current line in $EDITOR in the PR worktree", (*Model).openEditor},
 		{"x", "mark reviewed", "toggle the Reviewed mark of the Change (delete a Draft Comment in the pending review)", (*Model).toggleReviewed},
-		{"c", "comment", "in code: Draft Comment on the line, or the selected range", nil},
-		{"v", "select range", "in code: start a line range; j/k extend, c comments, esc cancels", nil},
-		{"P", "pending review", "the pending review: e edit, x delete, s submit (comment, approve, request changes)", nil},
+		{"c", "comment", "in code: add or edit a Draft Comment on the line or selected range", nil},
+		{"S", "suggest change", "in code: suggest a replacement for the line or selected range (RIGHT side)", nil},
+		{"v", "select range", "in code: start a line range; j/k extend, c comments, S suggests, esc cancels", nil},
+		{"P", "pending review", "the pending review: e edit, S suggestion, x delete, s submit", nil},
 		{"r/R", "reply / resolve", "in code, on a thread: r reply, R resolve or unresolve", nil},
 		{"n", "next unreviewed", "next unreviewed Change (n/N step search hits while a search is kept)", (*Model).nextUnreviewed},
 		{"N", "previous unreviewed", "previous unreviewed Change", (*Model).prevUnreviewed},
@@ -65,15 +81,16 @@ func keyTable() []keyDef {
 // enter, while n/N step through hits.
 type search struct {
 	q     input
-	hits  []hit
+	hits  []app.SearchHit
 	at    int
 	prior nav
 	kept  bool // enter pressed: n/N and esc belong to the search
 }
 
-type hit struct{ theme, change, line int }
-
 type editorDoneMsg struct{ err error }
+
+// noteMsg is a background command's line for the status bar.
+type noteMsg string
 
 // viewKey is Update's hook for overlays, search stepping and the table keys.
 func (m *Model) viewKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
@@ -81,7 +98,9 @@ func (m *Model) viewKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if k == "ctrl+c" {
 		return nil, false
 	}
-	m.note = ""
+	if k != "tab" {
+		m.note = ""
+	}
 	switch m.ov {
 	case helpOverlay, signalsOverlay:
 		page := max(1, m.overlayRows()-1)
@@ -101,6 +120,8 @@ func (m *Model) viewKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return nil, true
 	case paletteOverlay:
 		return m.paletteKey(msg), true
+	case settingsOverlay:
+		return m.settingsKey(msg), true
 	case searchOverlay:
 		m.searchKey(msg)
 		return nil, true
@@ -139,13 +160,17 @@ func keyByName(k string) *keyDef {
 func (m *Model) paletteKey(msg tea.KeyPressMsg) tea.Cmd {
 	cmds := m.paletteMatches()
 	switch msg.String() {
-	case "down":
-		m.sel = min(m.sel+1, len(cmds)-1)
-	case "up":
-		m.sel = max(m.sel-1, 0)
+	case "down", "ctrl+n":
+		if len(cmds) > 0 {
+			m.sel = clamp(m.sel+1, 0, len(cmds)-1)
+		}
+	case "up", "ctrl+p":
+		if len(cmds) > 0 {
+			m.sel = clamp(m.sel-1, 0, len(cmds)-1)
+		}
 	case "enter":
 		m.ov = noOverlay
-		if m.sel < len(cmds) {
+		if m.sel >= 0 && m.sel < len(cmds) {
 			return cmds[m.sel].do(m)
 		}
 	case "esc":
@@ -162,23 +187,26 @@ func (m *Model) paletteKey(msg tea.KeyPressMsg) tea.Cmd {
 func (m *Model) paletteMatches() []keyDef {
 	var out []keyDef
 	for _, d := range keyTable() {
-		if d.do != nil && fuzzy(m.q.text, d.name) {
+		if d.do != nil && app.Fuzzy(m.q.text, d.name) {
 			out = append(out, d)
 		}
 	}
-	return out
-}
-
-func fuzzy(q, s string) bool {
-	s = strings.ToLower(s)
-	for _, r := range strings.ToLower(q) {
-		i := strings.IndexRune(s, r)
-		if i < 0 {
-			return false
-		}
-		s = s[i+len(string(r)):]
+	// A word that starts with the query beats a scattered match.
+	q := strings.ToLower(m.q.text)
+	starts := func(d keyDef) bool {
+		n := strings.ToLower(d.name)
+		return strings.HasPrefix(n, q) || strings.Contains(n, " "+q)
 	}
-	return true
+	slices.SortStableFunc(out, func(a, b keyDef) int {
+		switch {
+		case starts(a) && !starts(b):
+			return -1
+		case starts(b) && !starts(a):
+			return 1
+		}
+		return 0
+	})
+	return out
 }
 
 func (m *Model) startSearch() tea.Cmd {
@@ -201,7 +229,7 @@ func (m *Model) searchKey(msg tea.KeyPressMsg) {
 		}
 		return
 	}
-	m.sr.hits, m.sr.at = m.findHits(m.sr.q.text), 0
+	m.sr.hits, m.sr.at = app.FindHits(m.review, m.sr.q.text), 0
 	if len(m.sr.hits) > 0 {
 		m.jump(m.sr.hits[0])
 	} else {
@@ -214,42 +242,16 @@ func (m *Model) stepSearch(d int) {
 	m.jump(m.sr.hits[m.sr.at])
 }
 
-// findHits lists, in tree order, Changes whose symbol or path contains q and
-// each diff line whose text does (case-insensitive).
-func (m *Model) findHits(q string) []hit {
-	if q == "" {
-		return nil
-	}
-	q = strings.ToLower(q)
-	var hs []hit
-	for ti, t := range m.review.Themes {
-		for ci, id := range t.ChangeIDs {
-			c := m.review.Changes[id]
-			if strings.Contains(strings.ToLower(c.Symbol+" "+c.File), q) {
-				hs = append(hs, hit{ti, ci, -1})
-			}
-			if c.Noise != "" {
-				continue
-			}
-			for i, l := range c.Lines {
-				if strings.Contains(strings.ToLower(l.Text), q) {
-					hs = append(hs, hit{ti, ci, i})
-				}
-			}
-		}
-	}
-	return hs
-}
-
 // jump moves to a hit: line < 0 selects the Change, else its diff line.
-func (m *Model) jump(h hit) {
-	m.nav.open[h.theme] = true
-	m.nav.theme, m.nav.change = h.theme, h.change
+func (m *Model) jump(h app.SearchHit) {
+	m.tab = diffTab
+	m.nav.open[h.Theme] = true
+	m.nav.theme, m.nav.change = h.Theme, h.Change
 	m.nav.focus = onChange
-	if h.line >= 0 {
+	if h.Line >= 0 {
 		m.nav.focus = inCode
 		p := m.posOf(m.change().ID)
-		p.line, p.sub = h.line, 0
+		p.line, p.sub = h.Line, 0
 	}
 }
 
@@ -262,10 +264,6 @@ func (m *Model) toggleSide() tea.Cmd {
 	return nil
 }
 
-// funcContext is the first expansion of a Change with no enclosing symbol:
-// in a file without a grammar, or an edit outside every symbol.
-const funcContext = 12
-
 // expandChange steps the code pane through the Change's hunks, its enclosing
 // symbol, and the whole file.
 func (m *Model) expandChange() tea.Cmd {
@@ -274,7 +272,7 @@ func (m *Model) expandChange() tea.Cmd {
 	}
 	c := m.change()
 	m.expand[c.ID] = (m.expand[c.ID] + 1) % 3
-	step := fmt.Sprintf("±%d lines of context", funcContext)
+	step := fmt.Sprintf("±%d lines of context", app.ExpandFallbackLines)
 	if c.End > 0 {
 		step = "enclosing " + c.Symbol
 	}
@@ -291,7 +289,7 @@ func (m *Model) openEditor() tea.Cmd {
 	if m.nav.focus == inCode {
 		from = max(0, m.cursorAt().line)
 	}
-	for _, l := range append(c.Lines[from:], c.Lines[:from]...) {
+	for _, l := range slices.Concat(c.Lines[from:], c.Lines[:from]) {
 		if l.New > 0 {
 			line = l.New
 			break
@@ -311,35 +309,78 @@ func (m *Model) openEditor() tea.Cmd {
 	return tea.ExecProcess(cmd, func(err error) tea.Msg { return editorDoneMsg{err} })
 }
 
+// boxOverlay reports whether an overlay replaces the panes with its box;
+// search types in the status line instead.
+func (m *Model) boxOverlay() bool { return m.ov != noOverlay && m.ov != searchOverlay }
+
 // overlayView is the box that replaces the panes while an overlay is open.
 // Help and Signals scroll from ovTop, with a marker while more is below.
 func (m *Model) overlayView(h int) string {
 	lines := m.overlayLines()
-	if rows := h - 2; m.ov != paletteOverlay && len(lines) > rows {
-		lines = lines[min(m.ovTop, len(lines)-rows):]
+	total := len(lines)
+	rows := max(1, h-2)
+	top := 0
+	if m.ov == paletteOverlay {
+		// Keep the selected palette item visible when the list overflows.
+		selRow := m.sel + 2
+		if selRow >= rows {
+			top = selRow - rows + 1
+		}
+		lines = lines[min(top, len(lines)):]
+	} else if len(lines) > rows {
+		top = min(m.ovTop, len(lines)-rows)
+		lines = lines[top:]
 		if len(lines) > rows {
 			lines = append(lines[:rows-1:rows-1], dim.Render(fmt.Sprintf("↓ %d more below · j/k or PgUp/PgDn scroll", len(lines)-rows+1)))
 		}
 	}
-	return box(lines, m.w, h, true)
+	title := "Help"
+	switch m.ov {
+	case paletteOverlay:
+		title = "Command Palette"
+	case signalsOverlay:
+		title = "Signals"
+	case settingsOverlay:
+		title = "Analysis settings"
+	}
+	return panel(title, "esc closes", lines, m.w, h, true, currentPalette.cardBG, scrollInfo{top: top, visible: rows, total: total})
 }
 
-// overlayRows is how many rows the overlay box shows: all but the header,
-// the Goal line, the status line and the box's border.
-func (m *Model) overlayRows() int { return m.h - 5 }
+// overlayRows is how many rows the overlay box shows: total height minus header,
+// Goal lines, optional stack bar, footer, and the panel border.
+func (m *Model) overlayRows() int {
+	extra := len(m.goalLines())
+	if m.stackLine() != "" {
+		extra++
+	}
+	return max(1, m.h-4-extra)
+}
 
 func (m *Model) overlayLines() []string {
 	var lines []string
+	iw := panelInnerW(m.w)
 	switch m.ov {
 	case helpOverlay:
-		lines = []string{bold.Render("Keys") + dim.Render("  (esc closes)"), ""}
+		lines = []string{" " + bold.Render("Keys") + dim.Render("  (j/k scroll · esc closes)"), ""}
 		for _, d := range keyTable() {
-			if d.key != "" {
-				lines = append(lines, fmt.Sprintf("%s  %s", accent.Render(fmt.Sprintf("%-8s", d.key)), d.help))
+			if d.key == "" {
+				continue
+			}
+			kCol := " " + accent.Render(fmt.Sprintf("%-9s", d.key))
+			descW := max(16, iw-13)
+			wrapped := strings.Split(ansi.Wrap(d.help, descW, ""), "\n")
+			for i, wl := range wrapped {
+				if i == 0 {
+					lines = append(lines, kCol+"  "+wl)
+				} else {
+					lines = append(lines, strings.Repeat(" ", 12)+wl)
+				}
 			}
 		}
 	case signalsOverlay:
 		lines = m.signalOverlay()
+	case settingsOverlay:
+		lines = m.settingsLines(iw)
 	case paletteOverlay:
 		lines = []string{": " + m.q.text + "▏", ""}
 		for i, d := range m.paletteMatches() {

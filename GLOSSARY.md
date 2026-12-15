@@ -1,4 +1,4 @@
-# r3 (r3view)
+# r3 glossary
 
 A fast terminal tool for reviewing GitHub pull requests by intent rather than by file, with agent-assisted insights and edits.
 
@@ -20,9 +20,16 @@ _Avoid_: Hunk (a Change is often but not always a hunk), diff
 The Theme of Changes that need no human reading: generated files, lockfiles, vendored code, pure renames, whitespace-only changes. Always listed last.
 _Avoid_: Boilerplate, junk
 
+**Map**:
+The tab that shows the PR's Themes and how they connect (calls, references, tests between their Changes); the other tab is the Diff.
+_Avoid_: Graph
+
 **Reviewed**:
 A mark the Reviewer puts on a Change, tied to its content: it disappears if the Author changes that content.
 _Avoid_: Viewed, seen, done
+
+**Overview**:
+The LLM job that writes the Goal and the Themes for a PR head, cached per head SHA.
 
 ## Acting on a PR
 
@@ -47,6 +54,9 @@ _Avoid_: Fix, patch
 
 **Suggestion**:
 An Edit delivered as a GitHub suggestion comment, for the PR author to accept.
+
+**Commit**:
+Accepted Edits delivered as one commit pushed to the PR branch, never force-pushed; only offered when the Reviewer can push there.
 
 **Draft Comment**:
 A line comment held locally until the Review is submitted.

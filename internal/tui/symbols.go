@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
 )
@@ -28,31 +29,37 @@ func (m *Model) symbolsLoaded(msg symbolsMsg) tea.Cmd {
 	return m.startOverview()
 }
 
-const (
-	addWords = "\x1b[48;5;22m"
-	delWords = "\x1b[48;5;52m"
-	noWords  = "\x1b[49m"
-)
+const noWords = "\x1b[49m"
 
 // highlightLine is highlight plus a background on the words that changed.
 func (m *Model) highlightLine(file string, l analysis.Line) string {
 	code := m.highlight(file, l.Text)
-	if len(l.Words) == 0 {
-		return code
-	}
-	bg := addWords
-	if l.Kind == '-' {
-		bg = delWords
-	}
-	// highlight expands each tab to four spaces; shift the spans to match.
-	spans := make([]analysis.Span, len(l.Words))
-	for i, w := range l.Words {
-		spans[i] = analysis.Span{
-			Start: w.Start + 3*strings.Count(l.Text[:w.Start], "\t"),
-			End:   w.End + 3*strings.Count(l.Text[:w.End], "\t"),
+	if len(l.Words) > 0 {
+		bg := currentPalette.addWordBG
+		if l.Kind == '-' {
+			bg = currentPalette.delWordBG
 		}
+		// highlight expands each tab to four spaces; shift the spans to match.
+		spans := make([]analysis.Span, len(l.Words))
+		for i, w := range l.Words {
+			spans[i] = analysis.Span{
+				Start: w.Start + 3*strings.Count(l.Text[:w.Start], "\t"),
+				End:   w.End + 3*strings.Count(l.Text[:w.End], "\t"),
+			}
+		}
+		code = paintWords(code, spans, bg)
 	}
-	return paintWords(code, spans, bg)
+	if q := m.activeSearchQuery(); q != "" {
+		code = highlightSearch(code, q)
+	}
+	return code
+}
+
+func (m *Model) activeSearchQuery() string {
+	if m.ov == searchOverlay || m.sr.kept {
+		return m.sr.q.text
+	}
+	return ""
 }
 
 // paintWords sets background bg under the spans of the visible text of
@@ -62,7 +69,12 @@ func paintWords(styled string, spans []analysis.Span, bg string) string {
 	pos, si, on := 0, 0, false
 	for i := 0; i < len(styled); {
 		if styled[i] == '\x1b' {
-			j := i + strings.IndexByte(styled[i:], 'm') + 1
+			end := strings.IndexByte(styled[i:], 'm')
+			if end < 0 {
+				b.WriteString(styled[i:])
+				break
+			}
+			j := i + end + 1
 			b.WriteString(styled[i:j])
 			if on {
 				b.WriteString(bg)
@@ -88,4 +100,106 @@ func paintWords(styled string, spans []analysis.Span, bg string) string {
 		b.WriteString(noWords)
 	}
 	return b.String()
+}
+
+// highlightSearch highlights case-insensitive matches of q in styled text.
+func highlightSearch(styled, q string) string {
+	plain := ansi.Strip(styled)
+	lowPlain := strings.ToLower(plain)
+	lowQ := strings.ToLower(q)
+	if !strings.Contains(lowPlain, lowQ) {
+		return styled
+	}
+	var spans []analysis.Span
+	for off := 0; off < len(lowPlain); {
+		idx := strings.Index(lowPlain[off:], lowQ)
+		if idx < 0 {
+			break
+		}
+		spans = append(spans, analysis.Span{Start: off + idx, End: off + idx + len(lowQ)})
+		off += idx + len(lowQ)
+	}
+	if len(spans) == 0 {
+		return styled
+	}
+	return paintWords(styled, spans, currentPalette.searchBG)
+}
+
+// tintLine applies a subtle full-line background tint across styled and pads to
+// width cells inside that tint, without clobbering 256-color word highlights.
+func tintLine(styled, lineBG string, width int) string {
+	if lineBG == "" {
+		return styled
+	}
+	return applyBackground(styled, lineBG, width)
+}
+
+// applyBackground paints bg behind unstyled text and trailing padding up to
+// width cells, re-applying bg after SGR resets while preserving 256-color
+// intraline word highlights.
+func applyBackground(s, bg string, width int) string {
+	pad := max(0, width-ansi.StringWidth(s))
+	var b strings.Builder
+	b.Grow(len(s) + pad + 24)
+	b.WriteString(bg)
+	for i := 0; i < len(s); {
+		if s[i] == '\x1b' {
+			if end := strings.IndexByte(s[i:], 'm'); end >= 0 {
+				seq := s[i : i+end+1]
+				b.WriteString(seq)
+				if seq == "\x1b[0m" || seq == "\x1b[m" || seq == noWords {
+					b.WriteString(bg)
+				}
+				i += end + 1
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	if pad > 0 {
+		b.WriteString(strings.Repeat(" ", pad))
+	}
+	b.WriteString(noWords)
+	return b.String()
+}
+
+// wrapCodeLine soft-wraps a syntax-highlighted code line to width w,
+// preserving ANSI escape sequences and leading indentation.
+func wrapCodeLine(styled string, w int) []string {
+	if w < 16 || ansi.StringWidth(styled) <= w {
+		return []string{styled}
+	}
+	return strings.Split(ansi.Hardwrap(styled, w, true), "\n")
+}
+
+// wrappedRowCount estimates the number of display rows plain takes when wrapped
+// to w cells, fast enough to run on off-screen lines of 50,000-line diffs.
+func wrappedRowCount(plain string, w int) int {
+	if w < 16 {
+		return 1
+	}
+	// Fast ASCII path with tab expansion.
+	n := len(plain) + 3*strings.Count(plain, "\t")
+	if n <= w {
+		return 1
+	}
+	if isASCII(plain) {
+		return (n + w - 1) / w
+	}
+	expanded := strings.ReplaceAll(plain, "\t", "    ")
+	sw := ansi.StringWidth(expanded)
+	if sw <= w {
+		return 1
+	}
+	return len(strings.Split(ansi.Hardwrap(expanded, w, true), "\n"))
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }

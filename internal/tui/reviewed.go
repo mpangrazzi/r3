@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/store"
 )
 
@@ -15,24 +16,9 @@ import (
 // Reviewer marked, in the State root (ADR 0005), and whether the "new since
 // my last review" filter is on.
 type reviewedState struct {
-	path  string // "" when the State root is unavailable
-	set   map[string]bool
-	only  bool
-	saved progress // what the file says
-}
-
-// progress is how many of a PR's Changes, Noise left out, are Reviewed.
-type progress struct{ Done, Total int }
-
-// reviewedFile is a PR's Reviewed marks, with the progress they made when
-// last saved, which the Inbox shows without opening the PR.
-type reviewedFile struct {
-	IDs []string `json:"ids"`
-	progress
-}
-
-func reviewedPath(owner, name string, n int) (string, error) {
-	return store.State("reviewed", owner, name, fmt.Sprintf("%d.json", n))
+	path string // "" when the State root is unavailable
+	set  map[string]bool
+	only bool
 }
 
 // loadReviewed reads the marks. They are used only once symbols have loaded,
@@ -41,20 +27,20 @@ func reviewedPath(owner, name string, n int) (string, error) {
 // counts every PR r3 has opened.
 func (m *Model) loadReviewed() {
 	m.rd = reviewedState{set: map[string]bool{}}
-	p, err := reviewedPath(m.repo.Owner, m.repo.Name, m.pr.Number)
+	p, err := app.ReviewedPathFor(m.repo.Owner, m.repo.Name, m.pr)
 	if err != nil {
 		m.note = "Reviewed marks are not saved: " + err.Error()
 		return
 	}
 	m.rd.path = p
-	var f reviewedFile
+	var f app.ReviewedFile
 	if err := store.ReadJSON(p, &f); err != nil && !errors.Is(err, os.ErrNotExist) {
 		m.note = "Reviewed marks: " + err.Error()
 	}
 	for _, id := range f.IDs {
 		m.rd.set[id] = true
 	}
-	if m.rd.saved = f.progress; m.overall() != f.progress {
+	if m.overall() != f.Progress {
 		m.saveReviewed()
 	}
 }
@@ -63,31 +49,14 @@ func (m *Model) saveReviewed() {
 	if m.rd.path == "" {
 		return
 	}
-	f := reviewedFile{IDs: make([]string, 0, len(m.rd.set)), progress: m.overall()}
-	for id := range m.rd.set {
-		f.IDs = append(f.IDs, id)
-	}
-	slices.Sort(f.IDs)
-	if err := store.WriteJSON(m.rd.path, f); err != nil {
+	prog := m.overall()
+	if err := app.SaveReviewedFile(m.rd.path, m.rd.set, prog); err != nil {
 		m.note = "Reviewed marks not saved: " + err.Error()
 		return
 	}
-	m.rd.saved = f.progress
 	if m.inbox != nil && m.inbox.progress != nil {
-		m.inbox.progress[m.pr.Number] = f.progress
+		m.inbox.progress[m.pr.Number] = prog
 	}
-}
-
-// savedProgress reads, for each PR r3 has opened, its progress as last saved.
-func savedProgress(owner, name string, nums []int) map[int]progress {
-	out := map[int]progress{}
-	for _, n := range nums {
-		var f reviewedFile
-		if p, err := reviewedPath(owner, name, n); err == nil && store.ReadJSON(p, &f) == nil {
-			out[n] = f.progress
-		}
-	}
-	return out
 }
 
 // marksReady reports whether marks may be shown and changed.
@@ -120,7 +89,7 @@ func (m *Model) progress(ids []string) (done, total int) {
 }
 
 func (m *Model) toggleReviewed() tea.Cmd {
-	if m.nav.focus == onTheme || !m.marksReady() {
+	if !m.marksReady() || m.tab == mapTab || m.nav.focus == onTheme {
 		return nil
 	}
 	id := m.change().ID
@@ -173,6 +142,7 @@ func (m *Model) stepUnreviewed(d int) {
 		p := ps[((cur+i*d)%len(ps)+len(ps))%len(ps)]
 		id := m.review.Themes[p.theme].ChangeIDs[p.change]
 		if m.review.Changes[id].Noise == "" && !m.reviewed(id) {
+			m.tab = diffTab
 			m.nav.open[p.theme] = true
 			m.nav.theme, m.nav.change = p.theme, p.change
 			if m.nav.focus != inCode {
@@ -204,12 +174,11 @@ func (m *Model) progressTag(ids []string) string {
 }
 
 // overall is the progress over the whole PR.
-func (m *Model) overall() (p progress) {
-	for _, t := range m.review.Themes {
-		d, n := m.progress(t.ChangeIDs)
-		p.Done, p.Total = p.Done+d, p.Total+n
+func (m *Model) overall() app.Progress {
+	if m.parsing {
+		return app.Progress{}
 	}
-	return
+	return app.OverallProgress(m.rd.set, m.review)
 }
 
 func (m *Model) headerProgress() string {

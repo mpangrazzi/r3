@@ -23,5 +23,5 @@ func EditJob(instruction string, s Scope, c Context) Job {
 	var b strings.Builder
 	b.WriteString(editInstructions)
 	writeSelection(&b, s, c, "The reviewer's instruction: "+instruction)
-	return Job{Kind: Edit, Prompt: b.String(), Schema: editSchema, Dir: c.Dir, Model: c.Model}
+	return Job{Kind: Edit, Prompt: b.String(), Schema: editSchema, Dir: c.Dir, Model: c.Model, Effort: c.Effort}
 }

@@ -87,12 +87,12 @@ func TestMarksWaitForSymbols(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for !strings.Contains(s.Frame(), "a.go") {
+	for !strings.Contains(s.Frame(), "PR Map · ") {
 		if !s.Step() {
-			t.Fatal("tree never appeared")
+			t.Fatal("map never appeared")
 		}
 	}
-	s.Keys("j", "x")
+	s.Keys("tab", "j", "x")
 	expect(t, s.Frame(), []string{"waiting for symbols"}, []string{"reviewed"})
 	if _, err := os.Stat(reviewedFile(h)); err == nil {
 		t.Error("a mark was written against a hunk-pass ID")

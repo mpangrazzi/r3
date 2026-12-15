@@ -121,15 +121,23 @@ func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
 	if err != nil {
 		return Worktree{}, err
 	}
-	if _, err := os.Stat(path); err == nil {
-		_, err = git(path, "checkout", "--quiet", "--detach", head)
-		return Worktree{Path: path, Base: base, Head: head, Note: note}, err
-	}
-	if _, err := git(r.Dir, "worktree", "prune"); err != nil {
+	if err := r.checkoutDetached(path, head); err != nil {
 		return Worktree{}, err
 	}
-	_, err = git(r.Dir, "worktree", "add", "--quiet", "--detach", path, head)
-	return Worktree{Path: path, Base: base, Head: head, Note: note}, err
+	return Worktree{Path: path, Base: base, Head: head, Note: note}, nil
+}
+
+// checkoutDetached creates or updates a detached worktree at path pointing to rev.
+func (r *Repo) checkoutDetached(path, rev string) error {
+	if _, err := os.Stat(path); err == nil {
+		_, err = git(path, "checkout", "--quiet", "--detach", rev)
+		return err
+	}
+	if _, err := git(r.Dir, "worktree", "prune"); err != nil {
+		return err
+	}
+	_, err := git(r.Dir, "worktree", "add", "--quiet", "--detach", path, rev)
+	return err
 }
 
 func (r *Repo) worktreePath(number int) (string, error) {
@@ -211,10 +219,21 @@ func (b *Blobs) read(spec string) ([]byte, error) {
 	return body[:size], nil
 }
 
-// Close ends the cat-file process.
+// Close ends the cat-file process. Safe for concurrent and repeated calls.
 func (b *Blobs) Close() error {
-	b.in.Close()
-	return b.cmd.Wait()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cmd == nil {
+		return nil
+	}
+	b.out = nil
+	closeErr := b.in.Close()
+	waitErr := b.cmd.Wait()
+	b.cmd = nil
+	if waitErr != nil {
+		return waitErr
+	}
+	return closeErr
 }
 
 // NoiseInput reads what Noise detection needs: the head's root .gitattributes

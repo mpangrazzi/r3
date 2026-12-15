@@ -26,5 +26,5 @@ Repository: %s
 Pull request: %s
 
 %s`, c.Repo, c.Title, diff)
-	return Job{Kind: Message, Prompt: p, Schema: messageSchema, Dir: c.Dir, Model: c.Model}
+	return Job{Kind: Message, Prompt: p, Schema: messageSchema, Dir: c.Dir, Model: c.Model, Effort: c.Effort}
 }

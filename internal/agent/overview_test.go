@@ -33,7 +33,7 @@ func TestDigestOfAThousandChangesStaysUnderTheCapAndSaysItIsTruncated(t *testing
 	r.Changes["id009-99"].Public = true           // ranked first though listed last
 	r.Changes["id000-01"].File = "pkg0/f_test.go" // ranked below every logic Change
 
-	j, _, _ := agent.OverviewJob(r, "Big refactor", strings.Repeat("why ", 50000), "/wt", "sonnet")
+	j, _, _ := agent.OverviewJob(r, agent.Context{Title: "Big refactor", Body: strings.Repeat("why ", 50000), Dir: "/wt", Model: "sonnet"}, "", "")
 	p := j.Prompt
 
 	if tokens := (len(p) + len(j.Schema)) / 4; tokens > agent.MaxDigestTokens {
@@ -90,11 +90,11 @@ func TestDigestJobReportsHowManyChangesDidNotFit(t *testing.T) {
 		th.ChangeIDs = append(th.ChangeIDs, c.ID)
 	}
 	r.Themes = []analysis.Theme{th}
-	_, omitted, total := agent.OverviewJob(r, "t", "", "/wt", "sonnet")
+	_, omitted, total := agent.OverviewJob(r, agent.Context{Title: "t", Dir: "/wt", Model: "sonnet"}, "", "")
 	if total != 500 || omitted == 0 || omitted >= 500 {
 		t.Errorf("total, omitted = %d, %d", total, omitted)
 	}
-	if _, omitted, _ := agent.OverviewJob(&analysis.Review{Changes: map[string]*analysis.Change{}}, "t", "", "/wt", "sonnet"); omitted != 0 {
+	if _, omitted, _ := agent.OverviewJob(&analysis.Review{Changes: map[string]*analysis.Change{}}, agent.Context{Title: "t", Dir: "/wt", Model: "sonnet"}, "", ""); omitted != 0 {
 		t.Errorf("empty digest omits %d", omitted)
 	}
 }
@@ -111,15 +111,10 @@ func TestApplyPutsUnplacedChangesWithTheirDirectorySiblings(t *testing.T) {
 	}
 	r.Themes = []analysis.Theme{th}
 	var g agent.OverviewResult
-	g.Themes = append(g.Themes, struct {
-		Title     string   `json:"title"`
-		Why       string   `json:"why"`
-		ChangeIDs []string `json:"change_ids"`
-	}{"X side", "w", []string{"a1", "a2"}}, struct {
-		Title     string   `json:"title"`
-		Why       string   `json:"why"`
-		ChangeIDs []string `json:"change_ids"`
-	}{"Y side", "w", []string{"b1"}})
+	g.Themes = append(g.Themes,
+		agent.OverviewTheme{Title: "X side", Why: "w", ChangeIDs: []string{"a1", "a2"}},
+		agent.OverviewTheme{Title: "Y side", Why: "w", ChangeIDs: []string{"b1"}},
+	)
 
 	out := g.Apply(r)
 	got := map[string][]string{}

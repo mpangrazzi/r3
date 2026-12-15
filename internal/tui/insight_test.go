@@ -224,3 +224,38 @@ func TestAFailedInsightShowsWhyAndCanBeRetried(t *testing.T) {
 		t.Errorf("retry should run claude again")
 	}
 }
+
+func TestRepoReadingInsightsNeedClaude(t *testing.T) {
+	h := apptest.New(t, sizes)
+	h.Options.Provider = "deepseek"
+	t.Setenv("DEEPSEEK_API_KEY", "test")
+	s := h.Open("7", 120, 40)
+	s.Keys("j", " ", "2")
+
+	expect(t, s.Frame(), []string{"Impact needs claude to read the repository (current: deepseek)"}, nil)
+	for item, grey := range map[string]bool{"2 Impact": true, "1 Explain": false, "3 Risks": false} {
+		if strings.Contains(s.Styled(), "244m"+item) != grey {
+			t.Errorf("%q greyed out = %v, want %v", item, !grey, grey)
+		}
+	}
+}
+
+func TestAskRunsTheReviewersSkillOnTheSelection(t *testing.T) {
+	h := apptest.New(t, sizes)
+	s := onLarge(t, h)
+
+	s.Keys(" ", "8")
+	s.Keys(typed("/security-review auth paths")...)
+	s.Keys("enter")
+
+	cs := insightCalls(h)
+	if len(cs) != 1 {
+		t.Fatalf("want one Ask run, got %d", len(cs))
+	}
+	if tools := arg(cs[0], "--allowedTools"); tools != "Read,Grep,Glob,Skill" {
+		t.Errorf("Ask may load skills and only read: %q", tools)
+	}
+	if p := prompt(cs[0]); !strings.Contains(p, `skill "security-review"`) || !strings.Contains(p, "arguments from the reviewer: auth paths") {
+		t.Errorf("the prompt should run the skill with its arguments:\n%s", p)
+	}
+}

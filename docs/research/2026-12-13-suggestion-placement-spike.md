@@ -1,6 +1,6 @@
 # Suggestion placement spike (2026-12-13)
 
-Ticket 03. Question: what does the review API accept for a ```` ```suggestion ```` comment in a **pending** review? Tested live against a private scratch repo, `mpangrazzi/r3-suggestion-spike` (https://github.com/mpangrazzi/r3-suggestion-spike), PR #1. The repo is not deleted. The token lacks `delete_repo`, so the user deletes it.
+Ticket 03. Question: what does the review API accept for a ```` ```suggestion ```` comment in a **pending** review? Tested live against a private scratch repo, `mpangrazzi/r3-suggestion-spike` (https://github.com/mpangrazzi/r3-suggestion-spike), PR #1. The repo has since been deleted.
 
 ## Setup
 

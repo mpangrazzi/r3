@@ -9,9 +9,11 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/agent"
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/store"
 )
 
@@ -64,8 +66,8 @@ func insightKeys() []keyDef {
 		{"space", "insights", "open or close the Insight drawer for the selection", (*Model).toggleDrawer},
 		{"w", "widen insight scope", "drawer scope: the Change, its Theme, the whole PR", (*Model).widen},
 		{"]", "next finding", "select the next Finding and jump to its line", func(m *Model) tea.Cmd { m.stepFinding(1); return nil }},
-		{"ctrl+x", "cancel insights", "stop every running Insight, including Bench's two runs", func(m *Model) tea.Cmd { m.cancelInsights(); return nil }},
 		{"[", "previous finding", "select the previous Finding and jump to its line", func(m *Model) tea.Cmd { m.stepFinding(-1); return nil }},
+		{"ctrl+x", "cancel insights", "stop every running Insight, including Bench's two runs", func(m *Model) tea.Cmd { m.cancelInsights(); return nil }},
 	}
 	for i, d := range agent.Insights {
 		ks = append(ks, keyDef{fmt.Sprint(i + 1), strings.ToLower(d.Name), "run the " + d.Name + " Insight on the selection", func(m *Model) tea.Cmd { return m.runInsight(i) }})
@@ -84,13 +86,26 @@ func (m *Model) widen() tea.Cmd {
 }
 
 // insightOff is why LLM-backed Insights cannot run, or "". Command-backed
-// ones (linters, Tests) need no claude and run regardless.
+// ones (linters, Tests) need no LLM and run regardless.
 func (m *Model) insightOff() string {
 	if m.llm.opts.NoLLM {
 		return "LLM Insights off (--no-llm)"
 	}
-	if _, err := exec.LookPath("claude"); err != nil {
-		return "LLM Insights off: claude is not installed"
+	if prov, _ := agent.SplitProviderModel(m.modelSpec()); prov == "claude" {
+		if _, err := exec.LookPath("claude"); err != nil {
+			return "LLM Insights off: claude is not installed"
+		}
+	}
+	return ""
+}
+
+// llmOff is why d's LLM half cannot run, or "".
+func (m *Model) llmOff(d agent.InsightDef) string {
+	if off := m.insightOff(); off != "" {
+		return off
+	}
+	if prov, _ := agent.SplitProviderModel(m.modelSpec()); d.NeedsRepo && prov != "claude" {
+		return fmt.Sprintf("%s needs claude to read the repository (current: %s)", d.Name, prov)
 	}
 	return ""
 }
@@ -131,7 +146,7 @@ func (m *Model) runInsight(i int) tea.Cmd {
 		m.note = d.Name + " needs a narrower scope: press w"
 		return nil
 	}
-	off := m.insightOff()
+	off := m.llmOff(d)
 	if d.Backend == agent.Ask {
 		if off != "" {
 			m.note = off
@@ -172,7 +187,7 @@ func (m *Model) startRun(d agent.InsightDef, sc agent.Scope, q string) tea.Cmd {
 	m.ins.sel = 0
 	job := agent.InsightJob(d, sc, agent.Context{
 		Repo: m.repo.Owner + "/" + m.repo.Name, Title: m.pr.Title, Body: m.pr.Body,
-		Dir: m.wt.Path, Model: agent.Model(m.llm.opts.Model),
+		Dir: m.wt.Path, Model: m.modelSpec(), Effort: m.llm.opts.Effort,
 	}, q)
 	path, base := m.insightPath(d, sc), firstNew(sc.Changes[0])
 	return func() tea.Msg {
@@ -219,11 +234,11 @@ func (m *Model) insightUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 	case tea.PasteMsg:
 		if m.ins.ask.on {
-			m.ins.ask.text += msg.Content
+			m.ins.ask.insert(msg.Content)
 			return nil, true
 		}
 	case tea.KeyPressMsg:
-		if !m.ins.ask.on {
+		if !m.ins.ask.on || msg.String() == "ctrl+c" {
 			return nil, false
 		}
 		submit, cancel := m.ins.ask.key(msg)
@@ -264,7 +279,9 @@ func (m *Model) insightPath(d agent.InsightDef, sc agent.Scope) string {
 	if !d.Cacheable || sc.Kind != agent.ChangeScope {
 		return ""
 	}
-	p, _ := store.Cache("insights", m.repo.Owner, m.repo.Name, d.Key, sc.Key()+".json")
+	// Keyed by model and effort too: one model's Findings are not another's.
+	who := strings.NewReplacer(":", "-", "/", "-").Replace(m.modelSpec() + "-" + m.llm.opts.Effort)
+	p, _ := store.Cache("insights", m.repo.Owner, m.repo.Name, d.Key, who, sc.Key()+".json")
 	return p
 }
 
@@ -360,7 +377,7 @@ func (m *Model) jumpFinding(sc agent.Scope, f agent.Finding) {
 		for ci, id := range t.ChangeIDs {
 			if id == best.ID {
 				m.ins.wide = int(sc.Kind) // keep the drawer on this scope
-				m.jump(hit{ti, ci, bestLine})
+				m.jump(app.SearchHit{Theme: ti, Change: ci, Line: bestLine})
 				return
 			}
 		}
@@ -370,7 +387,7 @@ func (m *Model) jumpFinding(sc agent.Scope, f agent.Finding) {
 func abs(n int) int { return max(n, -n) }
 
 func (m *Model) drawerH() int {
-	if !m.ins.open || m.ov == helpOverlay || m.ov == paletteOverlay || m.ov == signalsOverlay || m.review == nil || len(m.review.Themes) == 0 {
+	if !m.ins.open || m.boxOverlay() || m.review == nil || len(m.review.Themes) == 0 {
 		return 0
 	}
 	return min(10, m.h/3)
@@ -378,6 +395,7 @@ func (m *Model) drawerH() int {
 
 func (m *Model) drawerView() string {
 	h := m.drawerH()
+	iw := max(20, m.w-2)
 	sc := m.scope()
 	lines := []string{bold.Render("Insights") + dim.Render("  ·  "+sc.Label+"  ·  w widens · [ ] Findings · space closes")}
 	off := m.insightOff()
@@ -386,9 +404,11 @@ func (m *Model) drawerView() string {
 	}
 	switch {
 	case m.ins.consent != nil:
-		lines = append(lines, m.consentLines()...)
+		for _, cl := range m.consentLines() {
+			lines = append(lines, strings.Split(ansi.Wrap(cl, iw, ""), "\n")...)
+		}
 	case m.ins.ask.on:
-		lines = append(lines, "Ask: "+m.ins.ask.text+"▏")
+		lines = append(lines, "Ask: "+m.ins.ask.viewWidth(max(12, iw-5)))
 	default:
 		var menu []string
 		for i, d := range agent.Insights {
@@ -396,7 +416,7 @@ func (m *Model) drawerView() string {
 				continue
 			}
 			item := fmt.Sprintf("%d %s", i+1, d.Name)
-			if sc.Kind > d.Widest || off != "" && (d.Backend == agent.LLM || d.Backend == agent.Ask) {
+			if sc.Kind > d.Widest || m.llmOff(d) != "" && (d.Backend == agent.LLM || d.Backend == agent.Ask) {
 				item = dim.Render(item)
 			}
 			menu = append(menu, item)
@@ -415,9 +435,11 @@ func (m *Model) drawerView() string {
 		}
 		switch {
 		case r.state == running:
-			lines = append(lines, dim.Render("… "+name+" running"))
+			lines = append(lines, dim.Render(m.spinFrame()+" "+name+" running"))
 		case r.state == failed:
-			lines = append(lines, warn.Render("✗ "+name+" failed: "+r.err.Error()))
+			for _, wl := range strings.Split(ansi.Wrap("✗ "+name+" failed: "+r.err.Error(), iw, ""), "\n") {
+				lines = append(lines, warn.Render(wl))
+			}
 		case len(r.fs) == 0:
 			lines = append(lines, dim.Render("✓ "+name+": nothing to report"))
 		}
@@ -432,12 +454,30 @@ func (m *Model) drawerView() string {
 		if f.Line > 0 {
 			where += fmt.Sprintf(":%d", f.Line)
 		}
-		lines = append(lines, cursor(i == sel, accent.Render(f.Insight)+" "+dim.Render(where)+" "+f.Text))
+		prefix := accent.Render(f.Insight) + " " + dim.Render(where) + " "
+		firstW := max(16, iw-2-ansi.StringWidth(prefix))
+		wrapped := strings.Split(ansi.Wrap(f.Text, firstW, ""), "\n")
+		for wi, wl := range wrapped {
+			if wi == 0 {
+				lines = append(lines, cursor(i == sel, prefix+wl))
+			} else {
+				lines = append(lines, "    "+wl)
+			}
+		}
+		if i == sel {
+			at = len(lines) - 1
+		}
 	}
 	if len(rs) == 0 {
 		lines = append(lines, "", dim.Render("No Findings yet."))
 	}
-	return box(window(lines, max(at, 0), h-2), m.w, h, false)
+	drawerFocused := m.ins.ask.on || m.ins.consent != nil
+	ih := max(1, h-2)
+	top := 0
+	if at >= ih {
+		top = at - ih + 1
+	}
+	return panel("Insights", sc.Label, lines[min(top, len(lines)):], m.w, h, drawerFocused, currentPalette.cardBG, scrollInfo{top: top, visible: ih, total: len(lines)})
 }
 
 // stopInsights cancels every run still going.

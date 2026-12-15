@@ -2,12 +2,16 @@ package tui
 
 import (
 	"fmt"
+	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/github"
 )
 
@@ -60,11 +64,14 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		return m.loadThreads(), true
 	case tea.PasteMsg:
 		if th.reply.on {
-			th.reply.text += msg.Content
+			th.reply.insert(msg.Content)
 			return nil, true
 		}
 	case tea.KeyPressMsg:
 		if th.reply.on {
+			if msg.String() == "ctrl+c" {
+				return nil, false
+			}
 			submit, cancel := th.reply.key(msg)
 			switch {
 			case cancel:
@@ -114,73 +121,13 @@ func (m *Model) threadStatus() string {
 	return dim.Render(ansi.Truncate(s, m.w, "…"))
 }
 
-// reach is how far thread t is from change c on t's side, and the index of
-// the line it is anchored to (-1 when no line of c matches).
-func reach(c *analysis.Change, t *github.Thread) (dist, at int) {
-	dist, at = 1<<30, -1
-	for i, l := range c.Lines {
-		n := l.New
-		if t.Side == "LEFT" {
-			n = l.Old
-		}
-		if n == 0 {
-			continue
-		}
-		if d := max(n-t.Line, t.Line-n); d < dist {
-			dist, at = d, i
-		}
-		if n == t.Line {
-			return 0, i
-		}
-	}
-	return dist, -1
-}
-
-// home is the Change a thread is shown under: the one with a line matching
-// (path, side, line), else the closest Change in the same file. ok is false
-// when the PR does not touch the thread's file.
-func (m *Model) home(t *github.Thread) (id string, at int, ok bool) {
-	best := 1 << 31
-	for cid, c := range m.review.Changes {
-		if c.File != t.Path {
-			continue
-		}
-		if d, i := reach(c, t); d < best || d == best && cid < id {
-			best, id, at, ok = d, cid, i, true
-		}
-	}
-	return
-}
-
-// placement is the threads shown under one Change: at[i] under line i, and
-// the rest in an "elsewhere" block at the bottom.
-type placement struct {
-	at        map[int][]*github.Thread
-	elsewhere []*github.Thread
-}
-
-func (m *Model) place(c *analysis.Change) placement {
-	p := placement{at: map[int][]*github.Thread{}}
-	for i := range m.th.all {
-		t := &m.th.all[i]
-		if id, at, ok := m.home(t); ok && id == c.ID {
-			if at < 0 {
-				p.elsewhere = append(p.elsewhere, t)
-			} else {
-				p.at[at] = append(p.at[at], t)
-			}
-		}
-	}
-	return p
+func (m *Model) place(c *analysis.Change) app.ThreadPlacement {
+	return app.PlaceThreads(m.review, m.th.all, c)
 }
 
 // threadBadge is the tree suffix counting threads on a Change.
 func (m *Model) threadBadge(c *analysis.Change) string {
-	p := m.place(c)
-	n := len(p.elsewhere)
-	for _, ts := range p.at {
-		n += len(ts)
-	}
+	n := m.place(c).Count()
 	if n == 0 {
 		return ""
 	}
@@ -214,7 +161,7 @@ func (m *Model) threadBlock(t *github.Thread) []string {
 		body, _, _ := strings.Cut(first.Body, "\n")
 		return []string{dim.Render(fmt.Sprintf("      ▸ resolved%s · @%s: %s", tag, first.Author, body))}
 	}
-	w := max(10, m.w-clamp(m.w*36/100, 30, 56)-2-10)
+	w := max(10, m.rightW()-12)
 	out := []string{accent.Render("      ┌ thread") + dim.Render(tag)}
 	for _, c := range t.Comments {
 		out = append(out, dim.Render("      │ ")+bold.Render("@"+c.Author))
@@ -223,7 +170,54 @@ func (m *Model) threadBlock(t *github.Thread) []string {
 		}
 	}
 	if m.th.reply.on && m.th.target == t.ID {
-		out = append(out, dim.Render("      │ ")+m.th.reply.view())
+		out = append(out, dim.Render("      │ ")+m.th.reply.viewWidth(max(12, w)))
 	}
 	return append(out, dim.Render("      └"))
+}
+
+// nextThread jumps to the next unresolved thread after the cursor, wrapping
+// around, so a re-review starts from "did the Author answer?".
+func (m *Model) nextThread() tea.Cmd {
+	if m.review == nil {
+		return nil
+	}
+	hs := app.UnresolvedSpots(m.review, m.th.all)
+	if len(hs) == 0 {
+		m.note = "no unresolved threads"
+		return nil
+	}
+	line := -1
+	if m.nav.focus == inCode {
+		line = m.posOf(m.change().ID).line
+	}
+	cur := app.SearchHit{Theme: m.nav.theme, Change: m.nav.change, Line: line}
+	after := func(h app.SearchHit) bool {
+		return h.Theme > cur.Theme || h.Theme == cur.Theme && (h.Change > cur.Change || h.Change == cur.Change && h.Line > cur.Line)
+	}
+	i := slices.IndexFunc(hs, after)
+	if i < 0 {
+		i = 0
+	}
+	m.jump(hs[i])
+	if hs[i].Line < 0 {
+		m.nav.focus = inCode // the thread is below the diff: show the code pane
+	}
+	m.note = fmt.Sprintf("unresolved thread %d/%d", i+1, len(hs))
+	return nil
+}
+
+// openBrowser opens the PR on GitHub, for what r3 does not show (CI logs,
+// the conversation tab).
+func (m *Model) openBrowser() tea.Cmd {
+	if m.isCommit() {
+		m.note = "a local commit has no GitHub page"
+		return nil
+	}
+	repo, n := m.repo.Owner+"/"+m.repo.Name, strconv.Itoa(m.pr.Number)
+	return func() tea.Msg {
+		if err := exec.Command("gh", "pr", "view", n, "--web", "-R", repo).Run(); err != nil {
+			return noteMsg("could not open the browser: " + err.Error())
+		}
+		return nil
+	}
 }

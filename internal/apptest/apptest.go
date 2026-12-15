@@ -79,7 +79,8 @@ type Harness struct {
 	// origin, src and n: the fixture's remote, its working tree and PR number.
 	origin, src string
 	n           int
-	meta        map[string]any // the PR metadata gh answers with
+	meta        map[string]any // the PR node gh answers the metadata query with
+	perm        string         // the Reviewer's viewerPermission
 	slow        time.Duration  // how long gh takes to answer: see SlowNetwork
 }
 
@@ -127,6 +128,7 @@ func New(t testing.TB, pr PR) *Harness {
 	}
 
 	root := t.TempDir()
+	t.Setenv("R3_NO_SPINNER", "1")
 	h := &Harness{
 		t:     t,
 		Clone: filepath.Join(root, "clone"),
@@ -196,23 +198,36 @@ func New(t testing.TB, pr PR) *Harness {
 	if pr.OrgFork {
 		owner = "Organization"
 	}
+	h.perm = "WRITE"
+	if pr.NoPush {
+		h.perm = "READ"
+	}
 	h.meta = map[string]any{
-		"number": pr.Number, "title": pr.Title, "body": "", "maintainer_can_modify": pr.MaintainerCanModify,
-		"user":      map[string]any{"login": pr.Author},
-		"additions": adds, "deletions": dels, "changed_files": files,
-		"base": map[string]any{"ref": "main", "sha": baseSHA, "repo": map[string]any{"full_name": Owner + "/" + Repo}},
-		"head": map[string]any{"ref": HeadRef, "sha": headSHA, "repo": map[string]any{"full_name": headRepo, "owner": map[string]any{"type": owner}}},
+		"number": pr.Number, "title": pr.Title, "body": "", "maintainerCanModify": pr.MaintainerCanModify,
+		"author":    map[string]any{"login": pr.Author},
+		"additions": adds, "deletions": dels, "changedFiles": files,
+		"baseRefName": "main", "headRefName": HeadRef, "headRefOid": headSHA, "isCrossRepository": pr.Fork,
+		"headRepository": map[string]any{"nameWithOwner": headRepo, "owner": map[string]any{"__typename": owner}},
 	}
 	h.Reply("gh", Reply{Args: []string{"auth", "status"}})
-	h.Reply("gh", Reply{Args: []string{"api", "repos/" + Owner + "/" + Repo}, Stdout: fmt.Sprintf(`{"permissions":{"push":%t}}`, !pr.NoPush)})
 	h.Reply("gh", Reply{Args: []string{"api", "graphql"}, Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`})
 	h.replyMeta()
 	return h
 }
 
 func (h *Harness) replyMeta() {
-	meta, _ := json.Marshal(h.meta)
-	h.Reply("gh", Reply{Args: []string{"api", fmt.Sprintf("repos/%s/%s/pulls/%d", Owner, Repo, h.n)}, Stdout: string(meta), Delay: h.slow})
+	h.Reply("gh", Reply{Args: MetaArgs(h.n), Stdout: PRReply(h.perm, h.meta, nil), Delay: h.slow})
+}
+
+// MetaArgs is the start of r3's call for PR n's metadata.
+func MetaArgs(n int) []string { return []string{"api", "graphql", "-F", fmt.Sprintf("number=%d", n)} }
+
+// PRReply is gh's answer to the PR metadata query: the PR node, the
+// Reviewer's permission and the repository's open PRs.
+func PRReply(perm string, pr map[string]any, open []map[string]any) string {
+	b, _ := json.Marshal(map[string]any{"data": map[string]any{"repository": map[string]any{
+		"viewerPermission": perm, "pullRequest": pr, "pullRequests": map[string]any{"nodes": open}}}})
+	return string(b)
 }
 
 // PRStates sets the state (OPEN, CLOSED or MERGED) gh reports for the
@@ -292,7 +307,7 @@ func (h *Harness) MoveHead(files map[string]string) {
 	h.Git(h.src, "commit", "-q", "--allow-empty", "-m", "push")
 	h.Git(h.src, "push", "-q", "-f", h.origin, fmt.Sprintf("HEAD:refs/pull/%d/head", h.n))
 	h.Git(h.src, "push", "-q", "-f", h.HeadRepo, "HEAD:refs/heads/"+HeadRef)
-	h.meta["head"].(map[string]any)["sha"] = h.Git(h.src, "rev-parse", "HEAD")
+	h.meta["headRefOid"] = h.Git(h.src, "rev-parse", "HEAD")
 	h.replyMeta()
 }
 
@@ -389,7 +404,7 @@ func (h *Harness) Start(arg string, w, ht int) (*Screen, error) {
 
 // StartIn is Start with r3 run from dir instead of the clone.
 func (h *Harness) StartIn(dir, arg string, w, ht int) (*Screen, error) {
-	m, err := tui.Open(dir, arg, h.Options)
+	m, err := tui.Open(dir, arg, tui.WithSettings(h.Options))
 	if err != nil {
 		return nil, err
 	}
@@ -400,7 +415,7 @@ func (h *Harness) StartIn(dir, arg string, w, ht int) (*Screen, error) {
 
 // StartInbox opens r3 with no arguments in the clone, without settling.
 func (h *Harness) StartInbox(w, ht int) *Screen {
-	m, err := tui.OpenInbox(h.Clone, h.Options)
+	m, err := tui.OpenInbox(h.Clone, tui.WithSettings(h.Options))
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -409,14 +424,23 @@ func (h *Harness) StartInbox(w, ht int) *Screen {
 	return s
 }
 
-// Open is Start followed by Settle; it fails the test if r3 refuses to open.
-func (h *Harness) Open(arg string, w, ht int) *Screen {
+// OpenMap is Start followed by Settle, staying on the 1 Map landing tab.
+func (h *Harness) OpenMap(arg string, w, ht int) *Screen {
 	h.t.Helper()
 	s, err := h.Start(arg, w, ht)
 	if err != nil {
 		h.t.Fatalf("r3 %s: %v", arg, err)
 	}
 	s.Settle()
+	return s
+}
+
+// Open is Start followed by Settle, then switches to the Diff tab for
+// diff-focused tests.
+func (h *Harness) Open(arg string, w, ht int) *Screen {
+	h.t.Helper()
+	s := h.OpenMap(arg, w, ht)
+	s.Keys("tab")
 	return s
 }
 
@@ -507,6 +531,20 @@ func keyMsg(t testing.TB, k string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyPgDown}
 	case "pgup":
 		return tea.KeyPressMsg{Code: tea.KeyPgUp}
+	case "down":
+		return tea.KeyPressMsg{Code: tea.KeyDown}
+	case "up":
+		return tea.KeyPressMsg{Code: tea.KeyUp}
+	case "left":
+		return tea.KeyPressMsg{Code: tea.KeyLeft}
+	case "right":
+		return tea.KeyPressMsg{Code: tea.KeyRight}
+	case "ctrl+u":
+		return tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}
+	case "ctrl+j":
+		return tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl}
+	case "ctrl+r":
+		return tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl}
 	}
 	r := []rune(k)
 	if len(r) != 1 {

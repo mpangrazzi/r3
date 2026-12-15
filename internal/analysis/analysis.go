@@ -47,6 +47,9 @@ type Change struct {
 	// Signals are the function's metrics before and after; none for a
 	// deleted symbol or for anything that is not a function.
 	Signals []Signal
+	// Role is a one-line explanation of what this Change contributes to its
+	// Theme, filled by the Overview LLM when available.
+	Role string
 }
 
 // Stat counts c's added and deleted lines.
@@ -62,16 +65,29 @@ func (c *Change) Stat() (add, del int) {
 	return
 }
 
+// ThemeStat counts t's added and deleted lines.
+func (r *Review) ThemeStat(t Theme) (add, del int) {
+	for _, id := range t.ChangeIDs {
+		if c := r.Changes[id]; c != nil {
+			a, d := c.Stat()
+			add, del = add+a, del+d
+		}
+	}
+	return add, del
+}
+
 type Theme struct {
-	Title, Why string
-	Noise      bool
-	ChangeIDs  []string
+	Title, Summary, Why string
+	Noise               bool
+	ChangeIDs           []string
 }
 
 type Review struct {
-	Goal    string
-	Themes  []Theme
-	Changes map[string]*Change
+	Goal        string
+	Themes      []Theme
+	Changes     map[string]*Change
+	ChangeEdges []ChangeEdge
+	ThemeEdges  []ThemeEdge
 }
 
 // Side is one side of the PR: its base or its head.
@@ -144,7 +160,9 @@ func Analyze(diff string, in Input) (*Review, error) {
 	sort.Slice(r.Themes, func(i, j int) bool { return r.Themes[i].Title < r.Themes[j].Title })
 	applyNoise(r, in)
 	applyRisk(r)
+	GroupSimilarThemes(r)
 	Order(r)
+	BuildGraph(r)
 	return r, nil
 }
 

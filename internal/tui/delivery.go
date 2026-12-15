@@ -8,9 +8,11 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/agent"
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/repo"
 )
 
@@ -99,6 +101,10 @@ func (m *Model) toDeliver() []*edit {
 }
 
 func (m *Model) openDeliver() tea.Cmd {
+	if m.isCommit() {
+		m.note = "read-only commit view: cannot deliver Edits to a commit"
+		return nil
+	}
 	m.ed.show, m.ed.dl.open, m.ed.dl.at, m.ed.dl.moved = nil, true, 0, nil
 	return nil
 }
@@ -133,7 +139,7 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 	case tea.PasteMsg:
 		if d.msg.on {
-			d.msg.text += msg.Content
+			d.msg.insert(msg.Content)
 			return nil, true
 		}
 	case tea.KeyPressMsg:
@@ -147,6 +153,9 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 func (m *Model) deliverKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	d := &m.ed.dl
 	if d.msg.on {
+		if msg.String() == "ctrl+c" {
+			return nil, false
+		}
 		switch submit, cancel := d.msg.key(msg); {
 		case cancel:
 			d.msg, d.commit, m.note = input{}, nil, "No Commit made: its Edits stay accepted"
@@ -235,7 +244,7 @@ func (m *Model) deliver(es []*edit) tea.Cmd {
 			m.note = fmt.Sprintf("Edit %d cannot become a Suggestion, a later Edit builds on it: %v", e.n, err)
 			return nil
 		}
-		m.rv.draft.Comments = append(m.rv.draft.Comments, DraftComment{
+		m.rv.draft.Comments = append(m.rv.draft.Comments, app.DraftComment{
 			Path: e.sug.Path, Side: "RIGHT", Start: e.sug.Start, Line: e.sug.Line,
 			Body: cmp.Or(e.summary, e.instr), Suggestion: &e.sug.Text,
 		})
@@ -263,7 +272,7 @@ func (m *Model) deliver(es []*edit) tea.Cmd {
 	d.cancel = cancel
 	job := agent.MessageJob(strings.Join(diffs, ""), agent.Context{
 		Repo: m.repo.Owner + "/" + m.repo.Name, Title: m.pr.Title, Dir: m.wt.Path,
-		Model: agent.Model(m.llm.opts.Model),
+		Model: m.modelSpec(), Effort: m.llm.opts.Effort,
 	})
 	return func() tea.Msg {
 		var res agent.MessageResult
@@ -291,14 +300,22 @@ func (m *Model) push() tea.Cmd {
 func (m *Model) deliverPane() []string {
 	d := &m.ed.dl
 	es := m.toDeliver()
+	iw := max(20, m.rightW()-4)
 	out := []string{bold.Render(fmt.Sprintf("Deliver %d accepted %s", len(es), plural(len(es), "Edit")))}
 	noPush := m.pr.CannotPush()
 	if noPush != "" {
-		out = append(out, warn.Render("You cannot push: "+noPush))
+		out = append(out, strings.Split(ansi.Wrap(warn.Render("You cannot push: "+noPush), iw, ""), "\n")...)
 	}
 	out = append(out, "")
 	for i, e := range es {
-		out = append(out, cursor(i == d.at, fmt.Sprintf("Edit %d · %s · %s", e.n, viaNames[e.via], e.instr)))
+		row := fmt.Sprintf("Edit %d · %s · %s", e.n, viaNames[e.via], e.instr)
+		for wi, wl := range strings.Split(ansi.Wrap(row, max(16, iw-2), ""), "\n") {
+			if wi == 0 {
+				out = append(out, cursor(i == d.at, wl))
+			} else {
+				out = append(out, "  "+wl)
+			}
+		}
 		var why string
 		switch {
 		case e.noSug != "" && noPush != "":
@@ -310,23 +327,29 @@ func (m *Model) deliverPane() []string {
 		default:
 			why = "tab switches to " + viaNames[1-e.via]
 		}
-		out = append(out, "      "+dim.Render(why))
+		for _, wl := range strings.Split(ansi.Wrap(why, max(16, iw-6), ""), "\n") {
+			out = append(out, "      "+dim.Render(wl))
+		}
 	}
 	out = append(out, "")
 	switch {
 	case d.busy != "":
 		out = append(out, dim.Render(d.busy))
 	case d.msg.on:
-		out = append(out, accent.Render("Commit message ")+d.msg.view(), dim.Render("enter commit and push · esc cancel"))
+		out = append(out, accent.Render("Commit message ")+d.msg.viewWidth(max(12, iw-15)), dim.Render("enter commit and push · esc cancel"))
 	default:
-		out = append(out, dim.Render("enter deliver: Suggestions to the pending review, the rest as one pushed Commit · tab switch · X discard · esc back"))
+		for _, wl := range strings.Split(ansi.Wrap("enter deliver: Suggestions to the pending review, the rest as one pushed Commit · tab switch · X discard · esc back", iw, ""), "\n") {
+			out = append(out, dim.Render(wl))
+		}
 	}
 	if len(d.moved) > 0 {
 		out = append(out, "", warn.Render("The PR's branch moved on GitHub, so nothing was pushed. New there:"))
 		for _, c := range d.moved {
 			out = append(out, "  "+c)
 		}
-		out = append(out, dim.Render("Your Edits stay accepted in the PR worktree. Reopen the PR to build on the new head."))
+		for _, wl := range strings.Split(ansi.Wrap("Your Edits stay accepted in the PR worktree. Reopen the PR to build on the new head.", iw, ""), "\n") {
+			out = append(out, dim.Render(wl))
+		}
 	}
 	return out
 }

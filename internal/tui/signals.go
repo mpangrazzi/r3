@@ -5,8 +5,10 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/app"
 )
 
 var overSty = lipgloss.NewStyle().Foreground(lipgloss.Color("203")).Bold(true)
@@ -45,25 +47,30 @@ func signalBadges(c *analysis.Change, all bool) string {
 }
 
 // overBadge is the tree's suffix for a Change: the Signals the PR raised over threshold.
-func overBadge(c *analysis.Change) string {
-	if b := signalBadges(c, false); b != "" {
+// With room for fewer than minSym cells of the symbol it shrinks to a count,
+// so the name the Reviewer navigates by stays readable.
+func overBadge(c *analysis.Change, room int) string {
+	b := signalBadges(c, false)
+	if b == "" {
+		return ""
+	}
+	if room-ansi.StringWidth(b)-2 >= min(minSym, ansi.StringWidth(c.Symbol)) {
 		return "  " + b
 	}
-	return ""
+	n := 0
+	for _, s := range c.Signals {
+		if s.Raised() {
+			n++
+		}
+	}
+	return overSty.Render(fmt.Sprintf("  ▲%d", n))
 }
+
+const minSym = 16
 
 // themeOver is the tree's suffix for a Theme: how many Signals the PR raised over threshold.
 func (m *Model) themeOver(t analysis.Theme) string {
-	n := 0
-	if !t.Noise {
-		for _, id := range t.ChangeIDs {
-			for _, s := range m.review.Changes[id].Signals {
-				if s.Raised() {
-					n++
-				}
-			}
-		}
-	}
+	n := app.ThemeRaisedSignals(m.review, t)
 	if n == 0 {
 		return ""
 	}
@@ -85,7 +92,7 @@ func (m *Model) signalOverlay() []string {
 	if len(over) > 0 {
 		ss = over
 	}
-	lines := []string{bold.Render("Signals of "+c.Symbol) + dim.Render("  (esc closes)"), ""}
+	lines := []string{bold.Render("Signals of "+c.Symbol) + dim.Render("  (esc closes · :help for keys)"), ""}
 	if len(ss) == 0 {
 		return append(lines, dim.Render("This Change has no Signals: they are computed for functions in Go, Python, TypeScript and JavaScript."))
 	}

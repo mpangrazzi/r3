@@ -1,15 +1,13 @@
 package tui
 
 import (
-	"cmp"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/github"
 )
 
@@ -20,124 +18,151 @@ func (m *Model) leftW() int { return clamp(m.w*36/100, 30, 56) }
 // context returns the file lines an expanded Change shows around and between
 // c's own lines, read from the PR worktree (head side): fill[i] goes before
 // c.Lines[i], and fill[len(c.Lines)] after the last of them.
-func (m *Model) context(c *analysis.Change) (fill [][]analysis.Line) {
-	fill = make([][]analysis.Line, len(c.Lines)+1)
-	ex := m.expand[c.ID]
-	first, last := 0, 0
-	for _, l := range c.Lines {
-		if l.New > 0 {
-			first = cmp.Or(first, l.New)
-			last = l.New
-		}
-	}
-	if ex == 0 || first == 0 || m.wt.Path == "" {
-		return
-	}
-	b, err := os.ReadFile(filepath.Join(m.wt.Path, c.File))
-	if err != nil {
-		return
-	}
-	text := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-	span := func(lo, hi int) (out []analysis.Line) {
-		for n := max(1, lo); n <= min(hi, len(text)); n++ {
-			out = append(out, analysis.Line{Kind: ' ', New: n, Text: text[n-1]})
-		}
-		return
-	}
-	lo, hi := 1, len(text)
-	switch {
-	case ex == 1 && c.End > 0:
-		lo, hi = c.Start, c.End
-	case ex == 1:
-		lo, hi = first-funcContext, last+funcContext
-	}
-	prev := lo - 1
-	for i, l := range c.Lines {
-		if l.New > 0 {
-			fill[i] = span(prev+1, l.New-1)
-			prev = l.New
-		}
-	}
-	fill[len(c.Lines)] = span(last+1, hi)
-	return
+func (m *Model) context(c *analysis.Change) [][]analysis.Line {
+	return app.ContextSpans(m.wt.Path, c, m.expand[c.ID])
 }
 
 // ctxRow is one unchanged expanded row. Only rows in the visible window are
-// highlighted, so expanding a 5,000-line file stays fast.
+// rendered and highlighted, so expanding a 5,000-line file stays fast.
 func (m *Model) ctxRow(c *analysis.Change, l analysis.Line, row int) string {
-	code := strings.ReplaceAll(l.Text, "\t", "    ")
-	if row >= m.vis[0] && row <= m.vis[1] {
-		code = m.highlight(c.File, l.Text)
+	if row < m.vis[0] || row > m.vis[1] {
+		return ""
 	}
-	return fmt.Sprintf("     %4d     %s", l.New, code)
+	code := m.highlight(c.File, l.Text)
+	return " " + dim.Render(fmt.Sprintf("     %4d", l.New)) + "    " + code
 }
 
-// sideRows renders c as old | new columns. Threads and drafts follow the
-// block of lines they belong to, across both columns.
-// Deletions pair with additions in order, as their changed words do.
+// sideRows renders c as old | new columns with full-line diff tints, soft-wrapped
+// long code lines, hunk gap separators, and expanded context.
 func (m *Model) sideRows(c *analysis.Change) codeView {
-	half := (m.w - m.leftW() - 2) / 2
-	cell := func(n int, mark string, l analysis.Line, sty func(...string) string) string {
-		s := dim.Render(fmt.Sprintf("%4d ", n)) + sty(mark) + m.highlightLine(c.File, l)
-		if n == 0 {
-			s = ""
+	paneW := panelInnerW(m.rightW())
+	half := max(16, (paneW-1)/2)
+	codeW := max(12, half-7)
+	renderCell := func(n int, mark string, l analysis.Line, markSty func(...string) string, bg string) []string {
+		num := "    "
+		if n > 0 {
+			num = fmt.Sprintf("%4d", n)
 		}
-		s = ansi.Truncate(s, half, "…")
-		return s + strings.Repeat(" ", max(0, half-ansi.StringWidth(s)))
+		gutter := " " + dim.Render(num) + markSty(" "+mark+" ")
+		contGutter := " " + dim.Render("     ┆ ")
+		wrapped := wrapCodeLine(m.highlightLine(c.File, l), codeW)
+		rows := make([]string, len(wrapped))
+		for idx, part := range wrapped {
+			g := gutter
+			if idx > 0 {
+				g = contGutter
+			}
+			line := tintLine(g+part, bg, half)
+			line = ansi.Truncate(line, half, "…")
+			if pad := half - ansi.StringWidth(line); pad > 0 {
+				line += strings.Repeat(" ", pad)
+			}
+			rows[idx] = line
+		}
+		return rows
 	}
 	same := func(s ...string) string { return strings.Join(s, "") }
 	del := func(s ...string) string { return delSty.Render(strings.Join(s, "")) }
 	add := func(s ...string) string { return addSty.Render(strings.Join(s, "")) }
-	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind), signalBadges(c, true)}
+	emptyCell := strings.Repeat(" ", half)
+
+	out := m.codeHeader(c, paneW)
 	rowOf := make([]int, len(c.Lines))
 	var owner []*github.Thread
 	var drafts []int
 	pl := m.place(c)
 	attach := func(i int) {
-		out, owner = m.threadRows(out, owner, pl.at[i])
+		out, owner = m.threadRows(out, owner, pl.At[i])
 		rows, ks := m.draftRows(c, i)
 		for len(drafts) < len(out) {
 			drafts = append(drafts, -1)
 		}
 		out, drafts = append(out, rows...), append(drafts, ks...)
 	}
+	fill := m.context(c)
+	appendCtx := func(ls []analysis.Line) {
+		for _, f := range ls {
+			lcell := renderCell(f.New, " ", f, same, "")
+			out = append(out, lcell[0]+"│"+lcell[0])
+		}
+	}
+	prev := 0
 	for i := 0; i < len(c.Lines); {
+		if len(fill[i]) > 0 {
+			appendCtx(fill[i])
+		}
+		if c.Lines[i].New > 0 {
+			if len(fill[i]) == 0 && prev > 0 && c.Lines[i].New > prev+1 {
+				gap := dim.Render(fmt.Sprintf("       ⋯ %d lines", c.Lines[i].New-prev-1))
+				out = append(out, gap)
+			}
+			prev = c.Lines[i].New
+		}
 		if c.Lines[i].Kind == ' ' {
 			l := c.Lines[i]
 			rowOf[i] = len(out)
-			out = append(out, cell(l.Old, " ", l, same)+"│"+cell(l.New, " ", l, same))
+			lc := renderCell(l.Old, " ", l, same, "")
+			rc := renderCell(l.New, " ", l, same, "")
+			for k := 0; k < max(len(lc), len(rc)); k++ {
+				leftStr, rightStr := emptyCell, emptyCell
+				if k < len(lc) {
+					leftStr = lc[k]
+				}
+				if k < len(rc) {
+					rightStr = rc[k]
+				}
+				out = append(out, leftStr+"│"+rightStr)
+			}
 			attach(i)
 			i++
 			continue
 		}
 		var ds, as []analysis.Line
+		var dIdx, aIdx []int
 		first := i
 		for ; i < len(c.Lines) && c.Lines[i].Kind != ' '; i++ {
+			if c.Lines[i].New > 0 {
+				prev = c.Lines[i].New
+			}
 			if c.Lines[i].Kind == '-' {
-				rowOf[i] = len(out) + len(ds)
 				ds = append(ds, c.Lines[i])
+				dIdx = append(dIdx, i)
 			} else {
-				rowOf[i] = len(out) + len(as)
 				as = append(as, c.Lines[i])
+				aIdx = append(aIdx, i)
 			}
 		}
 		for j := 0; j < max(len(ds), len(as)); j++ {
-			l, r := strings.Repeat(" ", half), strings.Repeat(" ", half)
+			var lc, rc []string
 			if j < len(ds) {
-				l = cell(ds[j].Old, "-", ds[j], del)
+				rowOf[dIdx[j]] = len(out)
+				lc = renderCell(ds[j].Old, "-", ds[j], del, currentPalette.delBG)
 			}
 			if j < len(as) {
-				r = cell(as[j].New, "+", as[j], add)
+				rowOf[aIdx[j]] = len(out)
+				rc = renderCell(as[j].New, "+", as[j], add, currentPalette.addBG)
 			}
-			out = append(out, l+"│"+r)
+			for k := 0; k < max(len(lc), len(rc)); k++ {
+				leftStr, rightStr := emptyCell, emptyCell
+				if k < len(lc) {
+					leftStr = lc[k]
+				}
+				if k < len(rc) {
+					rightStr = rc[k]
+				}
+				out = append(out, leftStr+"│"+rightStr)
+			}
 		}
 		for k := first; k < i; k++ {
 			attach(k)
 		}
 	}
-	if len(pl.elsewhere) > 0 {
+	if len(fill[len(c.Lines)]) > 0 {
+		appendCtx(fill[len(c.Lines)])
+	}
+	if len(pl.Elsewhere) > 0 {
 		out = append(out, "", dim.Render("    elsewhere in "+c.File))
-		out, owner = m.threadRows(out, owner, pl.elsewhere)
+		out, owner = m.threadRows(out, owner, pl.Elsewhere)
 	}
 	return codeView{out, owner, drafts, rowOf}
 }

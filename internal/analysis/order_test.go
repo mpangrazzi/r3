@@ -35,6 +35,32 @@ func TestOrderIsAPIThenLogicThenTestsThenDocsThenNoise(t *testing.T) {
 	}
 }
 
+func TestGroupSimilarThemesMergesMultipleTestAreas(t *testing.T) {
+	r := analyze(t,
+		map[string]string{
+			"core/engine.go":       "package core\n\nfunc Run() int { return 1 }\n",
+			"tests/unit/a_test.go": "package unit\n\nfunc TestA() {}\n",
+			"tests/e2e/b_test.go":  "package e2e\n\nfunc TestB() {}\n",
+		},
+		map[string]string{
+			"core/engine.go":       "package core\n\nfunc Run() int { return 2 }\n",
+			"tests/unit/a_test.go": "package unit\n\nfunc TestA() { _ = 1 }\n",
+			"tests/e2e/b_test.go":  "package e2e\n\nfunc TestB() { _ = 2 }\n",
+		})
+
+	var titles []string
+	for _, th := range r.Themes {
+		titles = append(titles, th.Title)
+	}
+	want := "core Tests"
+	if got := strings.Join(titles, " "); got != want {
+		t.Fatalf("themes = %q, want %q", got, want)
+	}
+	if len(r.Themes[1].ChangeIDs) != 2 {
+		t.Errorf("Tests theme has %d changes, want 2", len(r.Themes[1].ChangeIDs))
+	}
+}
+
 func TestBodyEditOfExportedFuncIsLogicAndPerLanguageExports(t *testing.T) {
 	for _, tc := range []struct {
 		file, base, head string

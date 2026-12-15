@@ -4,55 +4,84 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 )
 
-// InboxItem is one open PR in the current repository, as listed in the Inbox.
+// InboxItem is one PR in the current repository, as listed in the Inbox.
 type InboxItem struct {
-	Number    int
-	Title     string
-	Author    string
-	Created   time.Time
-	Additions int
-	Deletions int
+	Number         int
+	Title          string
+	Author         string
+	IsBot          bool
+	Created        time.Time
+	Additions      int
+	Deletions      int
+	State          string // OPEN, MERGED, CLOSED
+	Draft          bool
+	ReviewDecision string // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, ""
+	Queued         bool   // auto-merge / merge queue enabled
+	HasReviews     bool   // at least one submitted review
+}
+
+// StatusLabel returns the concise human-readable review/merge status for it:
+// merged, closed, queued, draft, approved, changes req, reviewed, or "".
+func (it InboxItem) StatusLabel() string {
+	switch {
+	case it.State == "MERGED":
+		return "merged"
+	case it.State == "CLOSED":
+		return "closed"
+	case it.Queued:
+		return "queued"
+	case it.Draft:
+		return "draft"
+	case it.ReviewDecision == "APPROVED":
+		return "approved"
+	case it.ReviewDecision == "CHANGES_REQUESTED":
+		return "changes req"
+	case it.HasReviews:
+		return "reviewed"
+	default:
+		return ""
+	}
 }
 
 // Inbox holds the raw search results. Direct is user-review-requested:@me;
-// TeamOrDirect is review-requested:@me, so it repeats Direct.
+// TeamOrDirect is review-requested:@me, so it repeats Direct; All is the
+// repository's open PRs.
 type Inbox struct {
-	Direct, TeamOrDirect, Mine []InboxItem
+	Direct, TeamOrDirect, Mine, All []InboxItem
 }
 
-const inboxFields = "number,title,author,createdAt,additions,deletions"
+// inboxQuery runs the Inbox's four lists in one round trip.
+const inboxQuery = `fragment f on PullRequest{number title author{login __typename} createdAt additions deletions
+state isDraft reviewDecision autoMergeRequest{enabledAt} latestReviews(first:1){totalCount}}
+query($direct:String!,$team:String!,$mine:String!,$owner:String!,$repo:String!){
+direct:search(query:$direct,type:ISSUE,first:100){nodes{...f}}
+team:search(query:$team,type:ISSUE,first:100){nodes{...f}}
+mine:search(query:$mine,type:ISSUE,first:100){nodes{...f}}
+repository(owner:$owner,name:$repo){pullRequests(states:OPEN,first:100,orderBy:{field:CREATED_AT,direction:DESC}){nodes{...f}}}}`
 
-// FetchInbox runs the three searches concurrently, limited to owner/repo.
+// FetchInbox reads the Inbox of owner/repo in one GraphQL query.
 func FetchInbox(owner, repo string) (Inbox, error) {
-	var in Inbox
-	var errs [3]error
-	var wg sync.WaitGroup
-	for i, run := range []struct {
-		dst  *[]InboxItem
-		args []string
-	}{
-		{&in.Direct, []string{"--search", "user-review-requested:@me"}},
-		{&in.TeamOrDirect, []string{"--search", "review-requested:@me"}},
-		{&in.Mine, []string{"--author", "@me"}},
-	} {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			args := append([]string{"pr", "list", "-R", owner + "/" + repo}, run.args...)
-			*run.dst, errs[i] = listPRs(append(args, "--state", "open", "--limit", "100", "--json", inboxFields))
-		}()
+	in := "repo:" + owner + "/" + repo + " is:pr is:open "
+	out, err := graphql(inboxQuery, "-f", "direct="+in+"user-review-requested:@me", "-f", "team="+in+"review-requested:@me",
+		"-f", "mine="+in+"author:@me", "-f", "owner="+owner, "-f", "repo="+repo)
+	if err != nil {
+		return Inbox{}, err
 	}
-	wg.Wait()
-	for _, err := range errs {
-		if err != nil {
-			return Inbox{}, err
+	type list struct{ Nodes []inboxNode }
+	var raw struct {
+		Data struct {
+			Direct, Team, Mine list
+			Repository         struct{ PullRequests list }
 		}
 	}
-	return in, nil
+	if err := json.Unmarshal(out, &raw); err != nil {
+		return Inbox{}, fmt.Errorf("parsing the Inbox: %w", err)
+	}
+	d := raw.Data
+	return Inbox{items(d.Direct.Nodes), items(d.Team.Nodes), items(d.Mine.Nodes), items(d.Repository.PullRequests.Nodes)}, nil
 }
 
 // NotOpen returns which of the given PRs are merged or closed, asking about
@@ -85,25 +114,51 @@ func NotOpen(owner, repo string, numbers []int) ([]int, error) {
 	return nums, nil
 }
 
-func listPRs(args []string) ([]InboxItem, error) {
-	out, err := gh(args...)
-	if err != nil {
-		return nil, err
+type inboxNode struct {
+	Number int
+	Title  string
+	Author struct {
+		Login    string
+		Typename string `json:"__typename"`
 	}
-	var raw []struct {
-		Number    int
-		Title     string
-		Author    struct{ Login string }
-		CreatedAt time.Time
-		Additions int
-		Deletions int
+	CreatedAt        time.Time
+	Additions        int
+	Deletions        int
+	State            string
+	IsDraft          bool
+	ReviewDecision   string
+	AutoMergeRequest *struct{}
+	LatestReviews    struct{ TotalCount int }
+}
+
+func items(ns []inboxNode) []InboxItem {
+	out := make([]InboxItem, 0, len(ns))
+	for _, r := range ns {
+		if r.Number == 0 { // a search hit that is not a PR
+			continue
+		}
+		out = append(out, InboxItem{
+			Number:         r.Number,
+			Title:          r.Title,
+			Author:         r.Author.Login,
+			IsBot:          r.Author.Typename == "Bot" || isBotLogin(r.Author.Login),
+			Created:        r.CreatedAt,
+			Additions:      r.Additions,
+			Deletions:      r.Deletions,
+			State:          r.State,
+			Draft:          r.IsDraft,
+			ReviewDecision: r.ReviewDecision,
+			Queued:         r.AutoMergeRequest != nil,
+			HasReviews:     r.LatestReviews.TotalCount > 0,
+		})
 	}
-	if err := json.Unmarshal(out, &raw); err != nil {
-		return nil, fmt.Errorf("parsing PR list: %w", err)
-	}
-	items := make([]InboxItem, len(raw))
-	for i, r := range raw {
-		items[i] = InboxItem{r.Number, r.Title, r.Author.Login, r.CreatedAt, r.Additions, r.Deletions}
-	}
-	return items, nil
+	return out
+}
+
+func isBotLogin(login string) bool {
+	low := strings.ToLower(strings.TrimSpace(login))
+	return strings.HasSuffix(low, "[bot]") ||
+		strings.HasPrefix(low, "app/") ||
+		strings.HasSuffix(low, "-bot") ||
+		low == "dependabot" || low == "renovate" || low == "github-actions"
 }

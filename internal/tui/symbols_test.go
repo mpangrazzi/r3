@@ -23,11 +23,12 @@ func TestTreeIsNavigableWhileSymbolsParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for !strings.Contains(s.Frame(), "f000.go") {
+	for !strings.Contains(s.Frame(), "PR Map · ") {
 		if !s.Step() {
-			t.Fatalf("the tree never appeared:\n%s", s.Frame())
+			t.Fatalf("the map never appeared:\n%s", s.Frame())
 		}
 	}
+	s.Keys("tab")
 	expect(t, s.Frame(), []string{"parsing symbols"}, []string{"F000"})
 
 	s.Keys("j", "j")

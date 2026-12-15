@@ -96,11 +96,12 @@ func goMethod(n *sitter.Node, src []byte) string {
 	if t == nil {
 		return name
 	}
-	if typ := t.Utf8Text(src); typ[0] == '*' {
+	if typ := t.Utf8Text(src); strings.HasPrefix(typ, "*") {
 		return "(" + typ + ")." + name
-	} else {
+	} else if typ != "" {
 		return typ + "." + name
 	}
+	return name
 }
 
 // jsFunctionValue names `const f = () => …` and `const f = function …`.

@@ -4,32 +4,149 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
-// input is a one-line-at-a-time text field: typed text, backspace, enter to
-// submit, esc to cancel. It is reusable by anything that needs the Reviewer
-// to type (thread replies, Draft Comments).
+// input is a reusable text field supporting cursor movement, word delete,
+// optional multi-line editing (ctrl+j / alt+enter), and enter/esc handling.
+// back is the rune offset from the end of text (0 = cursor at end), so zero
+// values work naturally when pre-filling text.
 type input struct {
-	on   bool
-	text string
+	on         bool
+	text       string
+	back       int
+	multi      bool // allow inserting newlines via ctrl+j / alt+enter / shift+enter
+	allowEmpty bool // allow submitting empty text on enter
+}
+
+func (in *input) insert(s string) {
+	if !in.multi {
+		s = strings.ReplaceAll(s, "\r\n", " ")
+		s = strings.ReplaceAll(s, "\n", " ")
+		s = strings.ReplaceAll(s, "\r", " ")
+	}
+	rs := []rune(in.text)
+	pos := clamp(len(rs)-in.back, 0, len(rs))
+	in.text = string(rs[:pos]) + s + string(rs[pos:])
 }
 
 // key applies a key press while the input is on. Enter inserts nothing; the
 // caller reads text when submit is true.
 func (in *input) key(msg tea.KeyPressMsg) (submit, cancel bool) {
+	rs := []rune(in.text)
+	pos := clamp(len(rs)-in.back, 0, len(rs))
 	switch msg.String() {
 	case "enter":
-		return strings.TrimSpace(in.text) != "", false
+		if in.allowEmpty || strings.TrimSpace(in.text) != "" {
+			return true, false
+		}
+		return false, false
+	case "ctrl+j", "alt+enter", "shift+enter":
+		if in.multi {
+			in.insert("\n")
+		}
 	case "esc":
 		return false, true
-	case "backspace":
-		if r := []rune(in.text); len(r) > 0 {
-			in.text = string(r[:len(r)-1])
+	case "left":
+		if pos > 0 {
+			in.back++
 		}
+	case "right":
+		if in.back > 0 {
+			in.back--
+		}
+	case "home", "ctrl+a":
+		in.back = len(rs)
+	case "end", "ctrl+e":
+		in.back = 0
+	case "backspace":
+		if pos > 0 {
+			in.text = string(rs[:pos-1]) + string(rs[pos:])
+		}
+	case "delete":
+		if pos < len(rs) {
+			in.text = string(rs[:pos]) + string(rs[pos+1:])
+			in.back = max(0, in.back-1)
+		}
+	case "ctrl+w":
+		if pos > 0 {
+			i := pos
+			for i > 0 && (rs[i-1] == ' ' || rs[i-1] == '\t') {
+				i--
+			}
+			for i > 0 && rs[i-1] != ' ' && rs[i-1] != '\t' && rs[i-1] != '\n' {
+				i--
+			}
+			in.text = string(rs[:i]) + string(rs[pos:])
+		}
+	case "ctrl+u":
+		in.text = string(rs[pos:])
 	default:
-		in.text += msg.Text
+		if msg.Text != "" {
+			in.insert(msg.Text)
+		}
 	}
 	return false, false
 }
 
-func (in *input) view() string { return "↳ " + in.text + "▏" }
+func (in *input) withCursor() string {
+	rs := []rune(in.text)
+	pos := clamp(len(rs)-in.back, 0, len(rs))
+	return string(rs[:pos]) + "▏" + string(rs[pos:])
+}
+
+func (in *input) view() string { return "↳ " + in.withCursor() }
+
+// viewWidth renders a single-line input panned horizontally to fit within w
+// cells so the cursor ▏ is always visible even when typing long lines.
+func (in *input) viewWidth(w int) string {
+	full := in.view()
+	if w <= 0 || ansi.StringWidth(full) <= w {
+		return full
+	}
+	rs := []rune(in.text)
+	pos := clamp(len(rs)-in.back, 0, len(rs))
+	// Keep "↳ …" (3 cells) + visible slice around cursor + "▏" (1 cell) within w cells.
+	budget := max(1, w-4)
+	before := rs[:pos]
+	after := rs[pos:]
+	width := 0
+	start := len(before)
+	for start > 0 {
+		rw := ansi.StringWidth(string(before[start-1]))
+		if width+rw > budget {
+			break
+		}
+		width += rw
+		start--
+	}
+	tail := ""
+	rem := budget - width
+	for _, r := range after {
+		rw := ansi.StringWidth(string(r))
+		if rw > rem {
+			break
+		}
+		tail += string(r)
+		rem -= rw
+	}
+	prefix := "↳ "
+	if start > 0 {
+		prefix = "↳ …"
+	}
+	return prefix + string(before[start:]) + "▏" + tail
+}
+
+// viewLines renders a multi-line input with the cursor ▏ placed on its line,
+// truncating each line to fit w cells.
+func (in *input) viewLines(w int) []string {
+	lines := strings.Split(in.withCursor(), "\n")
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		if w > 0 && ansi.StringWidth(l) > w {
+			l = ansi.Truncate(l, w, "…")
+		}
+		out[i] = l
+	}
+	return out
+}

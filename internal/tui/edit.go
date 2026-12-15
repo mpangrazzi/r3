@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -95,8 +96,17 @@ func editKeys() []keyDef {
 
 // editOff is why Edits cannot run, or "".
 func (m *Model) editOff() string {
+	if m.isCommit() {
+		return "Edits are off in a read-only commit view"
+	}
 	if s := m.insightOff(); s != "" {
 		return strings.Replace(s, "Insights", "Edits", 1)
+	}
+	if prov, _ := agent.SplitProviderModel(m.modelSpec()); prov != "claude" {
+		return fmt.Sprintf("Edits require --provider claude (current: %s)", prov)
+	}
+	if _, err := exec.LookPath("claude"); err != nil {
+		return "LLM Edits off: claude is not installed"
 	}
 	if m.wt.Path == "" {
 		return "the PR worktree is not ready yet"
@@ -205,7 +215,7 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		e.step, e.cancel = editing, cancel
 		job := agent.EditJob(e.instr, e.sc, agent.Context{
 			Repo: m.repo.Owner + "/" + m.repo.Name, Title: m.pr.Title, Body: m.pr.Body,
-			Dir: msg.scr.Path, Model: agent.Model(m.llm.opts.Model),
+			Dir: msg.scr.Path, Model: m.modelSpec(), Effort: m.llm.opts.Effort,
 		})
 		r, scr := m.repo, msg.scr
 		return func() tea.Msg {
@@ -464,15 +474,18 @@ func plural(n int, s string) string {
 	return s + "s"
 }
 
-// editStatus is the status line while an instruction is being typed.
+// editStatus is the status line while an instruction or commit message is being typed.
 func (m *Model) editStatus() string {
 	if m.ed.dl.msg.on {
-		return ansi.Truncate(" Commit message "+m.ed.dl.msg.view()+dim.Render(" · enter commit and push · esc cancel"), m.w, "…")
+		return keycap("enter", "Commit & Push") + keycap("esc", "Cancel")
 	}
 	if !m.ed.in.on {
 		return ""
 	}
-	return ansi.Truncate(" Edit "+m.ed.sc.Label+" "+m.ed.in.view()+dim.Render(" · enter run · esc cancel"), m.w, "…")
+	prefix := " Edit " + m.ed.sc.Label + " "
+	suffix := dim.Render(" · enter run · esc cancel")
+	inW := max(12, m.w-ansi.StringWidth(prefix)-ansi.StringWidth(suffix))
+	return ansi.Truncate(prefix+m.ed.in.viewWidth(inW)+suffix, m.w, "…")
 }
 
 // editPane is the code pane while an Edit is on show, else nil.
@@ -484,36 +497,41 @@ func (m *Model) editPane() []string {
 	if e == nil {
 		return nil
 	}
-	head := []string{bold.Render(fmt.Sprintf("Edit %d", e.n)) + dim.Render(" · "+stepNames[e.step]+" · ") + e.instr, dim.Render(e.sc.Label)}
+	iw := max(20, m.rightW()-4)
+	head := strings.Split(ansi.Wrap(bold.Render(fmt.Sprintf("Edit %d", e.n))+dim.Render(" · "+stepNames[e.step]+" · ")+e.instr, iw, ""), "\n")
+	head = append(head, dim.Render(e.sc.Label))
 	switch e.step {
 	case queued, editing:
-		head = append(head, dim.Render("running… · X cancel · esc back"))
+		head = append(head, dim.Render(m.spinFrame()+" running… · X cancel · esc back"))
 	case ready:
 		if e.summary != "" {
-			head = append(head, e.summary)
+			head = append(head, strings.Split(ansi.Wrap(e.summary, iw, ""), "\n")...)
 		}
 		head = append(head, dim.Render("a accept · X discard · t retry · E next · j/k scroll · esc back"))
 	case conflict:
 		head = append(head, warn.Render("conflict: it no longer applies to the PR worktree")+dim.Render(" · t re-run · X discard · esc back"))
 	case editFailed:
-		head = append(head, warn.Render("failed: "+e.err.Error())+dim.Render(" · t retry · X discard · esc back"))
+		head = append(head, strings.Split(ansi.Wrap(warn.Render("failed: "+e.err.Error())+dim.Render(" · t retry · X discard · esc back"), iw, ""), "\n")...)
 	}
 	head = append(head, "")
 	rows := strings.Split(strings.TrimRight(e.diff, "\n"), "\n")
 	m.ed.top = clamp(m.ed.top, 0, max(0, len(rows)-1))
 	for _, l := range rows[m.ed.top:] {
 		l = strings.ReplaceAll(l, "\t", "    ")
+		var styled string
 		switch {
 		case strings.HasPrefix(l, "+++"), strings.HasPrefix(l, "---"), strings.HasPrefix(l, "diff "), strings.HasPrefix(l, "index "):
-			l = dim.Render(l)
+			styled = dim.Render(l)
 		case strings.HasPrefix(l, "+"):
-			l = addSty.Render(l)
+			styled = tintLine(addSty.Render(l), currentPalette.addBG, iw)
 		case strings.HasPrefix(l, "-"):
-			l = delSty.Render(l)
+			styled = tintLine(delSty.Render(l), currentPalette.delBG, iw)
 		case strings.HasPrefix(l, "@@"):
-			l = accent.Render(l)
+			styled = accent.Render(l)
+		default:
+			styled = l
 		}
-		head = append(head, l)
+		head = append(head, wrapCodeLine(styled, iw)...)
 	}
 	return head
 }

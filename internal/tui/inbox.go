@@ -2,14 +2,16 @@ package tui
 
 import (
 	"fmt"
-	"slices"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/github"
 	"github.com/mpangrazzi/r3/internal/repo"
 )
@@ -23,26 +25,44 @@ const (
 	inboxScreen
 )
 
-type section struct {
-	title string
-	items []github.InboxItem
+type inboxTab int
+
+const (
+	prsInboxTab inboxTab = iota
+	commitsInboxTab
+)
+
+const inboxPollInterval = 30 * time.Second
+
+// inboxState is the Main screen's data and navigation across Pull Requests and Commits.
+type inboxState struct {
+	tab          inboxTab
+	loaded       bool
+	refreshing   bool
+	polling      bool
+	updatedAt    time.Time
+	opening      int    // PR number currently being fetched, 0 when idle
+	openingLabel string // commit SHA currently being opened, "" when idle
+	err          error
+	in           github.Inbox
+	progress     map[int]app.Progress // Reviewed progress of the PRs r3 has opened
+	commits      []repo.RecentCommit
+	commitsErr   error
+	filter       string
+	cursor       int
 }
 
-// inboxState is the Inbox screen's data and navigation. loaded is false until
-// the searches return.
-type inboxState struct {
-	loaded   bool
-	err      error
-	in       github.Inbox
-	progress map[int]progress // Reviewed progress of the PRs r3 has opened
-	filter   string
-	cursor   int
-}
+type inboxPollMsg struct{}
 
 type inboxMsg struct {
 	in       github.Inbox
-	progress map[int]progress
+	progress map[int]app.Progress
 	err      error
+}
+
+type commitsMsg struct {
+	commits []repo.RecentCommit
+	err     error
 }
 
 // openedMsg carries the full metadata of the PR the Reviewer chose, and its
@@ -58,79 +78,60 @@ type openedMsg struct {
 // gh is checked by the Init command, because `gh auth status` takes ~350 ms
 // and the first frame must not wait for it.
 func OpenInbox(dir string, o Options) (*Model, error) {
-	if err := repo.Check(); err != nil {
-		return nil, err
-	}
-	r, err := repo.Find(dir)
+	initTheme(o.Theme)
+	r, err := app.OpenRepo(dir)
 	if err != nil {
 		return nil, err
 	}
 	return &Model{repo: r, screen: inboxScreen, inbox: &inboxState{}, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, llm: llmState{opts: o}}, nil
 }
 
-// initInbox searches and prunes concurrently.
+// initInbox searches PRs, loads local git commits, and prunes concurrently.
 func (m *Model) initInbox() tea.Cmd {
 	r := m.repo
 	return tea.Batch(
+		m.fetchInboxCmd(),
+		func() tea.Msg { app.Prune(r, 0); return nil })
+}
+
+func (m *Model) fetchInboxCmd() tea.Cmd {
+	r := m.repo
+	return tea.Batch(
 		func() tea.Msg {
-			if err := github.Check(); err != nil {
-				return inboxMsg{err: err}
-			}
-			in, err := github.FetchInbox(r.Owner, r.Name)
-			var nums []int
-			for _, it := range slices.Concat(in.Direct, in.TeamOrDirect, in.Mine) {
-				nums = append(nums, it.Number)
-			}
-			return inboxMsg{in, savedProgress(r.Owner, r.Name, nums), err}
+			d := app.FetchInbox(r)
+			return inboxMsg{d.Inbox, d.Progress, d.Err}
 		},
-		prune(r, 0))
+		func() tea.Msg {
+			cs, err := r.RecentCommits(50)
+			return commitsMsg{cs, err}
+		})
 }
 
-// sections splits the searches into the three Inbox sections. A PR requested
-// both directly and through a team is only in the first.
-func sections(in github.Inbox) []section {
-	direct := map[int]bool{}
-	for _, it := range in.Direct {
-		direct[it.Number] = true
+func (m *Model) refreshInbox() tea.Cmd {
+	if m.inbox == nil || m.inbox.refreshing {
+		return nil
 	}
-	teams := slices.DeleteFunc(slices.Clone(in.TeamOrDirect), func(it github.InboxItem) bool { return direct[it.Number] })
-	return []section{
-		{"Requested from you", in.Direct},
-		{"Requested from your teams", teams},
-		{"Your PRs", in.Mine},
-	}
+	m.inbox.refreshing = true
+	return tea.Batch(m.fetchInboxCmd(), m.ensureSpinner())
 }
 
-// matches reports whether the filter's characters appear in order in the
-// PR's number, title or author.
-func matches(filter string, it github.InboxItem) bool {
-	hay := strings.ToLower(fmt.Sprintf("#%d %s @%s", it.Number, it.Title, it.Author))
-	for _, c := range strings.ToLower(filter) {
-		i := strings.IndexRune(hay, c)
-		if i < 0 {
-			return false
-		}
-		hay = hay[i+len(string(c)):]
+func (m *Model) scheduleInboxPoll() tea.Cmd {
+	if m.inbox == nil || m.screen != inboxScreen || m.inbox.polling || os.Getenv("R3_NO_SPINNER") == "1" {
+		return nil
 	}
-	return true
+	m.inbox.polling = true
+	return tea.Tick(inboxPollInterval, func(time.Time) tea.Msg { return inboxPollMsg{} })
 }
 
 // visible is the sections with the filter applied, empty ones dropped while filtering.
-func (s *inboxState) visible() []section {
-	var out []section
-	for _, sec := range sections(s.in) {
-		sec.items = slices.DeleteFunc(slices.Clone(sec.items), func(it github.InboxItem) bool { return !matches(s.filter, it) })
-		if len(sec.items) > 0 || s.filter == "" {
-			out = append(out, sec)
-		}
-	}
-	return out
+func (s *inboxState) visible() []app.InboxSection {
+	return app.FilterInbox(s.in, s.filter)
 }
 
 func (s *inboxState) flat() []github.InboxItem {
 	var out []github.InboxItem
 	for _, sec := range s.visible() {
-		out = append(out, sec.items...)
+		out = append(out, sec.Items...)
 	}
 	return out
 }
@@ -140,27 +141,81 @@ func (s *inboxState) flat() []github.InboxItem {
 func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 	s := m.inbox
 	switch msg := msg.(type) {
+	case inboxPollMsg:
+		s.polling = false
+		if m.screen != inboxScreen {
+			return nil, true
+		}
+		if s.opening > 0 || s.openingLabel != "" {
+			return m.scheduleInboxPoll(), true
+		}
+		return m.refreshInbox(), true
 	case inboxMsg:
+		s.refreshing = false
+		if msg.err != nil && s.loaded {
+			m.note = "Refresh failed: " + msg.err.Error()
+			return m.scheduleInboxPoll(), true
+		}
+		selectedPR := 0
+		if items := s.flat(); len(items) > 0 && s.cursor >= 0 && s.cursor < len(items) {
+			selectedPR = items[s.cursor].Number
+		}
 		s.loaded, s.in, s.progress, s.err = true, msg.in, msg.progress, msg.err
+		if msg.err == nil {
+			s.updatedAt = time.Now()
+		}
+		if selectedPR != 0 {
+			for i, it := range s.flat() {
+				if it.Number == selectedPR {
+					s.cursor = i
+					break
+				}
+			}
+		}
+		s.cursor = clamp(s.cursor, 0, max(0, len(s.flat())-1))
+		return m.scheduleInboxPoll(), true
+	case commitsMsg:
+		s.commits, s.commitsErr = msg.commits, msg.err
 		return nil, true
 	case openedMsg:
+		s.opening, s.openingLabel = 0, ""
 		if msg.err != nil {
 			s.err = msg.err
 			return nil, true
 		}
-		m.Close()
-		m.pr, m.wt, m.review, m.err, m.screen = msg.pr, msg.wt, nil, nil, reviewScreen
-		m.th, m.full, m.expand, m.hl = threadState{}, map[string]bool{}, map[string]int{}, map[string]string{}
-		m.nav = nav{open: map[int]bool{0: true}}
-		return m.Init(), true
+		return m.resetForPR(msg.pr, msg.wt), true
+	case tea.MouseClickMsg:
+		if m.screen != inboxScreen {
+			return nil, false
+		}
+		ev := msg.Mouse()
+		if ev.Button == tea.MouseLeft && ev.Y == 0 && ev.X >= 5 && ev.X < 34 {
+			if ev.X < 21 {
+				s.tab = prsInboxTab
+			} else {
+				s.tab = commitsInboxTab
+			}
+			s.cursor = 0
+			return nil, true
+		}
+		return nil, true
 	case tea.KeyPressMsg:
 		if m.screen != inboxScreen {
 			return nil, false
 		}
 		items := s.flat()
+		commits := app.FilterCommits(s.commits, s.filter)
 		switch k := msg.String(); k {
 		case "ctrl+c":
 			return tea.Quit, true
+		case "tab":
+			if s.tab == prsInboxTab {
+				s.tab = commitsInboxTab
+			} else {
+				s.tab = prsInboxTab
+			}
+			s.cursor = 0
+			return nil, true
 		case "q":
 			if s.filter == "" {
 				return tea.Quit, true
@@ -175,19 +230,34 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 			if r := []rune(s.filter); len(r) > 0 {
 				s.filter = string(r[:len(r)-1])
 			}
+		case "ctrl+t":
+			m.note = "Colors: " + m.cycleColorTheme()
+			return nil, true
+		case "ctrl+r":
+			return m.refreshInbox(), true
 		case "down", "ctrl+n":
 			s.cursor++
 		case "up", "ctrl+p":
 			s.cursor--
 		case "enter":
+			if s.tab == commitsInboxTab {
+				if len(commits) > 0 {
+					c := commits[clamp(s.cursor, 0, len(commits)-1)]
+					s.openingLabel = c.ShortSHA
+					r := m.repo
+					return func() tea.Msg {
+						pr, wt, err := app.OpenCommitTarget(r, c.SHA)
+						return openedMsg{pr: pr, wt: wt, err: err}
+					}, true
+				}
+				return nil, true
+			}
 			if len(items) > 0 {
 				n, r := items[clamp(s.cursor, 0, len(items)-1)].Number, m.repo
-				if lo, ok := loadLastOpen(r, n); ok {
-					return func() tea.Msg { return openedMsg{pr: lo.PR, wt: lo.WT} }, true
-				}
+				s.opening = n
 				return func() tea.Msg {
-					pr, err := github.FetchPR(r.Owner, r.Name, n)
-					return openedMsg{pr: pr, err: err}
+					pr, wt, _, err := app.OpenPRNumber(r, n)
+					return openedMsg{pr: pr, wt: wt, err: err}
 				}, true
 			}
 		default:
@@ -195,7 +265,11 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 				s.filter += msg.Text
 			}
 		}
-		s.cursor = clamp(s.cursor, 0, len(s.flat())-1)
+		if s.tab == commitsInboxTab {
+			s.cursor = clamp(s.cursor, 0, max(0, len(app.FilterCommits(s.commits, s.filter))-1))
+		} else {
+			s.cursor = clamp(s.cursor, 0, max(0, len(s.flat())-1))
+		}
 		return nil, true
 	}
 	return nil, false
@@ -203,50 +277,207 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 
 func (m *Model) inboxView() string {
 	s := m.inbox
-	lines := []string{bold.Render(fmt.Sprintf(" r3 · %s/%s", m.repo.Owner, m.repo.Name)), " filter: " + s.filter + "▏", ""}
-	cur := 0
+	p := currentPalette
+
+	// Docked Design System Header matching the PR view, with [Pull Requests] [Commits] tabs.
+	brand := lipgloss.NewStyle().Background(p.keycapBG).Foreground(p.accentColor).Bold(true).Render(" r3 ")
+	act := lipgloss.NewStyle().Background(p.tabActiveBG).Foreground(p.tabActiveFG).Bold(true)
+	idle := lipgloss.NewStyle().Background(p.headerBG).Foreground(p.tabIdleFG)
+	prTabStr := idle.Render(" Pull Requests ")
+	cmTabStr := idle.Render(" Commits ")
+	if s.tab == prsInboxTab {
+		prTabStr = act.Render(" Pull Requests ")
+	} else {
+		cmTabStr = act.Render(" Commits ")
+	}
+	tabs := " " + prTabStr + " " + cmTabStr + " "
+	repoLabel := dim.Render(fmt.Sprintf(" %s/%s ", m.repo.Owner, m.repo.Name))
+	var rightHdr string
 	switch {
-	case s.err != nil:
-		lines = append(lines, wrap("Could not load the Inbox: "+s.err.Error(), m.w-2)...)
-	case !s.loaded:
-		lines = append(lines, dim.Render(" Loading…"))
+	case s.tab == prsInboxTab && !s.loaded:
+		rightHdr = lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render(m.spinFrame() + " Loading pull requests…")
+	case s.refreshing:
+		rightHdr = lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render(m.spinFrame() + " Refreshing…")
+	case s.opening > 0:
+		rightHdr = lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render(fmt.Sprintf("%s Opening #%d…", m.spinFrame(), s.opening))
+	case s.openingLabel != "":
+		rightHdr = lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render(fmt.Sprintf("%s Opening %s…", m.spinFrame(), s.openingLabel))
+	case m.note != "":
+		rightHdr = accent.Render(m.note)
 	default:
-		i := 0
-		for _, sec := range s.visible() {
-			lines = append(lines, bold.Render(fmt.Sprintf(" %s  %d", sec.title, len(sec.items))))
-			for _, it := range sec.items {
+		rightHdr = dim.Render(currentPalette.label)
+	}
+	hdrGap := max(1, m.w-ansi.StringWidth(brand)-ansi.StringWidth(tabs)-ansi.StringWidth(repoLabel)-ansi.StringWidth(rightHdr)-1)
+	header := barLine(brand+tabs+repoLabel+strings.Repeat(" ", hdrGap)+rightHdr, m.w, p.headerBG)
+
+	// Elevated Filter strip with comfortable margin matching the PR Purpose rail aesthetic.
+	rail := lipgloss.NewStyle().Foreground(p.accentColor).Bold(true).Render("┃")
+	filterPrefix := "  " + rail + " " + dim.Render("filter: ")
+	fin := input{on: true, text: s.filter}
+	filterStr := filterPrefix + fin.viewWidth(max(12, m.w-ansi.StringWidth(filterPrefix)-2))
+	filterBar := fillSurface(ansi.Truncate(filterStr, m.w, "…"), p.cardBG, m.w)
+
+	bodyH := max(4, m.h-3)
+	iw := panelInnerW(m.w)
+	var lines []string
+	cur := 0
+	panelTitle := "Pull Requests"
+	sub := ""
+
+	if s.tab == commitsInboxTab {
+		panelTitle = "Recent Commits"
+		if s.commitsErr != nil {
+			lines = append(lines, wrap("Could not read git log: "+s.commitsErr.Error(), iw)...)
+		} else {
+			cs := app.FilterCommits(s.commits, s.filter)
+			sub = fmt.Sprintf("%d commits", len(cs))
+			for i, c := range cs {
 				if i == s.cursor {
 					cur = len(lines)
 				}
-				lines = append(lines, inboxRow(it, i == s.cursor, s.progress[it.Number]))
-				i++
+				lines = append(lines, commitRow(c, i == s.cursor, iw))
 			}
-			if len(sec.items) == 0 {
-				lines = append(lines, dim.Render("   none"))
+			if len(cs) == 0 {
+				lines = append(lines, dim.Render(" No commits match."))
 			}
 		}
-		if i == 0 && s.filter != "" {
-			lines = append(lines, dim.Render(" No PR matches."))
+	} else {
+		totalPRs := 0
+		switch {
+		case s.err != nil:
+			lines = append(lines, wrap("Could not load the Inbox: "+s.err.Error(), iw)...)
+		case !s.loaded:
+			lines = append(lines, "", "  "+lipgloss.NewStyle().Foreground(p.cyanColor).Render(m.spinFrame()+" Loading…"))
+		default:
+			i := 0
+			secHdr := lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true)
+			hiHdr := lipgloss.NewStyle().Foreground(p.warnColor).Bold(true)
+			for _, sec := range s.visible() {
+				if len(lines) > 0 {
+					lines = append(lines, "")
+				}
+				if sec.Highlight {
+					lines = append(lines, " "+hiHdr.Render(fmt.Sprintf("★ %s  %d", sec.Title, len(sec.Items))))
+				} else {
+					lines = append(lines, " "+secHdr.Render(fmt.Sprintf("%s  %d", sec.Title, len(sec.Items))))
+				}
+				for _, it := range sec.Items {
+					if i == s.cursor {
+						cur = len(lines)
+					}
+					lines = append(lines, inboxRow(it, i == s.cursor, sec.Highlight, s.progress[it.Number], iw))
+					i++
+				}
+				if len(sec.Items) == 0 {
+					lines = append(lines, dim.Render("   none"))
+				}
+			}
+			totalPRs = i
+			if i == 0 && s.filter != "" {
+				lines = append(lines, dim.Render(" No PR matches."))
+			}
+		}
+		if s.loaded && s.err == nil {
+			sub = fmt.Sprintf("%d PRs", totalPRs)
+			if !s.updatedAt.IsZero() {
+				sub += " · " + s.updatedAt.Local().Format("15:04:05")
+			}
 		}
 	}
-	body := window(lines, cur, m.h-1)
-	for len(body) < m.h-1 {
-		body = append(body, "")
+	ih := max(1, bodyH-2)
+	top := 0
+	if cur >= ih {
+		top = cur - ih + 1
 	}
-	for i, l := range body {
-		body[i] = ansi.Truncate(l, m.w, "…")
+	vis := lines[min(top, len(lines)):]
+	mainPanel := panel(panelTitle, sub, vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: top, visible: ih, total: len(lines)})
+
+	// Docked Design System Keycap Footer matching the PR view.
+	tabLabel := "Commits"
+	if s.tab == commitsInboxTab {
+		tabLabel = "Pull Requests"
 	}
-	status := dim.Render(ansi.Truncate(" type to filter · up/down move · enter open · esc clear/quit", m.w, "…"))
-	return strings.Join(append(body, status), "\n")
+	footerContent := keycap("tab", tabLabel) + keycap("type", "Filter") + keycap("↑/↓", "Move") + keycap("enter", "Open") + keycap("ctrl+r", "Refresh") + keycap("esc", "Quit")
+	if s.opening > 0 {
+		footerContent = lipgloss.NewStyle().Foreground(p.cyanColor).Render(fmt.Sprintf(" %s Opening #%d… · ", m.spinFrame(), s.opening)) + footerContent
+	} else if s.openingLabel != "" {
+		footerContent = lipgloss.NewStyle().Foreground(p.cyanColor).Render(fmt.Sprintf(" %s Opening %s… · ", m.spinFrame(), s.openingLabel)) + footerContent
+	}
+	footer := barLine(footerContent, m.w, p.footerBG)
+
+	return lipgloss.JoinVertical(lipgloss.Left, header, filterBar, mainPanel, footer)
 }
 
-func inboxRow(it github.InboxItem, on bool, p progress) string {
+func commitRow(c repo.RecentCommit, on bool, w int) string {
+	p := currentPalette
+	mergeTag := ""
+	if c.Merge {
+		mergeTag = " " + lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render("[merge]")
+	}
+	meta := dim.Render(fmt.Sprintf("  %s · %s", c.Author, age(c.Date))) + mergeTag
+	sha := lipgloss.NewStyle().Foreground(p.accentColor).Bold(true).Render(c.ShortSHA)
+	budget := max(4, w-4-ansi.StringWidth(c.ShortSHA)-1-ansi.StringWidth(meta))
+	subj := ansi.Truncate(c.Subject, budget, "…")
+	if on {
+		return activeRow(sha+" "+bold.Render(subj)+meta, w)
+	}
+	return "  " + sha + " " + subj + meta
+}
+
+func statusBadge(label string) string {
+	p := currentPalette
+	switch label {
+	case "approved":
+		return addSty.Render("[approved]") + " "
+	case "changes req":
+		return delSty.Render("[changes req]") + " "
+	case "queued":
+		return lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render("[queued]") + " "
+	case "merged":
+		return accent.Render("[merged]") + " "
+	case "reviewed":
+		return dim.Render("[reviewed]") + " "
+	case "draft":
+		return dim.Render("[draft]") + " "
+	case "closed":
+		return delSty.Render("[closed]") + " "
+	default:
+		return ""
+	}
+}
+
+func inboxRow(it github.InboxItem, on, highlight bool, p app.Progress, w int) string {
 	done := ""
 	if p.Total > 0 {
 		done = fmt.Sprintf(" · %d/%d reviewed", p.Done, p.Total)
 	}
-	return cursor(on, fmt.Sprintf("#%d %s", it.Number, it.Title)) +
-		dim.Render(fmt.Sprintf("  @%s · %s · +%d -%d%s", it.Author, age(it.Created), it.Additions, it.Deletions, done))
+	badge := ""
+	if highlight {
+		badge = warn.Render("[review]") + " "
+	}
+	stBadge := statusBadge(it.StatusLabel())
+	botBadge := ""
+	if it.IsBot {
+		botBadge = lipgloss.NewStyle().Foreground(currentPalette.accentColor).Render("[bot]") + " "
+	}
+	dateCol := ""
+	if !it.Created.IsZero() {
+		dateCol = dim.Render(fmt.Sprintf("%6s", age(it.Created))) + "  "
+	}
+	meta := dim.Render(fmt.Sprintf("  @%s · +%d -%d%s", it.Author, it.Additions, it.Deletions, done))
+	prefix := fmt.Sprintf("#%d ", it.Number)
+	budget := max(4, w-4-ansi.StringWidth(dateCol)-ansi.StringWidth(badge)-ansi.StringWidth(botBadge)-ansi.StringWidth(stBadge)-ansi.StringWidth(prefix)-ansi.StringWidth(meta))
+	title := ansi.Truncate(it.Title, budget, "…")
+	if on {
+		return activeRow(dateCol+badge+botBadge+stBadge+bold.Render(prefix+title)+meta, w)
+	}
+	if highlight {
+		return "  " + dateCol + badge + botBadge + stBadge + bold.Render(prefix+title) + meta
+	}
+	if it.IsBot {
+		return "  " + dateCol + botBadge + stBadge + dim.Render(prefix+title) + meta
+	}
+	return "  " + dateCol + stBadge + prefix + title + meta
 }
 
 func age(t time.Time) string {

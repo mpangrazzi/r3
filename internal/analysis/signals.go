@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"path"
 	"regexp"
 	"strings"
 
@@ -44,10 +45,7 @@ func MetricFor(file, name string) (Metric, bool) {
 }
 
 func extOf(file string) string {
-	if i := strings.LastIndexByte(file, '.'); i >= 0 {
-		return file[i:]
-	}
-	return ""
+	return path.Ext(file)
 }
 
 var (

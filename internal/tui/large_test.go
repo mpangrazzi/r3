@@ -42,7 +42,7 @@ const slowNetwork = time.Second
 // for the network calls the open started, so that they do not overlap the
 // next measurement.
 func firstPaint(h *apptest.Harness) time.Duration {
-	d := h.FirstPaint("1", 160, 45, "▾ ")
+	d := h.FirstPaint("1", 160, 45, "PR Map · ")
 	time.Sleep(slowNetwork + 500*time.Millisecond)
 	return d
 }
@@ -107,14 +107,15 @@ func TestLargePRBudgets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for !strings.Contains(s.Frame(), "▾ ") {
+	for !strings.Contains(s.Frame(), "PR Map · ") {
 		if !s.Step() {
-			t.Fatalf("r3 never showed the tree:\n%s", s.Frame())
+			t.Fatalf("r3 never showed the map:\n%s", s.Frame())
 		}
 	}
 	start := time.Now()
 	s.Settle()
 	t.Logf("symbols parsed in %s after first paint (no budget; off the UI loop)", time.Since(start).Round(time.Millisecond))
+	s.Keys("tab")
 
 	// A frame over budget fails only if it recurs in each of three fresh
 	// opens, so that a stall from another process on the machine does not
@@ -147,7 +148,7 @@ func scrollPass(t *testing.T, s *apptest.Screen) (over string) {
 	toBigChange(t, s)
 	code := frames(s, "j", 1000)
 	t.Logf("code scroll: %s (budget %s)", summary(code), frameBudget)
-	expect(t, s.Frame(), []string{"  994 ▌+     x += 11960", "▶    1032 ▌+     x += 11998"}, nil)
+	expect(t, s.Frame(), []string{"  994 ▌+     x += 11960", "▶     1032 ▌+     x += 11998"}, nil)
 	for name, fs := range map[string][]time.Duration{"tree": tree, "code": code} {
 		if worst := slices.Max(fs); worst > frameBudget {
 			return fmt.Sprintf("slowest %s frame %s is over the %s budget", name, worst, frameBudget)

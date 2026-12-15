@@ -24,7 +24,7 @@ func TestReopenPaintsFromTheCacheThenReloadsWhenTheHeadMoved(t *testing.T) {
 
 	s.Settle()
 	expect(t, s.Frame(), []string{"The PR's head moved to", "reloaded"}, nil)
-	s.Keys("l", "l")
+	s.Keys("tab", "l", "l")
 	expect(t, s.Frame(), []string{"▌+     return 100"}, []string{"return 99"})
 }
 
@@ -32,6 +32,7 @@ func TestReopenWithGhLoggedOutShowsTheCachedPRAndSaysWhy(t *testing.T) {
 	h := apptest.New(t, widgets)
 	h.Open("7", 120, 30)
 	h.Reply("gh", apptest.Reply{Args: []string{"auth", "status"}, Code: 1})
+	h.Reply("gh", apptest.Reply{Args: apptest.MetaArgs(7), Code: 1})
 
 	s := h.Open("7", 120, 30)
 	expect(t, s.Frame(), []string{"Large", "Showing the PR as last opened", "Fix: gh auth login"}, nil)
@@ -44,4 +45,17 @@ func countPrefix(ss []string, p string) (n int) {
 		}
 	}
 	return
+}
+
+func TestReopenWithAnUnchangedHeadFetchesNothing(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Open("7", 120, 30)
+	fetches := countPrefix(h.GitCalls(), "fetch")
+
+	s := h.Open("7", 120, 30)
+	s.Settle()
+	if n := countPrefix(h.GitCalls(), "fetch"); n != fetches {
+		t.Errorf("the refresh fetched %d times although GitHub reports the same head", n-fetches)
+	}
+	expect(t, s.Frame(), []string{"Large"}, []string{"Showing the PR as last opened", "moved"})
 }

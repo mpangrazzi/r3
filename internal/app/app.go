@@ -1,0 +1,351 @@
+package app
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mpangrazzi/r3/internal/agent"
+	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/github"
+	"github.com/mpangrazzi/r3/internal/repo"
+	"github.com/mpangrazzi/r3/internal/store"
+)
+
+// Options are r3's application options.
+type Options struct {
+	Provider string // --provider: claude, anthropic, openai, deepseek, openrouter, ollama, openai-compat
+	Model    string // --model: model name or provider:model (see agent.ResolveModel)
+	Effort   string // --effort: claude's effort level, low to max
+	Theme    string // --theme: UX + syntax color theme name
+	NoLLM    bool   // --no-llm: stay in the deterministic view
+}
+
+// LastOpen is a PR as r3 last opened it: its metadata and its worktree.
+type LastOpen struct {
+	PR github.PR
+	WT repo.Worktree
+}
+
+var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
+
+// OpenRepo checks git and locates the clone containing dir.
+func OpenRepo(dir string) (*repo.Repo, error) {
+	if err := repo.Check(); err != nil {
+		return nil, err
+	}
+	return repo.Find(dir)
+}
+
+// ParsePRArg resolves a PR number or GitHub PR URL against r's origin.
+func ParsePRArg(r *repo.Repo, arg string) (int, error) {
+	n, err := strconv.Atoi(arg)
+	if m := prURL.FindStringSubmatch(arg); m != nil {
+		if !strings.EqualFold(m[1], r.Owner) || !strings.EqualFold(m[2], r.Name) {
+			return 0, fmt.Errorf("%s is a PR in %s/%s, but this clone's origin is %s/%s", arg, m[1], m[2], r.Owner, r.Name)
+		}
+		n, err = strconv.Atoi(m[3])
+	}
+	if err != nil || n <= 0 {
+		return 0, errors.New("usage: r3 <number|url>")
+	}
+	return n, nil
+}
+
+// PRDescriptionSummary extracts the first meaningful prose paragraph from a
+// GitHub PR description, skipping HTML template comments, markdown headings,
+// badges, and checklist boilerplate.
+func PRDescriptionSummary(body string) string {
+	for {
+		start := strings.Index(body, "<!--")
+		if start < 0 {
+			break
+		}
+		end := strings.Index(body[start+4:], "-->")
+		if end < 0 {
+			body = body[:start]
+			break
+		}
+		body = body[:start] + body[start+4+end+3:]
+	}
+	var para []string
+	for _, raw := range strings.Split(body, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			if len(para) > 0 {
+				break
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "#") || line == "---" || line == "***" ||
+			strings.HasPrefix(line, "![") || strings.HasPrefix(line, "- [ ]") || strings.HasPrefix(line, "* [ ]") {
+			if len(para) > 0 {
+				break
+			}
+			continue
+		}
+		line = strings.TrimLeft(line, "-*> ")
+		if line != "" {
+			para = append(para, line)
+		}
+	}
+	out := strings.Join(para, " ")
+	if rs := []rune(out); len(rs) > 260 {
+		out = strings.TrimSpace(string(rs[:259])) + "…"
+	}
+	return out
+}
+
+// DefaultGoal builds a deterministic PR goal from title and description when
+// the LLM Overview has not completed or is disabled.
+func DefaultGoal(title, body string) string {
+	title = strings.TrimSpace(title)
+	summary := PRDescriptionSummary(body)
+	if summary == "" || strings.EqualFold(summary, title) {
+		return title
+	}
+	if title == "" {
+		return summary
+	}
+	return title + " · " + summary
+}
+
+// IsCommit reports whether pr represents a local commit (or commit range)
+// rather than a GitHub pull request.
+func IsCommit(pr github.PR) bool {
+	return pr.Number == 0 && pr.HeadSHA != ""
+}
+
+// OpenPR resolves the repo and target for arg (a PR number, GitHub PR URL,
+// or local git commit ref / base..head range). A cached PR or local commit
+// returns its worktree immediately with no network call.
+func OpenPR(dir, arg string) (*repo.Repo, github.PR, repo.Worktree, bool, error) {
+	r, err := OpenRepo(dir)
+	if err != nil {
+		return nil, github.PR{}, repo.Worktree{}, false, err
+	}
+	if n, perr := ParsePRArg(r, arg); perr == nil {
+		pr, wt, cached, err := OpenPRNumber(r, n)
+		if err != nil && len(arg) >= 7 { // an all-digit short SHA, not a PR number
+			if pr, wt, cerr := OpenCommitTarget(r, arg); cerr == nil {
+				return r, pr, wt, true, nil
+			}
+		}
+		return r, pr, wt, cached, err
+	} else if prURL.MatchString(arg) {
+		return nil, github.PR{}, repo.Worktree{}, false, perr
+	}
+	// Try resolving arg as a local git commit or commit range (no gh needed).
+	pr, wt, cerr := OpenCommitTarget(r, arg)
+	if cerr != nil {
+		return nil, github.PR{}, repo.Worktree{}, false, errors.New("usage: r3 <number|url|commit>")
+	}
+	return r, pr, wt, true, nil
+}
+
+// fetchPR reads PR n. Only when that fails does it ask gh why, so a
+// working setup pays for one call, not an extra auth check.
+func fetchPR(r *repo.Repo, n int) (github.PR, error) {
+	pr, err := github.FetchPR(r.Owner, r.Name, n)
+	if err != nil {
+		err = cmp.Or(github.Check(), err)
+	}
+	return pr, err
+}
+
+func LastOpenPath(r *repo.Repo, n int) (string, error) {
+	return store.Cache("prs", r.Owner, r.Name, strconv.Itoa(n)+".json")
+}
+
+// LoadLastOpen reads PR n as r3 last opened it, if its worktree is still there.
+func LoadLastOpen(r *repo.Repo, n int) (LastOpen, bool) {
+	var lo LastOpen
+	p, err := LastOpenPath(r, n)
+	if err != nil || store.ReadJSON(p, &lo) != nil || lo.WT.Path == "" {
+		return lo, false
+	}
+	_, err = os.Stat(lo.WT.Path)
+	return lo, err == nil
+}
+
+// SaveLastOpen records what was opened.
+func SaveLastOpen(r *repo.Repo, pr github.PR, wt repo.Worktree) {
+	if p, err := LastOpenPath(r, pr.Number); err == nil {
+		wt.Note = ""
+		store.WriteJSON(p, LastOpen{pr, wt})
+	}
+}
+
+// CheckoutPR checks out pr into its cached worktree and records LastOpen.
+func CheckoutPR(r *repo.Repo, pr github.PR) (repo.Worktree, error) {
+	wt, err := r.Checkout(pr.Number, pr.BaseRef)
+	if err == nil {
+		SaveLastOpen(r, pr, wt)
+	}
+	return wt, err
+}
+
+// RefreshPR rereads PR metadata, and fetches only when the head moved from
+// wt's or the PR was retargeted: otherwise the diff cannot have changed.
+func RefreshPR(r *repo.Repo, pr github.PR, wt repo.Worktree) (github.PR, repo.Worktree, error) {
+	nextPR, err := fetchPR(r, pr.Number)
+	if err != nil {
+		return nextPR, wt, err
+	}
+	if nextPR.HeadSHA != wt.Head || nextPR.BaseRef != pr.BaseRef {
+		if wt, err = r.Checkout(nextPR.Number, nextPR.BaseRef); err != nil {
+			return nextPR, wt, err
+		}
+	}
+	SaveLastOpen(r, nextPR, wt)
+	return nextPR, wt, nil
+}
+
+// Prune removes cached worktrees and LastOpen records of merged/closed PRs,
+// keeping keep (the PR currently open) untouched, and commit-review
+// worktrees not opened for a day.
+func Prune(r *repo.Repo, keep int) {
+	r.PruneCommits(24 * time.Hour)
+	nums, err := r.Cached()
+	nums = slices.DeleteFunc(nums, func(n int) bool { return n == keep })
+	if err != nil || len(nums) == 0 {
+		return
+	}
+	closed, err := github.NotOpen(r.Owner, r.Name, nums)
+	if err != nil {
+		return
+	}
+	r.Prune(closed)
+	for _, n := range closed {
+		if p, err := LastOpenPath(r, n); err == nil {
+			os.Remove(p)
+		}
+	}
+}
+
+// SymbolPass completes the two-pass analysis by parsing both sides with tree-sitter
+// and closing the shared git cat-file blob reader.
+type SymbolPass func() *analysis.Review
+
+// LoadReview runs the fast hunk-level analysis first and returns a SymbolPass
+// function that upgrades it to the symbol-level Review.
+func LoadReview(r *repo.Repo, wt repo.Worktree) (*analysis.Review, SymbolPass, error) {
+	blobs, err := r.Blobs()
+	if err != nil {
+		return nil, nil, err
+	}
+	var diff string
+	var diffErr error
+	done := make(chan struct{})
+	go func() {
+		diff, diffErr = r.Diff(wt)
+		close(done)
+	}()
+	var hunks *analysis.Review
+	in, err := r.NoiseInput(wt, blobs)
+	<-done
+	if err = cmp.Or(err, diffErr); err == nil {
+		hunks, err = analysis.Analyze(diff, in)
+	}
+	if err != nil {
+		blobs.Close()
+		return nil, nil, err
+	}
+	in.Blob = func(side analysis.Side, path string) []byte {
+		if side == analysis.Base {
+			return blobs.Get(wt.Base, path)
+		}
+		return blobs.Get(wt.Head, path)
+	}
+	pass := func() *analysis.Review {
+		defer blobs.Close()
+		review, _ := analysis.Analyze(diff, in)
+		return review
+	}
+	return hunks, pass, nil
+}
+
+// OverviewOutput holds the result of an Overview run and its digest coverage.
+type OverviewOutput struct {
+	Result  agent.OverviewResult
+	Omitted int
+	Total   int
+}
+
+// Settings are the Reviewer's analysis settings, kept in the State root and
+// changed with G mid-session. Blank fields keep the default.
+type Settings struct {
+	Model        string `json:"model,omitempty"`  // provider:model, used when no flag or env names one
+	Effort       string `json:"effort,omitempty"` // claude's --effort
+	GoalPrompt   string `json:"goal_prompt,omitempty"`
+	ThemesPrompt string `json:"themes_prompt,omitempty"`
+}
+
+func settingsPath() (string, error) { return store.State("settings.json") }
+
+// LoadSettings reads the saved Settings; a missing or unreadable file is the
+// defaults.
+func LoadSettings() Settings {
+	var s Settings
+	if path, err := settingsPath(); err == nil {
+		store.ReadJSON(path, &s)
+	}
+	return s
+}
+
+// SaveSettings writes s, dropping prompts equal to the defaults so later
+// improvements to the defaults still reach the Reviewer.
+func SaveSettings(s Settings) error {
+	if strings.TrimSpace(s.GoalPrompt) == agent.DefaultGoalPrompt {
+		s.GoalPrompt = ""
+	}
+	if strings.TrimSpace(s.ThemesPrompt) == agent.DefaultThemesPrompt {
+		s.ThemesPrompt = ""
+	}
+	path, err := settingsPath()
+	if err != nil {
+		return err
+	}
+	return store.WriteJSON(path, s)
+}
+
+// WithSettings fills o's model and effort from the saved Settings where no
+// flag or environment variable set them.
+func WithSettings(o Options) Options {
+	s := LoadSettings()
+	if o.Model == "" && o.Provider == "" && os.Getenv("R3_MODEL") == "" && os.Getenv("R3_PROVIDER") == "" {
+		o.Model = s.Model
+	}
+	o.Effort = cmp.Or(o.Effort, s.Effort)
+	return o
+}
+
+// RunOverview loads the cached Overview for wt's range, model, effort and the
+// Reviewer's prompts, or runs the model to produce it.
+func RunOverview(ctx context.Context, r *analysis.Review, pr github.PR, wt repo.Worktree, owner, name, model, effort string) (OverviewOutput, error) {
+	s := LoadSettings()
+	job, omitted, total := agent.OverviewJob(r, agent.Context{Title: pr.Title, Body: pr.Body, Dir: wt.Path, Model: model, Effort: effort}, s.GoalPrompt, s.ThemesPrompt)
+	out := OverviewOutput{Omitted: omitted, Total: total}
+	// Everything that shapes the answer except the digest, which wt's range fixes.
+	key := fmt.Sprintf("%s-%s-%.8x", wt.Base, wt.Head, sha256.Sum256([]byte(model+"\x00"+effort+"\x00"+job.Prompt[:strings.Index(job.Prompt, "\n---\n")])))
+	path, err := store.Cache("overview", owner, name, key+".json")
+	if err != nil {
+		return out, err
+	}
+	if store.ReadJSON(path, &out.Result) == nil {
+		return out, nil
+	}
+	if err := agent.Run(ctx, job, &out.Result); err != nil {
+		return out, err
+	}
+	store.WriteJSON(path, out.Result)
+	return out, nil
+}

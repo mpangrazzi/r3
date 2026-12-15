@@ -124,3 +124,24 @@ func TestThreadSideMatters(t *testing.T) {
 	h.Reply("gh", threads(node("T1", "widget/size.go", "LEFT", 8, false, false, "base side")))
 	expect(t, inSizeGo(h).Frame(), []string{"elsewhere in widget/size.go", "base side"}, nil)
 }
+
+func TestNextUnresolvedThreadJumpsToItAndWraps(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("gh", threads(
+		node("T1", "widget/size.go", "LEFT", 8, false, false, "why 99?"),
+		node("T2", "widget/size.go", "RIGHT", 7, true, false, "naming nit"),
+	))
+	s := h.Open("7", 120, 40)
+	s.Keys(">")
+	expect(t, s.Frame(), []string{"unresolved thread 1/1", "why 99?"}, nil)
+	s.Keys(">")
+	expect(t, s.Frame(), []string{"unresolved thread 1/1"}, nil)
+}
+
+func TestNextUnresolvedThreadSaysSoWhenAllAreResolved(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("gh", threads(node("T2", "widget/size.go", "RIGHT", 7, true, false, "naming nit")))
+	s := h.Open("7", 120, 40)
+	s.Keys(">")
+	expect(t, s.Frame(), []string{"no unresolved threads"}, nil)
+}

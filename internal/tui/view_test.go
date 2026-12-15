@@ -21,8 +21,6 @@ func inLarge(h *apptest.Harness, w int) *apptest.Screen {
 func TestHelpListsEveryKeyAtBothWidths(t *testing.T) {
 	for _, w := range []int{100, 180} {
 		s := apptest.New(t, widgets)
-		f := func() string { return "" }
-		_ = f
 		sc := s.Open("7", w, 40)
 		sc.Keys("?")
 		fr := sc.Frame()

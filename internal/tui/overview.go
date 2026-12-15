@@ -10,14 +10,14 @@ import (
 
 	"github.com/mpangrazzi/r3/internal/agent"
 	"github.com/mpangrazzi/r3/internal/analysis"
-	"github.com/mpangrazzi/r3/internal/store"
+	"github.com/mpangrazzi/r3/internal/app"
 )
 
 // Options are r3's command-line options.
-type Options struct {
-	Model string // --model: see agent.Model
-	NoLLM bool   // --no-llm: stay in the deterministic view
-}
+type Options = app.Options
+
+// WithSettings fills o from the Reviewer's saved Settings.
+var WithSettings = app.WithSettings
 
 // llmState tracks the Overview of the PR on screen. status is shown in the
 // status line while it runs and when it could not run.
@@ -32,10 +32,8 @@ type llmState struct {
 
 type overviewMsg struct {
 	review *analysis.Review // the Review it was asked for
-	res    agent.OverviewResult
+	out    app.OverviewOutput
 	err    error
-	// omitted of total Changes did not fit the digest.
-	omitted, total int
 }
 
 // startOverview overlays the Goal and Themes on the symbol-level Review,
@@ -49,27 +47,19 @@ func (m *Model) startOverview() tea.Cmd {
 	if m.review == nil || len(m.review.Themes) == 0 {
 		return nil
 	}
-	m.llm.status = "claude is writing the Goal and Themes…"
+	prov, _ := agent.SplitProviderModel(m.modelSpec())
+	m.llm.status = prov + " is writing the Goal and Themes…"
 	ctx, cancel := context.WithCancel(context.Background())
 	m.llm.cancel = cancel
-	r, pr, wt, owner, name := m.review, m.pr, m.wt, m.repo.Owner, m.repo.Name
-	model := agent.Model(m.llm.opts.Model)
+	r, pr, wt, owner, name, model, effort := m.review, m.pr, m.wt, m.repo.Owner, m.repo.Name, m.modelSpec(), m.llm.opts.Effort
 	return func() tea.Msg {
-		job, omitted, total := agent.OverviewJob(r, pr.Title, pr.Body, wt.Path, model)
-		msg := overviewMsg{review: r, omitted: omitted, total: total}
-		path, err := store.Cache("overview", owner, name, wt.Head+".json")
-		if err != nil {
-			msg.err = err
-			return msg
-		}
-		if store.ReadJSON(path, &msg.res) == nil {
-			return msg
-		}
-		if msg.err = agent.Run(ctx, job, &msg.res); msg.err == nil {
-			store.WriteJSON(path, msg.res) // the cache is an optimisation: a failed write costs a rerun
-		}
-		return msg
+		out, err := app.RunOverview(ctx, r, pr, wt, owner, name, model, effort)
+		return overviewMsg{review: r, out: out, err: err}
 	}
+}
+
+func (m *Model) modelSpec() string {
+	return agent.ResolveModel(m.llm.opts.Provider, m.llm.opts.Model)
 }
 
 // overviewLoaded replaces the Themes in place, keeping the cursor on the
@@ -79,6 +69,7 @@ func (m *Model) overviewLoaded(msg overviewMsg) {
 	if m.review != msg.review {
 		return
 	}
+	m.llm.cancel = nil
 	switch {
 	case errors.Is(msg.err, agent.ErrNoClaude):
 		m.llm.status = "Goal and Themes off: claude is not installed"
@@ -88,14 +79,16 @@ func (m *Model) overviewLoaded(msg overviewMsg) {
 		return
 	}
 	m.llm.status, m.llm.notice = "", ""
-	if msg.omitted > 0 {
-		m.llm.notice = fmt.Sprintf("Overview saw %d of %d Changes; the rest are grouped by directory", msg.total-msg.omitted, msg.total)
+	if msg.out.Omitted > 0 {
+		m.llm.notice = fmt.Sprintf("Overview saw %d of %d Changes; the rest are grouped by directory", msg.out.Total-msg.out.Omitted, msg.out.Total)
 	}
 	id := ""
 	if m.nav.focus != onTheme {
 		id = m.review.Themes[m.nav.theme].ChangeIDs[m.nav.change]
 	}
-	m.review = msg.res.Apply(m.review)
+	m.review = msg.out.Result.Apply(m.review)
+	m.mp.theme = clamp(m.mp.theme, 0, max(0, len(m.review.Themes)-1))
+	m.mp.top = 0
 	m.nav.theme, m.nav.change, m.nav.open = 0, 0, map[int]bool{0: true}
 	if id == "" {
 		m.nav.focus = onTheme

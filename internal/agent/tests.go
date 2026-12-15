@@ -9,7 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
 )
@@ -55,11 +58,17 @@ func FindTests(dir string, cs []*analysis.Change) []TestCmd {
 			}
 		}
 	}
-	var out []TestCmd
+	var goPkgs []string
 	for d, ns := range goNames {
 		if len(ns) > 0 {
-			out = append(out, TestCmd{"go", []string{"test", "-v", "-run", "^(" + strings.Join(ns, "|") + ")$", "./" + filepath.ToSlash(d)}})
+			goPkgs = append(goPkgs, d)
 		}
+	}
+	slices.Sort(goPkgs)
+	var out []TestCmd
+	for _, d := range goPkgs {
+		ns := goNames[d]
+		out = append(out, TestCmd{"go", []string{"test", "-v", "-run", "^(" + strings.Join(ns, "|") + ")$", "./" + filepath.ToSlash(d)}})
 	}
 	if len(pyNames) > 0 {
 		out = append(out, TestCmd{"pytest", append([]string{"-v", "-k", strings.Join(pyNames, " or ")}, pyFiles...)})
@@ -76,20 +85,11 @@ func siblings(dir, d, pat string) []string {
 
 func appendNew(xs []string, ys ...string) []string {
 	for _, y := range ys {
-		if !contains(xs, y) {
+		if !slices.Contains(xs, y) {
 			xs = append(xs, y)
 		}
 	}
 	return xs
-}
-
-func contains(xs []string, x string) bool {
-	for _, v := range xs {
-		if v == x {
-			return true
-		}
-	}
-	return false
 }
 
 // mentions is the names of the tests (matched by test) in file whose text,
@@ -133,10 +133,14 @@ func RunTests(ctx context.Context, dir string, cmds []TestCmd) <-chan string {
 			}
 			cmd := exec.CommandContext(ctx, t.Tool, t.Args...)
 			cmd.Dir = dir
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+			cmd.WaitDelay = time.Second
 			pr, pw := io.Pipe()
 			cmd.Stdout, cmd.Stderr = pw, pw
 			go func() { pw.CloseWithError(cmd.Run()) }()
 			sc := bufio.NewScanner(pr)
+			sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 			for sc.Scan() {
 				send(sc.Text())
 			}

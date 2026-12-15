@@ -3,14 +3,12 @@ package tui
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mpangrazzi/r3/internal/agent"
-	"github.com/mpangrazzi/r3/internal/store"
+	"github.com/mpangrazzi/r3/internal/app"
 )
 
 // The command-backed Insights run the PR's own code: linters (Perf, Style)
@@ -38,26 +36,12 @@ type testLineMsg struct {
 	ch   <-chan string
 }
 
-// consentPath is the record that the Reviewer allowed this head SHA to run.
-func (m *Model) consentPath() (string, error) {
-	return store.State("consent", m.repo.Owner, m.repo.Name, m.pr.HeadSHA+".json")
-}
-
 func (m *Model) consented() bool {
-	p, err := m.consentPath()
-	if err != nil {
-		return false
-	}
-	_, err = os.Stat(p)
-	return err == nil
+	return app.HasConsent(m.repo.Owner, m.repo.Name, m.pr.HeadSHA)
 }
 
 func (m *Model) grant() {
-	p, err := m.consentPath()
-	if err == nil {
-		err = store.WriteJSON(p, map[string]any{"fork": m.pr.Fork, "at": time.Now().UTC().Format(time.RFC3339)})
-	}
-	if err != nil {
+	if err := app.GrantConsent(m.repo.Owner, m.repo.Name, m.pr.HeadSHA, m.pr.Fork); err != nil {
 		m.note = "Consent not saved: " + err.Error() // asks again next time
 	}
 }

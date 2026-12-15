@@ -93,6 +93,74 @@ func Order(r *Review) {
 	slices.SortStableFunc(r.Themes, func(a, b Theme) int { return CompareRank(r.ThemeRank(a), r.ThemeRank(b)) })
 }
 
+// GroupSimilarThemes coalesces multiple purely-test Code Areas into a single
+// "Tests" Theme. A single test area, or any area mixing production code with
+// tests, is left untouched. Returns a map from any merged original lowercase
+// title to the new Theme index in r.Themes.
+func GroupSimilarThemes(r *Review) map[string]int {
+	if r == nil || len(r.Themes) < 2 {
+		return nil
+	}
+	isPureTest := func(t Theme) bool {
+		if t.Noise || len(t.ChangeIDs) == 0 {
+			return false
+		}
+		for _, id := range t.ChangeIDs {
+			if RankOf(r.Changes[id]).Class != ClassTest {
+				return false
+			}
+		}
+		return true
+	}
+
+	testCount := 0
+	pure := make([]bool, len(r.Themes))
+	for i, t := range r.Themes {
+		if isPureTest(t) {
+			pure[i] = true
+			testCount++
+		}
+	}
+	if testCount < 2 {
+		return nil
+	}
+
+	testsIdx := -1
+	remapped := map[string]int{}
+	var out []Theme
+	appendUnique := func(base, add, sep string) string {
+		add = strings.TrimSpace(add)
+		if add == "" || strings.Contains(base, add) {
+			return base
+		}
+		if base == "" {
+			return add
+		}
+		return base + sep + add
+	}
+	for i, t := range r.Themes {
+		if !pure[i] {
+			out = append(out, t)
+			continue
+		}
+		if testsIdx < 0 {
+			testsIdx = len(out)
+			out = append(out, Theme{Title: "Tests"})
+		}
+		remapped[strings.ToLower(strings.TrimSpace(t.Title))] = testsIdx
+		out[testsIdx].ChangeIDs = append(out[testsIdx].ChangeIDs, t.ChangeIDs...)
+		out[testsIdx].Summary = appendUnique(out[testsIdx].Summary, t.Summary, " ")
+		out[testsIdx].Why = appendUnique(out[testsIdx].Why, t.Why, "; ")
+	}
+	if testsIdx >= 0 {
+		slices.SortStableFunc(out[testsIdx].ChangeIDs, func(a, b string) int {
+			return CompareRank(RankOf(r.Changes[a]), RankOf(r.Changes[b]))
+		})
+	}
+	r.Themes = out
+	return remapped
+}
+
 // CompareRank orders a before b when a is read first.
 func CompareRank(a, b Rank) int {
 	switch {

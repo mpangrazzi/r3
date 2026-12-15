@@ -4,55 +4,108 @@ import (
 	"fmt"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
 // reviewView is the full-screen pending-review list, verdict prompt and
-// summary box.
+// summary box, rendered using the unified Design System.
 func (m *Model) reviewView() string {
 	rv := &m.rv
+	p := currentPalette
+	iw := panelInnerW(m.w)
 	lines := []string{bold.Render(fmt.Sprintf("Pending review · %d Draft Comments", len(rv.draft.Comments))), ""}
 	if len(rv.draft.Comments) == 0 {
-		lines = append(lines, dim.Render("No Draft Comments yet."))
+		lines = append(lines, dim.Render("No Draft Comments yet. Press c to comment or S to suggest a change in Diff."))
 	}
+	cur := 0
 	for i, d := range rv.draft.Comments {
+		if i == rv.sel {
+			cur = len(lines)
+		}
 		at := fmt.Sprintf("%s:%d", d.Path, d.Line)
 		if d.Start != 0 {
 			at = fmt.Sprintf("%s:%d-%d", d.Path, d.Start, d.Line)
 		}
-		body := d.Body
-		if rv.phase == composing && rv.edit == i {
-			body = rv.in.view()
+		sugTag := ""
+		if d.Suggestion != nil {
+			sugTag = " " + addSty.Render("[suggestion]")
 		}
-		lines = append(lines, cursor(i == rv.sel, at+dim.Render("  "+d.Side)+"  "+body))
+		head := at + dim.Render("  "+d.Side) + sugTag + "  "
+		if rv.phase == composing && rv.edit == i {
+			w := max(12, iw-ansi.StringWidth(head)-2)
+			lines = append(lines, activeRow(head+rv.in.viewWidth(w), iw))
+			if d.Suggestion != nil {
+				lines = append(lines, suggestionPreviewLines(*d.Suggestion, iw)...)
+			}
+			continue
+		}
+		if rv.phase == suggesting && rv.edit == i {
+			lines = append(lines, activeRow(head+accent.Render("editing suggestion"), iw))
+			for _, sl := range rv.in.viewLines(max(12, iw-8)) {
+				lines = append(lines, dim.Render("    │ ")+addSty.Render("+ ")+sl)
+			}
+			continue
+		}
+		bodyW := max(16, iw-6)
+		body := d.Body
+		if strings.TrimSpace(body) == "" && d.Suggestion != nil {
+			body = dim.Render("(no note)")
+		}
+		wrapped := strings.Split(ansi.Wrap(body, bodyW, ""), "\n")
+		if len(wrapped) == 1 && ansi.StringWidth(head)+ansi.StringWidth(wrapped[0])+2 <= iw {
+			if i == rv.sel {
+				lines = append(lines, activeRow(head+wrapped[0], iw))
+			} else {
+				lines = append(lines, "  "+head+wrapped[0])
+			}
+		} else {
+			if i == rv.sel {
+				lines = append(lines, activeRow(head, iw))
+			} else {
+				lines = append(lines, "  "+head)
+			}
+			for _, wl := range wrapped {
+				lines = append(lines, "    "+wl)
+			}
+		}
+		if d.Suggestion != nil {
+			lines = append(lines, suggestionPreviewLines(*d.Suggestion, iw)...)
+		}
 	}
 	lines = append(lines, "")
-	var help string
+	var footer string
 	switch rv.phase {
 	case reviewing:
-		help = " j/k move · e edit · x delete · s submit · esc back"
+		footer = keycap("j/k", "Move") + keycap("e", "Edit") + keycap("S", "Suggestion") + keycap("x", "Delete") + keycap("s", "Submit") + keycap("esc", "Back")
 	case composing:
-		help = " edit · enter save · esc cancel"
+		footer = keycap("enter", "Save") + keycap("esc", "Cancel")
+	case suggesting:
+		footer = keycap("enter", "Save Suggestion") + keycap("ctrl+j", "Newline") + keycap("esc", "Cancel")
 	case choosing:
+		cur = len(lines)
 		lines = append(lines, accent.Render("Verdict: ")+"a approve · r request changes · c comment")
-		help = " esc back"
+		footer = keycap("a", "Approve") + keycap("r", "Request Changes") + keycap("c", "Comment") + keycap("esc", "Back")
 	case summarising:
-		lines = append(lines, accent.Render("Summary ("+strings.ToLower(strings.ReplaceAll(rv.event, "_", " "))+"): ")+rv.in.view())
-		help = " enter send · esc back"
+		cur = len(lines)
+		label := accent.Render("Summary (" + strings.ToLower(strings.ReplaceAll(rv.event, "_", " ")) + "): ")
+		lines = append(lines, label+rv.in.viewWidth(max(12, iw-ansi.StringWidth(label))))
+		footer = keycap("enter", "Send") + keycap("esc", "Back")
 	case submitting:
-		lines = append(lines, dim.Render("Submitting…"))
+		cur = len(lines)
+		lines = append(lines, lipgloss.NewStyle().Foreground(p.cyanColor).Render(m.spinFrame()+" Submitting…"))
+		footer = dim.Render(" " + m.spinFrame() + " Submitting review…")
 	}
 	if rv.err != nil {
-		help = delSty.Render(" " + rv.err.Error())
-	} else {
-		help = dim.Render(help)
+		footer = delSty.Render(" " + rv.err.Error())
 	}
-	body := make([]string, 0, m.h)
-	for _, l := range lines {
-		body = append(body, ansi.Truncate(l, m.w, "…"))
+	bodyH := max(4, m.h-2)
+	ih := max(1, bodyH-2)
+	top := 0
+	if cur >= ih {
+		top = cur - ih + 1
 	}
-	for len(body) < m.h-2 {
-		body = append(body, "")
-	}
-	return m.header() + "\n" + strings.Join(body[:max(0, m.h-2)], "\n") + "\n" + ansi.Truncate(help, m.w, "…")
+	vis := lines[min(top, len(lines)):]
+	mainPanel := panel("Pending Review", fmt.Sprintf("%d drafts", len(rv.draft.Comments)), vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: top, visible: ih, total: len(lines)})
+	return lipgloss.JoinVertical(lipgloss.Left, m.header(), mainPanel, barLine(footer, m.w, p.footerBG))
 }

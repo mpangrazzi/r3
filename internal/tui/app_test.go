@@ -40,7 +40,7 @@ func TestMetadataShowsWhileHeadIsFetched(t *testing.T) {
 			t.Errorf("loading frame lacks %q:\n%s", want, f)
 		}
 	}
-	if !calledWith(h.Calls("gh"), "api", "repos/acme/widgets/pulls/7") {
+	if !calledPrefix(h.Calls("gh"), apptest.MetaArgs(7)...) {
 		t.Errorf("no PR metadata call; gh calls: %v", h.Calls("gh"))
 	}
 }
@@ -61,8 +61,8 @@ func TestNavigateThemesAndChangesByKeys(t *testing.T) {
 	expect(t, s.Frame(), []string{"▸ widget"}, []string{"│      Large"})
 
 	gh := h.Calls("gh")
-	if len(gh) != 4 || !calledWith(gh, "auth", "status", "--hostname", "github.com") || !calledWith(gh, "api", "repos/acme/widgets/pulls/7") || !calledWith(gh, "api", "repos/acme/widgets") {
-		t.Errorf("want exactly the auth check, the PR metadata and push access calls and the thread fetch, got %v", gh)
+	if len(gh) != 2 || !calledPrefix(gh, apptest.MetaArgs(7)...) {
+		t.Errorf("want exactly one PR query (metadata, push access, stack) and the thread fetch, got %v", gh)
 	}
 }
 
@@ -110,6 +110,8 @@ func TestSplitLayoutFillsTheTerminalExactly(t *testing.T) {
 		}
 		checkSize(t, "loading", s.Frame(), w, ht)
 		s.Settle()
+		checkSize(t, "map", s.Frame(), w, ht)
+		s.Keys("tab")
 		checkSize(t, "tree", s.Frame(), w, ht)
 		s.Keys("l", "j", "l")
 		checkSize(t, "code", s.Frame(), w, ht)
@@ -137,6 +139,7 @@ func TestRefusesToOpen(t *testing.T) {
 		{"without gh", func(h *apptest.Harness) (string, string) { h.Remove("gh"); return h.Clone, "7" }, "gh is not installed. Fix: "},
 		{"with gh logged out", func(h *apptest.Harness) (string, string) {
 			h.Reply("gh", apptest.Reply{Args: []string{"auth", "status"}, Code: 1, Stderr: "You are not logged into any GitHub hosts."})
+			h.Reply("gh", apptest.Reply{Args: apptest.MetaArgs(7), Code: 1})
 			return h.Clone, "7"
 		}, "Fix: gh auth login"},
 	} {
@@ -147,7 +150,7 @@ func TestRefusesToOpen(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("want an error containing %q, got %v", tc.want, err)
 			}
-			if calledWith(h.Calls("gh"), "api", "repos/acme/widgets/pulls/7") {
+			if tc.name != "with gh logged out" && calledPrefix(h.Calls("gh"), apptest.MetaArgs(7)...) {
 				t.Error("fetched PR metadata despite refusing to open")
 			}
 		})
@@ -183,6 +186,12 @@ func expect(t *testing.T, frame string, want, notWant []string) {
 
 func calledWith(calls []apptest.Call, args ...string) bool {
 	return slices.ContainsFunc(calls, func(c apptest.Call) bool { return slices.Equal(c.Args, args) })
+}
+
+func calledPrefix(calls []apptest.Call, prefix ...string) bool {
+	return slices.ContainsFunc(calls, func(c apptest.Call) bool {
+		return len(c.Args) >= len(prefix) && slices.Equal(c.Args[:len(prefix)], prefix)
+	})
 }
 
 func TestNoiseIsLastCollapsedWithSummaryAndFullDiffOnOneKey(t *testing.T) {

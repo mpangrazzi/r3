@@ -14,10 +14,13 @@ import (
 
 func main() {
 	var o tui.Options
-	flag.StringVar(&o.Model, "model", "", "claude model for every job: Goal and Themes, Insights, Edits, commit messages (default $R3_MODEL, then sonnet)")
-	flag.BoolVar(&o.NoLLM, "no-llm", false, "never run claude; show the deterministic view")
+	flag.StringVar(&o.Provider, "provider", "", "LLM provider: claude, anthropic, openai, deepseek, openrouter, ollama, openai-compat (default $R3_PROVIDER, then claude)")
+	flag.StringVar(&o.Model, "model", "", "LLM model or provider:model (e.g. deepseek:deepseek-chat, openai:gpt-4o, sonnet; default $R3_MODEL)")
+	flag.StringVar(&o.Effort, "effort", "", "claude effort: low, medium, high, xhigh, max (G changes it mid-session)")
+	flag.StringVar(&o.Theme, "colors", "", "color palette: textual-dark, tokyo-night, catppuccin, gruvbox, github-light (T cycles it)")
+	flag.BoolVar(&o.NoLLM, "no-llm", false, "never run LLM; show the deterministic view")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: r3 [--model m] [--no-llm] [number|url]")
+		fmt.Fprintln(os.Stderr, "usage: r3 [--provider p] [--model m] [--effort e] [--colors c] [--no-llm] [number|url|commit]")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -30,6 +33,7 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
+	o = tui.WithSettings(o)
 	dir, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "r3:", err)

@@ -3,12 +3,14 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/csv"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -87,7 +89,8 @@ func BenchKey(plan []BenchCmd) string {
 	for _, b := range plan {
 		s = append(s, strings.Join(b.args(), " "))
 	}
-	return fmt.Sprintf("%x", strings.Join(s, "\n"))[:16]
+	sum := sha256.Sum256([]byte(strings.Join(s, "\n")))
+	return fmt.Sprintf("%x", sum[:8])
 }
 
 // BenchEstimate is a rough duration: go test runs each benchmark for about a
@@ -183,7 +186,7 @@ func ParseBenchstat(out string) (rs []BenchResult, warns []string) {
 			rs = append(rs, res)
 		default:
 			line := strings.Join(rec, ",")
-			if i := strings.Index(line, "need >="); i >= 0 && !contains(warns, line[i:]) {
+			if i := strings.Index(line, "need >="); i >= 0 && !slices.Contains(warns, line[i:]) {
 				warns = append(warns, line[i:])
 			}
 		}

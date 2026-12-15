@@ -43,3 +43,15 @@ func TestParseBenchstat(t *testing.T) {
 		t.Errorf("small sample: got %+v %q", rs, warns)
 	}
 }
+
+func TestBenchKeyDistinctAndHandlesEmpty(t *testing.T) {
+	empty := BenchKey(nil)
+	if len(empty) != 16 {
+		t.Fatalf("empty BenchKey len = %d, want 16 (%q)", len(empty), empty)
+	}
+	k1 := BenchKey([]BenchCmd{{Pkg: "a", Names: []string{"BenchmarkOne"}}})
+	k2 := BenchKey([]BenchCmd{{Pkg: "b", Names: []string{"BenchmarkTwo"}}})
+	if k1 == k2 {
+		t.Errorf("distinct benchmark plans collided on key %q", k1)
+	}
+}

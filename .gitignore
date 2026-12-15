@@ -1,3 +1,12 @@
+# build output
 /r3
 /dist/
+r3_*.tar.gz
+*.test
+*.out
+
+# local tooling and notes
 .claude/worktrees/
+.claude/settings.local.json
+.scratch/
+.DS_Store

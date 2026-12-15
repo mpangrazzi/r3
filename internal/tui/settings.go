@@ -1,0 +1,167 @@
+package tui
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/mpangrazzi/r3/internal/agent"
+	"github.com/mpangrazzi/r3/internal/app"
+)
+
+// settingsPanel is G's panel. It edits a copy of the Settings, with the
+// session's model and effort and the prompts in effect, and applies it on close.
+type settingsPanel struct {
+	s, was app.Settings
+	sel    int   // row: model, effort, goal, themes
+	edit   input // on while the selected row's text is typed
+}
+
+const (
+	modelRow = iota
+	effortRow
+	goalRow
+	themesRow
+)
+
+var (
+	modelPresets  = []string{"claude:sonnet", "claude:opus", "claude:haiku"}
+	effortPresets = []string{"", "low", "medium", "high", "xhigh", "max"}
+)
+
+func (m *Model) openSettings() tea.Cmd {
+	s := app.LoadSettings()
+	prov, model := agent.SplitProviderModel(m.modelSpec())
+	s.Model, s.Effort = prov+":"+model, m.llm.opts.Effort
+	s.GoalPrompt = cmp.Or(s.GoalPrompt, agent.DefaultGoalPrompt)
+	s.ThemesPrompt = cmp.Or(s.ThemesPrompt, agent.DefaultThemesPrompt)
+	m.set = settingsPanel{s: s, was: s}
+	m.ov, m.ovTop = settingsOverlay, 0
+	return nil
+}
+
+// field is the text the row edits.
+func (p *settingsPanel) field(row int) *string {
+	return []*string{&p.s.Model, &p.s.Effort, &p.s.GoalPrompt, &p.s.ThemesPrompt}[row]
+}
+
+func (m *Model) settingsKey(msg tea.KeyPressMsg) tea.Cmd {
+	p := &m.set
+	if p.edit.on {
+		if submit, cancel := p.edit.key(msg); submit {
+			*p.field(p.sel) = strings.TrimSpace(p.edit.text)
+			p.edit = input{}
+		} else if cancel {
+			p.edit = input{}
+		}
+		return nil
+	}
+	switch msg.String() {
+	case "j", "down":
+		p.sel = min(p.sel+1, themesRow)
+	case "k", "up":
+		p.sel = max(p.sel-1, modelRow)
+	case "l", "right", "h", "left":
+		step := 1
+		if k := msg.String(); k == "h" || k == "left" {
+			step = -1
+		}
+		switch p.sel {
+		case modelRow:
+			p.s.Model = cycle(modelPresets, p.s.Model, step)
+		case effortRow:
+			p.s.Effort = cycle(effortPresets, p.s.Effort, step)
+		}
+	case "enter":
+		if p.sel != effortRow {
+			p.edit = input{on: true, text: *p.field(p.sel), multi: p.sel != modelRow}
+		}
+	case "r":
+		*p.field(p.sel) = []string{p.was.Model, "", agent.DefaultGoalPrompt, agent.DefaultThemesPrompt}[p.sel]
+	case "esc", "q", "G":
+		m.ov = noOverlay
+		return m.applySettings()
+	}
+	return nil
+}
+
+// cycle steps from cur through opts; a value not among them steps to the first.
+func cycle(opts []string, cur string, step int) string {
+	i := slices.Index(opts, cur)
+	if i < 0 {
+		return opts[0]
+	}
+	return opts[(i+step+len(opts))%len(opts)]
+}
+
+// applySettings saves what changed, switches the session to it and reruns
+// the Goal and Themes with it.
+func (m *Model) applySettings() tea.Cmd {
+	p := m.set
+	if p.s == p.was {
+		return nil
+	}
+	saved := app.LoadSettings()
+	if p.s.Model != p.was.Model {
+		saved.Model = p.s.Model
+		m.llm.opts.Provider, m.llm.opts.Model = "", p.s.Model
+	}
+	saved.Effort, m.llm.opts.Effort = p.s.Effort, p.s.Effort
+	saved.GoalPrompt, saved.ThemesPrompt = p.s.GoalPrompt, p.s.ThemesPrompt
+	if err := app.SaveSettings(saved); err != nil {
+		m.note = "settings not saved: " + err.Error()
+	}
+	if m.llm.opts.NoLLM {
+		m.note = "settings saved; they apply without --no-llm"
+		return nil
+	}
+	m.note = "settings saved; rerunning the Goal and Themes with " + agent.ProviderLabel(m.modelSpec())
+	return m.startOverview()
+}
+
+func (m *Model) settingsLines(w int) []string {
+	p := &m.set
+	tw := max(16, w-6)
+	effort := cmp.Or(p.s.Effort, "default")
+	if prov, _ := agent.SplitProviderModel(p.s.Model); prov != "claude" {
+		effort += dim.Render("  (claude only)")
+	}
+	rows := []struct{ label, value, hint string }{
+		{"Model", p.s.Model, "←/→ sonnet, opus, haiku · enter types any provider:model"},
+		{"Effort", effort, "←/→ low to max"},
+		{"Goal prompt", "", "enter edits · ctrl+j new line · ctrl+u clears · r resets"},
+		{"Themes prompt", "", "what the Themes, their links and Change roles say · enter edits · r resets"},
+	}
+	lines := []string{dim.Render(" Applies to the Goal, Themes, Insights and Edits. j/k move · esc applies"), ""}
+	for i, r := range rows {
+		head := cursor(i == p.sel, bold.Render(fmt.Sprintf("%-7s", r.label)))
+		if r.value != "" && !(p.edit.on && i == p.sel) {
+			head += "  " + accent.Render(r.value)
+		}
+		if i == p.sel {
+			head += "  " + dim.Render(r.hint)
+		}
+		lines = append(lines, ansi.Truncate(head, w, "…"))
+		text := ""
+		switch {
+		case p.edit.on && i == p.sel:
+			text = p.edit.withCursor()
+		case i >= goalRow:
+			text = *p.field(i)
+			if text == []string{agent.DefaultGoalPrompt, agent.DefaultThemesPrompt}[i-goalRow] {
+				lines = append(lines, "    "+dim.Render("(default)"))
+			}
+		}
+		for _, l := range strings.Split(ansi.Wrap(text, tw, ""), "\n") {
+			if l != "" {
+				lines = append(lines, "    "+dim.Render(l))
+			}
+		}
+		lines = append(lines, "")
+	}
+	return lines
+}

@@ -134,3 +134,69 @@ func TestPendingScreenEditsAndDeletes(t *testing.T) {
 		t.Errorf("file not updated: %s", b)
 	}
 }
+
+func TestManualSuggestionAuthoringAndSubmit(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews", "-X", "POST"}, Stdout: `{"id":88}`})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews/88/events"}})
+	s := inSizeGo(h)
+
+	// Press S on the first added line ("func Large() int {") to open the suggestion editor pre-filled.
+	s.Keys("S")
+	expect(t, s.Frame(), []string{"suggest replacement", "func Large() int {"}, nil)
+	s.Keys("ctrl+u")
+	typeText(s, "func ExtraLarge() int {")
+	s.Keys("enter")
+	typeText(s, "clearer name")
+	s.Keys("enter")
+
+	// Inline diff shows both the note and the green replacement preview.
+	expect(t, s.Frame(), []string{"✎ suggestion: clearer name", "+ func ExtraLarge() int {"}, nil)
+
+	// Pending Review shows the [suggestion] badge and replacement code.
+	s.Keys("P")
+	expect(t, s.Frame(), []string{"[suggestion]", "clearer name", "+ func ExtraLarge() int {"}, nil)
+
+	// Submit sends a fenced ```suggestion block to GitHub.
+	s.Keys("s", "a", "enter")
+	calls := reviewCalls(h)
+	if len(calls) != 2 {
+		t.Fatalf("want create + submit, got %v", calls)
+	}
+	create := stdinJSON(t, calls[0])
+	cs := create["comments"].([]any)
+	body := cs[0].(map[string]any)["body"].(string)
+	want := "clearer name\n\n```suggestion\nfunc ExtraLarge() int {\n```"
+	if body != want {
+		t.Errorf("submitted suggestion body = %q, want %q", body, want)
+	}
+}
+
+func TestManualSuggestionRejectsDeletedLine(t *testing.T) {
+	pr := widgets
+	pr.Base = map[string]string{"widget/size.go": "package widget\n\nfunc Old() int { return 1 }\n"}
+	pr.Head = map[string]string{"widget/size.go": "package widget\n\nfunc New() int { return 2 }\n"}
+	h := apptest.New(t, pr)
+	s := h.Open("7", 120, 32)
+	s.Keys("j", "l", "S")
+	expect(t, s.Frame(), []string{"RIGHT"}, nil)
+}
+
+func TestInlineDraftEditAndDelete(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := inSizeGo(h)
+	s.Keys("c")
+	typeText(s, "initial")
+	s.Keys("enter")
+	expect(t, s.Frame(), []string{"✎ draft: initial"}, nil)
+
+	// Move cursor onto the draft row and press c to edit inline.
+	s.Keys("j", "c")
+	typeText(s, " edited")
+	s.Keys("enter")
+	expect(t, s.Frame(), []string{"✎ draft: initial edited"}, nil)
+
+	// Press X while on the draft row to delete it inline.
+	s.Keys("X")
+	expect(t, s.Frame(), []string{"Draft deleted"}, []string{"initial edited"})
+}

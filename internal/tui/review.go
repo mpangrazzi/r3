@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/github"
 )
 
@@ -17,7 +18,8 @@ type phase int
 const (
 	reading     phase = iota // browsing the PR
 	selecting                // visual mode: extending a range of lines
-	composing                // typing a Draft Comment
+	suggesting               // typing replacement code for a manual Suggestion
+	composing                // typing a Draft Comment (or optional note for a Suggestion)
 	reviewing                // the pending-review screen
 	choosing                 // picking a verdict
 	summarising              // typing the Review summary
@@ -27,18 +29,19 @@ const (
 // reviewState is everything the Draft Comment and submit feature keeps on
 // the Model. Draft belongs to the PR named by key.
 type reviewState struct {
-	key    string
-	path   string // draft file; "" when the State root is unavailable
-	phase  phase
-	draft  Draft
-	in     input
-	anchor int          // line index where visual mode started
-	target DraftComment // the comment being composed; Body is filled on enter
-	edit   int          // index in draft being edited, -1 for a new one
-	sel    int          // cursor on the pending-review screen
-	event  string       // verdict being submitted
-	err    error
-	note   string
+	key        string
+	path       string // draft file; "" when the State root is unavailable
+	phase      phase
+	draft      app.Draft
+	in         input
+	anchor     int              // line index where visual mode started
+	target     app.DraftComment // the comment being composed; Body is filled on enter
+	edit       int              // index in draft being edited, -1 for a new one
+	fromReview bool             // true when editing from the Pending Review screen
+	sel        int              // cursor on the pending-review screen
+	event      string           // verdict being submitted
+	err        error
+	note       string
 }
 
 type submittedMsg struct{ err error }
@@ -50,10 +53,10 @@ func (m *Model) syncDraft() {
 		return
 	}
 	m.rv = reviewState{key: key, edit: -1}
-	p, err := draftPath(m.repo.Owner, m.repo.Name, m.pr.Number)
+	p, err := app.DraftPath(m.repo.Owner, m.repo.Name, m.pr.Number)
 	if err == nil {
 		m.rv.path = p
-		m.rv.draft, err = loadDraft(p)
+		m.rv.draft, err = app.LoadDraft(p)
 	}
 	m.rv.err = err
 }
@@ -62,22 +65,7 @@ func (m *Model) saveDraft() {
 	if m.rv.path == "" {
 		return
 	}
-	m.rv.err = saveDraft(m.rv.path, m.rv.draft)
-}
-
-// lineSide is the side a diff line is on and its number there.
-func lineSide(l analysis.Line) (string, int) {
-	if l.Kind == '-' {
-		return "LEFT", l.Old
-	}
-	return "RIGHT", l.New
-}
-
-func numOn(l analysis.Line, side string) int {
-	if side == "LEFT" {
-		return l.Old
-	}
-	return l.New
+	m.rv.err = app.SaveDraft(m.rv.path, m.rv.draft)
 }
 
 // selection is the inclusive line range being selected.
@@ -87,65 +75,115 @@ func (m *Model) selection() (lo, hi int) {
 }
 
 // targetFor builds the comment target for lines lo..hi of the current Change.
-func (m *Model) targetFor(lo, hi int) (DraftComment, bool) {
-	c := m.change()
-	if hi < 0 || hi >= len(c.Lines) {
-		return DraftComment{}, false
-	}
-	side, end := lineSide(c.Lines[hi])
-	if end == 0 {
-		return DraftComment{}, false
-	}
-	d := DraftComment{Path: c.File, Side: side, Line: end}
-	for _, l := range c.Lines[lo:hi] {
-		if n := numOn(l, side); n != 0 {
-			if n != end {
-				d.Start = n
-			}
-			break
-		}
-	}
-	return d, true
+func (m *Model) targetFor(lo, hi int) (app.DraftComment, bool) {
+	return app.TargetFor(m.change(), lo, hi)
 }
 
-// draftAt lists the drafts anchored to line l of c, by index into the Draft.
-func (m *Model) draftsAt(c *analysis.Change, i int) (idx []int) {
-	for k, d := range m.rv.draft.Comments {
-		if d.Path == c.File && numOn(c.Lines[i], d.Side) == d.Line {
-			idx = append(idx, k)
-		}
-	}
-	return
+// draftsAt lists the drafts anchored to line i of c, by index into the Draft.
+func (m *Model) draftsAt(c *analysis.Change, i int) []int {
+	return app.DraftsAt(m.rv.draft, c, i)
 }
 
 // draftRows are the rows shown under line i of c: its drafts, and the editor
-// when a new comment is being composed there.
+// when a comment or suggestion is being composed there.
 func (m *Model) draftRows(c *analysis.Change, i int) (out []string, idx []int) {
+	w := panelInnerW(m.rightW())
+	editingInline := (m.rv.phase == composing || m.rv.phase == suggesting) && !m.rv.fromReview
 	for _, k := range m.draftsAt(c, i) {
-		if m.rv.phase == composing && m.rv.edit == k {
+		if editingInline && m.rv.edit == k {
 			continue
 		}
-		out, idx = append(out, draftLine(m.rv.draft.Comments[k])), append(idx, k)
+		for _, row := range draftLines(m.rv.draft.Comments[k], w) {
+			out, idx = append(out, row), append(idx, k)
+		}
 	}
-	if m.rv.phase == composing && m.rv.edit < 0 && m.rv.target.Path == c.File &&
-		numOn(c.Lines[i], m.rv.target.Side) == m.rv.target.Line {
-		out, idx = append(out, dim.Render("      ✎ ")+m.rv.in.view()), append(idx, -1)
+	if !editingInline || m.rv.target.Path != c.File ||
+		app.NumOn(c.Lines[i], m.rv.target.Side) != m.rv.target.Line {
+		return
+	}
+	switch m.rv.phase {
+	case suggesting:
+		out = append(out, accent.Render("      ┌ suggest replacement")+dim.Render(" (enter next · ctrl+j newline · esc cancel)"))
+		idx = append(idx, -1)
+		for _, sl := range m.rv.in.viewLines(max(12, w-12)) {
+			out = append(out, dim.Render("      │ ")+addSty.Render("+ ")+sl)
+			idx = append(idx, -1)
+		}
+		out = append(out, dim.Render("      └"))
+		idx = append(idx, -1)
+	case composing:
+		if m.rv.target.Suggestion != nil {
+			for _, pl := range suggestionPreviewLines(*m.rv.target.Suggestion, w) {
+				out, idx = append(out, pl), append(idx, -1)
+			}
+			label := accent.Render("      ✎ note: ")
+			out = append(out, label+m.rv.in.viewWidth(max(12, w-ansi.StringWidth(label))))
+			idx = append(idx, -1)
+		} else {
+			out, idx = append(out, dim.Render("      ✎ ")+m.rv.in.viewWidth(max(12, w-8))), append(idx, -1)
+		}
 	}
 	return
 }
 
-func draftLine(d DraftComment) string {
-	body, _, _ := strings.Cut(d.Body, "\n")
+func suggestionPreviewLines(code string, w int) []string {
+	if code == "" {
+		return []string{dim.Render("        (delete selected lines)")}
+	}
+	trimmed := strings.TrimSuffix(code, "\n")
+	lines := strings.Split(trimmed, "\n")
+	maxCodeW := max(12, w-12)
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		out = append(out, dim.Render("      │ ")+addSty.Render("+ "+ansi.Truncate(l, maxCodeW, "…")))
+	}
+	return out
+}
+
+func draftLines(d app.DraftComment, w int) []string {
 	kind := "draft"
 	if d.Suggestion != nil {
 		kind = "suggestion"
 	}
-	return accent.Render("      ✎ "+kind) + dim.Render(": ") + body
+	prefix := accent.Render("      ✎ "+kind) + dim.Render(": ")
+	prefixW := ansi.StringWidth(prefix)
+	bodyW := max(12, w-prefixW)
+	indent := strings.Repeat(" ", prefixW)
+	var rows []string
+	if strings.TrimSpace(d.Body) != "" {
+		for pi, para := range strings.Split(d.Body, "\n") {
+			wrapped := strings.Split(ansi.Wrap(para, bodyW, ""), "\n")
+			for wi, l := range wrapped {
+				if pi == 0 && wi == 0 {
+					rows = append(rows, prefix+l)
+				} else {
+					rows = append(rows, indent+l)
+				}
+			}
+		}
+	}
+	if len(rows) == 0 {
+		rows = append(rows, accent.Render("      ✎ "+kind))
+	}
+	if d.Suggestion != nil {
+		rows = append(rows, suggestionPreviewLines(*d.Suggestion, w)...)
+	}
+	return rows
 }
 
-// reviewUpdate is Update's hook for Draft Comments and the submit flow.
+// reviewUpdate is Update's hook for Draft Comments, Suggestions, and the submit flow.
 func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	if m.repo == nil {
+		return nil, false
+	}
+	if m.isCommit() {
+		if k, ok := msg.(tea.KeyPressMsg); ok {
+			switch k.String() {
+			case "c", "S", "v", "P":
+				m.note = "read-only commit view: Draft Comments and Suggestions apply to PRs"
+				return nil, true
+			}
+		}
 		return nil, false
 	}
 	m.syncDraft()
@@ -156,12 +194,12 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			rv.phase, rv.err = reviewing, msg.err
 			return nil, true
 		}
-		rv.draft, rv.phase, rv.err, rv.note = Draft{}, reading, nil, "Review submitted."
+		rv.draft, rv.phase, rv.err, rv.note = app.Draft{}, reading, nil, "Review submitted."
 		m.saveDraft()
-		return nil, true
+		return m.loadThreads(), true
 	case tea.PasteMsg:
-		if rv.phase == composing || rv.phase == summarising {
-			rv.in.text += msg.Content
+		if rv.phase == composing || rv.phase == suggesting || rv.phase == summarising {
+			rv.in.insert(msg.Content)
 			return nil, true
 		}
 	case tea.KeyPressMsg:
@@ -173,21 +211,41 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		switch rv.phase {
 		case reading, selecting:
 			return m.readingKey(k)
+		case suggesting:
+			submit, cancel := rv.in.key(msg)
+			switch {
+			case cancel:
+				rv.phase, rv.err, rv.fromReview = m.afterCompose(), nil, false
+			case submit:
+				code := rv.in.text
+				rv.target.Suggestion = &code
+				if rv.fromReview && rv.edit >= 0 {
+					rv.draft.Comments[rv.edit] = rv.target
+					m.saveDraft()
+					rv.phase, rv.fromReview = reviewing, false
+				} else {
+					rv.in = input{on: true, text: rv.target.Body, allowEmpty: true}
+					rv.phase = composing
+				}
+			}
+			return nil, true
 		case composing:
 			submit, cancel := rv.in.key(msg)
 			switch {
 			case cancel:
-				rv.phase, rv.err = m.afterCompose(), nil
+				rv.phase, rv.err, rv.fromReview = m.afterCompose(), nil, false
 			case submit:
 				rv.target.Body = rv.in.text
 				if rv.edit >= 0 {
-					rv.target.Suggestion = rv.draft.Comments[rv.edit].Suggestion
+					if rv.target.Suggestion == nil {
+						rv.target.Suggestion = rv.draft.Comments[rv.edit].Suggestion
+					}
 					rv.draft.Comments[rv.edit] = rv.target
 				} else {
 					rv.draft.Comments = append(rv.draft.Comments, rv.target)
 				}
 				m.saveDraft()
-				rv.phase = m.afterCompose()
+				rv.phase, rv.fromReview = m.afterCompose(), false
 			}
 			return nil, true
 		case reviewing:
@@ -211,7 +269,7 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (m *Model) afterCompose() phase {
-	if m.rv.edit >= 0 {
+	if m.rv.fromReview {
 		return reviewing
 	}
 	return reading
@@ -223,8 +281,12 @@ func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 		return nil, false
 	}
 	if k == "P" {
-		rv.phase, rv.sel, rv.err = reviewing, 0, nil
+		rv.phase, rv.sel, rv.err, rv.fromReview = reviewing, 0, nil, false
 		return nil, true
+	}
+	// Pressing c or S while focused on a Change in the sidebar enters code and acts immediately.
+	if m.nav.focus == onChange && (k == "c" || k == "S") && len(m.change().Lines) > 0 {
+		m.nav.focus = inCode
 	}
 	if m.nav.focus != inCode || m.th.reply.on || len(m.change().Lines) == 0 {
 		return nil, false
@@ -235,8 +297,15 @@ func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 	case rv.phase == reading && k == "v":
 		rv.anchor, rv.phase = m.cursorAt().line, selecting
 	case k == "c":
-		line := m.cursorAt().line
-		lo, hi := line, line
+		at := m.cursorAt()
+		if rv.phase == reading && at.draft >= 0 && at.draft < len(rv.draft.Comments) {
+			d := rv.draft.Comments[at.draft]
+			rv.target, rv.edit, rv.fromReview = d, at.draft, false
+			rv.in = input{on: true, text: d.Body, allowEmpty: d.Suggestion != nil}
+			rv.phase, rv.err = composing, nil
+			return nil, true
+		}
+		lo, hi := at.line, at.line
 		if rv.phase == selecting {
 			lo, hi = m.selection()
 		}
@@ -245,7 +314,44 @@ func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 			rv.err = fmt.Errorf("no line to comment on here")
 			return nil, true
 		}
-		rv.target, rv.edit, rv.in, rv.phase, rv.err = t, -1, input{on: true}, composing, nil
+		rv.target, rv.edit, rv.fromReview, rv.in, rv.phase, rv.err = t, -1, false, input{on: true}, composing, nil
+	case k == "S":
+		at := m.cursorAt()
+		if rv.phase == reading && at.draft >= 0 && at.draft < len(rv.draft.Comments) {
+			d := rv.draft.Comments[at.draft]
+			if d.Side != "RIGHT" {
+				rv.err = fmt.Errorf("suggestions only apply to added or context (RIGHT) lines")
+				return nil, true
+			}
+			orig := ""
+			if d.Suggestion != nil {
+				orig = *d.Suggestion
+			}
+			rv.target, rv.edit, rv.fromReview = d, at.draft, false
+			rv.in = input{on: true, text: orig, multi: true, allowEmpty: true}
+			rv.phase, rv.err = suggesting, nil
+			return nil, true
+		}
+		lo, hi := at.line, at.line
+		if rv.phase == selecting {
+			lo, hi = m.selection()
+		}
+		t, orig, errMsg := app.SuggestionTarget(m.change(), lo, hi)
+		if errMsg != "" {
+			rv.err = fmt.Errorf("%s", errMsg)
+			return nil, true
+		}
+		rv.target, rv.edit, rv.fromReview = t, -1, false
+		rv.in = input{on: true, text: orig, multi: true, allowEmpty: true}
+		rv.phase, rv.err = suggesting, nil
+	case rv.phase == reading && k == "X":
+		if at := m.cursorAt(); at.draft >= 0 && at.draft < len(rv.draft.Comments) {
+			rv.draft.Comments = append(rv.draft.Comments[:at.draft:at.draft], rv.draft.Comments[at.draft+1:]...)
+			m.saveDraft()
+			rv.note = "Draft deleted."
+			return nil, true
+		}
+		return nil, false
 	default:
 		return nil, false
 	}
@@ -259,18 +365,35 @@ func (m *Model) reviewingKey(k string) (tea.Cmd, bool) {
 	case "esc", "q", "h":
 		rv.phase, rv.err = reading, nil
 	case "j", "down":
-		rv.sel = clamp(rv.sel+1, 0, n-1)
+		rv.sel = clamp(rv.sel+1, 0, max(0, n-1))
 	case "k", "up":
-		rv.sel = clamp(rv.sel-1, 0, n-1)
+		rv.sel = clamp(rv.sel-1, 0, max(0, n-1))
 	case "e", "enter":
 		if n > 0 {
 			d := rv.draft.Comments[rv.sel]
-			rv.target, rv.edit, rv.in, rv.phase = d, rv.sel, input{on: true, text: d.Body}, composing
+			rv.target, rv.edit, rv.fromReview = d, rv.sel, true
+			rv.in = input{on: true, text: d.Body, allowEmpty: d.Suggestion != nil}
+			rv.phase = composing
+		}
+	case "S":
+		if n > 0 {
+			d := rv.draft.Comments[rv.sel]
+			if d.Side != "RIGHT" {
+				rv.err = fmt.Errorf("suggestions only apply to added or context (RIGHT) lines")
+				return nil, true
+			}
+			orig := ""
+			if d.Suggestion != nil {
+				orig = *d.Suggestion
+			}
+			rv.target, rv.edit, rv.fromReview = d, rv.sel, true
+			rv.in = input{on: true, text: orig, multi: true, allowEmpty: true}
+			rv.phase, rv.err = suggesting, nil
 		}
 	case "x":
 		if n > 0 {
 			rv.draft.Comments = append(rv.draft.Comments[:rv.sel:rv.sel], rv.draft.Comments[rv.sel+1:]...)
-			rv.sel = clamp(rv.sel, 0, len(rv.draft.Comments)-1)
+			rv.sel = clamp(rv.sel, 0, max(0, len(rv.draft.Comments)-1))
 			m.saveDraft()
 		}
 	case "s":
@@ -289,7 +412,7 @@ func (m *Model) summaryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		}
 		rv.phase, rv.err = submitting, nil
 		owner, name, n, sha := m.repo.Owner, m.repo.Name, m.pr.Number, m.pr.HeadSHA
-		event, cs := rv.event, rv.draft.toReview()
+		event, cs := rv.event, rv.draft.ToReview()
 		return func() tea.Msg {
 			return submittedMsg{github.SubmitReview(owner, name, n, sha, event, body, cs)}
 		}, true
@@ -300,48 +423,23 @@ func (m *Model) summaryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return nil, true
 }
 
-func (d Draft) toReview() []github.ReviewComment {
-	var cs []github.ReviewComment
-	for _, c := range d.Comments {
-		r := github.ReviewComment{Path: c.Path, Body: c.Body + suggestionBlock(c), Line: c.Line, Side: c.Side}
-		if c.Start != 0 {
-			r.StartLine, r.StartSide = c.Start, c.Side
-		}
-		cs = append(cs, r)
-	}
-	return cs
-}
-
-// suggestionBlock is the fenced block GitHub turns into a suggestion, after
-// the comment's text, or "" for a plain comment. The fence outgrows any
-// backtick run in the suggested code.
-func suggestionBlock(c DraftComment) string {
-	if c.Suggestion == nil {
-		return ""
-	}
-	fence := "```"
-	for strings.Contains(*c.Suggestion, fence) {
-		fence += "`"
-	}
-	return "\n\n" + fence + "suggestion\n" + *c.Suggestion + fence
-}
-
-// reviewStatus replaces the status line while a Draft Comment is in progress.
+// reviewStatus replaces the status line while a Draft Comment or Suggestion is in progress.
 func (m *Model) reviewStatus() string {
 	rv := &m.rv
-	s := ""
 	switch {
 	case rv.err != nil:
-		return delSty.Render(ansi.Truncate(" "+rv.err.Error(), m.w, "…"))
+		return delSty.Render(" " + rv.err.Error())
 	case rv.note != "":
-		s = " " + rv.note
+		return dim.Render(" " + rv.note)
 	case rv.phase == selecting:
-		s = " visual · j/k extend · c comment · esc cancel"
+		return keycap("j/k", "Extend") + keycap("c", "Comment") + keycap("S", "Suggest") + keycap("esc", "Cancel")
+	case rv.phase == suggesting:
+		return keycap("enter", "Next") + keycap("ctrl+j", "Newline") + keycap("esc", "Cancel")
 	case rv.phase == composing:
-		s = " comment · enter save · esc cancel"
+		if rv.target.Suggestion != nil {
+			return keycap("enter", "Save suggestion") + keycap("esc", "Cancel")
+		}
+		return keycap("enter", "Save comment") + keycap("esc", "Cancel")
 	}
-	if s == "" {
-		return ""
-	}
-	return dim.Render(ansi.Truncate(s, m.w, "…"))
+	return ""
 }

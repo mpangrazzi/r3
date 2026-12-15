@@ -1,0 +1,125 @@
+package app
+
+import (
+	"cmp"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/mpangrazzi/r3/internal/analysis"
+)
+
+// ExpandFallbackLines is the number of context lines shown around a Change
+// when it has no enclosing symbol (no grammar or outside every symbol).
+const ExpandFallbackLines = 25
+
+// ContextSpans returns the unchanged head-side file lines an expanded Change
+// shows around and between c's own lines: fill[i] goes before c.Lines[i], and
+// fill[len(c.Lines)] after the last of them.
+func ContextSpans(wtPath string, c *analysis.Change, level int) (fill [][]analysis.Line) {
+	fill = make([][]analysis.Line, len(c.Lines)+1)
+	first, last := 0, 0
+	for _, l := range c.Lines {
+		if l.New > 0 {
+			first = cmp.Or(first, l.New)
+			last = l.New
+		}
+	}
+	if level == 0 || first == 0 || wtPath == "" {
+		return fill
+	}
+	b, err := os.ReadFile(filepath.Join(wtPath, c.File))
+	if err != nil {
+		return fill
+	}
+	text := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	span := func(lo, hi int) (out []analysis.Line) {
+		for n := max(1, lo); n <= min(hi, len(text)); n++ {
+			out = append(out, analysis.Line{Kind: ' ', New: n, Text: text[n-1]})
+		}
+		return out
+	}
+	lo, hi := 1, len(text)
+	switch {
+	case level == 1 && c.End > 0:
+		lo, hi = c.Start, c.End
+	case level == 1:
+		lo, hi = first-ExpandFallbackLines, last+ExpandFallbackLines
+	}
+	prev := lo - 1
+	for i, l := range c.Lines {
+		if l.New > 0 {
+			fill[i] = span(prev+1, l.New-1)
+			prev = l.New
+		}
+	}
+	fill[len(c.Lines)] = span(last+1, hi)
+	return fill
+}
+
+// SearchHit is one search match in a Review. Line < 0 selects the Change itself.
+type SearchHit struct{ Theme, Change, Line int }
+
+// FindHits lists, in tree order, Changes whose symbol or path contains q and
+// each diff line whose text does (case-insensitive).
+func FindHits(r *analysis.Review, q string) []SearchHit {
+	if r == nil || q == "" {
+		return nil
+	}
+	q = strings.ToLower(q)
+	var hs []SearchHit
+	for ti, t := range r.Themes {
+		for ci, id := range t.ChangeIDs {
+			c := r.Changes[id]
+			if strings.Contains(strings.ToLower(c.Symbol+" "+c.File), q) {
+				hs = append(hs, SearchHit{ti, ci, -1})
+			}
+			if c.Noise != "" {
+				continue
+			}
+			for i, l := range c.Lines {
+				if strings.Contains(strings.ToLower(l.Text), q) {
+					hs = append(hs, SearchHit{ti, ci, i})
+				}
+			}
+		}
+	}
+	return hs
+}
+
+// NoiseFiles groups a Noise Theme's Changes by file, summing their lines.
+func NoiseFiles(r *analysis.Review, t analysis.Theme) []*analysis.Change {
+	var order []string
+	sum := map[string]*analysis.Change{}
+	for _, id := range t.ChangeIDs {
+		c := r.Changes[id]
+		if sum[c.File] == nil {
+			cp := *c
+			cp.Lines = nil
+			sum[c.File] = &cp
+			order = append(order, c.File)
+		}
+		sum[c.File].Lines = append(sum[c.File].Lines, c.Lines...)
+	}
+	out := make([]*analysis.Change, len(order))
+	for i, f := range order {
+		out[i] = sum[f]
+	}
+	return out
+}
+
+// ThemeRaisedSignals counts how many Signals in t were raised over threshold.
+func ThemeRaisedSignals(r *analysis.Review, t analysis.Theme) int {
+	if t.Noise || r == nil {
+		return 0
+	}
+	n := 0
+	for _, id := range t.ChangeIDs {
+		for _, s := range r.Changes[id].Signals {
+			if s.Raised() {
+				n++
+			}
+		}
+	}
+	return n
+}

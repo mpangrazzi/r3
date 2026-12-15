@@ -60,7 +60,7 @@ func TestComposingHintBeatsKeptSearchStatus(t *testing.T) {
 	h := apptest.New(t, widgets)
 	s := h.Open("7", 120, 40)
 	s.Keys("/", "L", "a", "r", "g", "e", "enter", "l", "c")
-	if got := lastLine(s.Frame()); !strings.Contains(got, "comment · enter save") || strings.Contains(got, "n/N") {
+	if got := lastLine(s.Frame()); !strings.Contains(got, "Save comment") || strings.Contains(got, "n/N") {
 		t.Errorf("status = %q", got)
 	}
 }

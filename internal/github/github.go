@@ -3,12 +3,12 @@
 package github
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
 	"runtime"
+	"strconv"
 
 	"github.com/mpangrazzi/r3/internal/proc"
 )
@@ -34,6 +34,9 @@ type PR struct {
 	MaintainerCanModify bool
 	// Push is the Reviewer's push access to the PR's base repository.
 	Push bool
+	// Stack is the chain of open PRs this one belongs to, bottom first, or
+	// nil when it stands alone.
+	Stack []StackPR
 }
 
 // CannotPush says why the Reviewer cannot push to the PR's branch, or "" if
@@ -71,70 +74,90 @@ func Check() error {
 	return nil
 }
 
-// FetchPR reads pull request metadata, and the Reviewer's push access to
-// its repository, from the REST API.
+// prQuery reads, in one round trip, the PR's metadata, the Reviewer's
+// permission on the repository, and the open PRs' branches, enough to find
+// the stack the PR is part of.
+// ponytail: the stack sees the 100 most recently updated open PRs.
+const prQuery = `query($number:Int!,$owner:String!,$repo:String!){repository(owner:$owner,name:$repo){
+viewerPermission
+pullRequest(number:$number){number title body author{login} additions deletions changedFiles
+baseRefName headRefName headRefOid isCrossRepository maintainerCanModify
+headRepository{nameWithOwner owner{__typename}}}
+pullRequests(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title baseRefName headRefName isCrossRepository}}}}`
+
+// FetchPR reads pull request metadata, the Reviewer's push access and the
+// PR's stack in one GraphQL query.
 func FetchPR(owner, repo string, number int) (PR, error) {
-	var perms struct{ Permissions struct{ Push bool } }
-	var permsErr error
-	done := make(chan struct{})
-	go func() {
-		var b []byte
-		if b, permsErr = gh("api", fmt.Sprintf("repos/%s/%s", owner, repo)); permsErr == nil {
-			permsErr = json.Unmarshal(b, &perms)
-		}
-		close(done)
-	}()
-	out, err := gh("api", fmt.Sprintf("repos/%s/%s/pulls/%d", owner, repo, number))
-	<-done
-	if err = cmp.Or(err, permsErr); err != nil {
+	out, err := graphql(prQuery, "-F", "number="+strconv.Itoa(number), "-f", "owner="+owner, "-f", "repo="+repo)
+	if err != nil {
 		return PR{}, err
 	}
+	type branchPR struct {
+		Number                   int
+		Title                    string
+		BaseRefName, HeadRefName string
+		IsCrossRepository        bool
+	}
 	var raw struct {
-		Number       int
-		Title        string
-		Body         string
-		User         struct{ Login string }
-		Additions    int
-		Deletions    int
-		ChangedFiles int `json:"changed_files"`
-		Base         struct {
-			Ref  string
-			Repo struct {
-				FullName string `json:"full_name"`
+		Data struct {
+			Repository struct {
+				ViewerPermission string
+				PullRequest      *struct {
+					branchPR
+					Body                 string
+					Author               struct{ Login string }
+					Additions, Deletions int
+					ChangedFiles         int
+					HeadRefOid           string
+					MaintainerCanModify  bool
+					HeadRepository       *struct {
+						NameWithOwner string
+						Owner         struct {
+							Typename string `json:"__typename"`
+						}
+					}
+				}
+				PullRequests struct{ Nodes []branchPR }
 			}
 		}
-		Head struct {
-			SHA  string
-			Ref  string
-			Repo *struct {
-				FullName string `json:"full_name"`
-				Owner    struct{ Type string }
-			}
-		}
-		MaintainerCanModify bool `json:"maintainer_can_modify"`
 	}
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return PR{}, fmt.Errorf("parsing PR %d: %w", number, err)
 	}
+	rp := raw.Data.Repository
+	p := rp.PullRequest
+	if p == nil {
+		return PR{}, fmt.Errorf("PR %d not found in %s/%s", number, owner, repo)
+	}
 	pr := PR{
-		Number:    raw.Number,
-		Title:     raw.Title,
-		Body:      raw.Body,
-		Author:    raw.User.Login,
-		Additions: raw.Additions,
-		Deletions: raw.Deletions,
-		Files:     raw.ChangedFiles,
-		BaseRef:   raw.Base.Ref,
-		HeadSHA:   raw.Head.SHA,
-		HeadRef:   raw.Head.Ref,
+		Number:    p.Number,
+		Title:     p.Title,
+		Body:      p.Body,
+		Author:    p.Author.Login,
+		Additions: p.Additions,
+		Deletions: p.Deletions,
+		Files:     p.ChangedFiles,
+		BaseRef:   p.BaseRefName,
+		HeadSHA:   p.HeadRefOid,
+		HeadRef:   p.HeadRefName,
+		Fork:      p.IsCrossRepository,
 
-		MaintainerCanModify: raw.MaintainerCanModify,
-		Push:                perms.Permissions.Push,
+		MaintainerCanModify: p.MaintainerCanModify,
+		Push:                rp.ViewerPermission == "ADMIN" || rp.ViewerPermission == "MAINTAIN" || rp.ViewerPermission == "WRITE",
 	}
-	if h := raw.Head.Repo; h != nil {
-		pr.HeadRepo, pr.HeadOrg = h.FullName, h.Owner.Type == "Organization"
+	if h := p.HeadRepository; h != nil {
+		pr.HeadRepo, pr.HeadOrg = h.NameWithOwner, h.Owner.Typename == "Organization"
 	}
-	pr.Fork = pr.HeadRepo != raw.Base.Repo.FullName
+	var open []StackPR
+	for _, n := range rp.PullRequests.Nodes {
+		// A fork's branch shares only its name with this repository's branches.
+		if !n.IsCrossRepository {
+			open = append(open, StackPR{n.Number, n.Title, n.BaseRefName, n.HeadRefName})
+		}
+	}
+	if !pr.Fork {
+		pr.Stack = BuildStack(open, StackPR{pr.Number, pr.Title, pr.BaseRef, pr.HeadRef})
+	}
 	return pr, nil
 }
 

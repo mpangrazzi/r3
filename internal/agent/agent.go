@@ -1,15 +1,14 @@
-// Package agent owns `claude -p`. Every job runs isolated from the PR's own
-// Claude config (ADR 0003): user settings only, no project MCP servers, a
-// tool allowlist fixed by the job's kind, and the worktree as working dir.
+// Package agent runs structured LLM jobs via the Claude CLI or HTTP API providers.
+// Claude CLI jobs run isolated from the PR's own Claude config (ADR 0003): user
+// settings only, no project MCP servers, a fixed tool allowlist, and the worktree
+// as working dir.
 package agent
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -23,6 +22,7 @@ const (
 	Insight              // Findings for a selection
 	Edit                 // changes made in a temporary worktree
 	Message              // a commit message for Edits
+	Question             // Findings for the Reviewer's own question, which may run a skill
 )
 
 // kinds is the only place tools, turn caps and cost caps are set. acceptEdits
@@ -39,6 +39,7 @@ var kinds = [...]struct {
 	Overview: {tools: "Read,Grep,Glob", maxTurns: 8, maxBudget: "1.00"},
 	Insight:  {tools: "Read,Grep,Glob", maxTurns: 12, maxBudget: "1.00"},
 	Message:  {tools: "Read,Grep,Glob", maxTurns: 4, maxBudget: "0.25"},
+	Question: {tools: "Read,Grep,Glob,Skill", maxTurns: 20, maxBudget: "2.00"},
 	Edit:     {tools: "Read,Grep,Glob,Edit,Write", maxTurns: 40, maxBudget: "3.00", flags: []string{"--permission-mode", "acceptEdits", "--disallowedTools", "Bash"}},
 }
 
@@ -51,11 +52,8 @@ type Job struct {
 	Schema string
 	Dir    string // the worktree the agent works in
 	Model  string
+	Effort string // claude's --effort; "" keeps claude's default
 }
-
-// Model is the claude model every job runs on: flag (--model), else
-// $R3_MODEL, else sonnet.
-func Model(flag string) string { return cmp.Or(flag, os.Getenv("R3_MODEL"), "sonnet") }
 
 // ErrNoClaude means the claude CLI is not on PATH.
 var ErrNoClaude = errors.New("claude is not installed")
@@ -74,15 +72,26 @@ func (e *Error) Error() string {
 }
 
 // Run runs j and decodes its structured output into out. Cancelling ctx
-// kills the run.
+// kills the run. Dispatches to the claude CLI or HTTP API providers based on j.Model.
 func Run(ctx context.Context, j Job, out any) error {
+	prov, model := SplitProviderModel(j.Model)
+	if prov != "claude" {
+		spec, ok := lookupProvider(prov)
+		if !ok {
+			return &Error{Subtype: "config", Detail: "unknown provider: " + prov}
+		}
+		return runHTTPProvider(ctx, spec, model, j, out)
+	}
 	if _, err := exec.LookPath("claude"); err != nil {
 		return ErrNoClaude
 	}
 	k := kinds[j.Kind]
-	args := append([]string{"-p", j.Prompt, "--model", j.Model, "--output-format", "json",
+	args := append([]string{"-p", j.Prompt, "--model", model, "--output-format", "json",
 		"--setting-sources", "user", "--strict-mcp-config", "--allowedTools", k.tools, "--max-turns", strconv.Itoa(k.maxTurns), "--max-budget-usd", k.maxBudget},
 		k.flags...)
+	if j.Effort != "" {
+		args = append(args, "--effort", j.Effort)
+	}
 	cmd := exec.CommandContext(ctx, "claude", append(args, "--json-schema", j.Schema)...)
 	cmd.Dir = j.Dir // stdin stays nil: the null device
 	stdout, runErr := cmd.Output()
@@ -97,7 +106,8 @@ func Run(ctx context.Context, j Job, out any) error {
 	}
 	if err := json.Unmarshal(stdout, &res); err != nil || res.Subtype == "" {
 		detail := fmt.Sprint(runErr)
-		if ee, ok := runErr.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
+		var ee *exec.ExitError
+		if errors.As(runErr, &ee) && len(ee.Stderr) > 0 {
 			detail = firstLine(string(ee.Stderr))
 		}
 		return &Error{Subtype: "no_result", Detail: detail}
@@ -116,8 +126,19 @@ func Run(ctx context.Context, j Job, out any) error {
 
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
-	if len(s) > 200 {
-		s = s[:200] + "…"
+	return truncateRunes(s, 200)
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if len(s) <= maxRunes {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == maxRunes {
+			return s[:i] + "…"
+		}
+		n++
 	}
 	return s
 }

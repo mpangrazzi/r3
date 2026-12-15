@@ -6,6 +6,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/app"
 )
 
 // themeLabel is a Theme's tree row in w cells: the counts, risk marker and
@@ -23,21 +24,10 @@ func (m *Model) themeLabel(ti, w int) string {
 // noiseFiles is the Noise overview: one row per file, however many hunks it
 // has, with the lines summed.
 func (m *Model) noiseFiles(t analysis.Theme) []string {
-	var order []string
-	sum := map[string]*analysis.Change{}
-	for _, id := range t.ChangeIDs {
-		c := m.review.Changes[id]
-		if sum[c.File] == nil {
-			cp := *c
-			cp.Lines = nil
-			sum[c.File] = &cp
-			order = append(order, c.File)
-		}
-		sum[c.File].Lines = append(sum[c.File].Lines, c.Lines...)
-	}
-	rows := make([]string, len(order))
-	for i, f := range order {
-		rows[i] = noiseSummary(sum[f])
+	files := app.NoiseFiles(m.review, t)
+	rows := make([]string, len(files))
+	for i, c := range files {
+		rows[i] = noiseSummary(c)
 	}
 	return rows
 }

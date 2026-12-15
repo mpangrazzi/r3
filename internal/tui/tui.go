@@ -4,11 +4,8 @@ package tui
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -18,7 +15,9 @@ import (
 	"github.com/alecthomas/chroma/v3/styles"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/mpangrazzi/r3/internal/agent"
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/github"
 	"github.com/mpangrazzi/r3/internal/repo"
 )
@@ -66,24 +65,32 @@ type Model struct {
 	// parsing is true while review holds hunks and symbols are being parsed.
 	parsing bool
 	// view extras: see keys.go and view.go.
-	ov     overlay
-	ovTop  int   // first row shown of the help or Signals overlay
-	q      input // the palette's query
-	sel    int   // palette selection
-	sr     search
-	side   bool
-	expand map[string]int // Change ID -> 0 hunk, 1 context lines, 2 whole file
-	note   string         // one-off status message
-	wt     repo.Worktree
-	rd     reviewedState   // Reviewed marks: see reviewed.go
-	vis    [2]int          // code rows highlighted lazily: first, last
-	pos    map[string]*pos // code-pane cursor per Change ID
-	llm    llmState        // the Goal and Themes overlay: see overview.go
-	ins    insightState    // the Insight drawer: see insight.go
-	ed     editState       // Edits: see edit.go
+	ov       overlay
+	ovTop    int   // first row shown of the help or Signals overlay
+	q        input // the palette's query
+	sel      int   // palette selection
+	sr       search
+	side     bool
+	zoom     bool
+	tab      tabMode
+	mp       mapState
+	expand   map[string]int // Change ID -> 0 hunk, 1 context lines, 2 whole file
+	note     string         // one-off status message
+	wt       repo.Worktree
+	rd       reviewedState   // Reviewed marks: see reviewed.go
+	vis      [2]int          // code rows highlighted lazily: first, last
+	pos      map[string]*pos // code-pane cursor per Change ID
+	llm      llmState        // the Goal and Themes overlay: see overview.go
+	set      settingsPanel   // G's analysis settings: see settings.go
+	ins      insightState
+	ed       editState
+	spinIdx  int
+	spinning bool
+	treeY    int   // top terminal Y of the Theme tree content
+	treeRows []row // visible rows in the Theme tree (for mouse click)
 }
 
-var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
+func (m *Model) isCommit() bool { return app.IsCommit(m.pr) }
 
 // Open checks the environment, finds the clone containing dir and reads the
 // metadata of the PR that arg (a number or a GitHub PR URL) names. The PR
@@ -91,33 +98,21 @@ var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`
 // read from the cache, with no network call, and refreshed after the first
 // paint (see refresh.go).
 func Open(dir, arg string, o Options) (*Model, error) {
-	if err := repo.Check(); err != nil {
-		return nil, err
-	}
-	r, err := repo.Find(dir)
+	initTheme(o.Theme)
+	r, pr, wt, _, err := app.OpenPR(dir, arg)
 	if err != nil {
 		return nil, err
 	}
-	n, err := strconv.Atoi(arg)
-	if m := prURL.FindStringSubmatch(arg); m != nil {
-		if !strings.EqualFold(m[1], r.Owner) || !strings.EqualFold(m[2], r.Name) {
-			return nil, fmt.Errorf("%s is a PR in %s/%s, but this clone's origin is %s/%s", arg, m[1], m[2], r.Owner, r.Name)
-		}
-		n, err = strconv.Atoi(m[3])
-	}
-	if err != nil || n <= 0 {
-		return nil, errors.New("usage: r3 <number|url>")
-	}
-	m := &Model{repo: r, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, full: map[string]bool{}, expand: map[string]int{}, llm: llmState{opts: o}}
-	if lo, ok := loadLastOpen(r, n); ok {
-		m.pr, m.wt = lo.PR, lo.WT
-		return m, nil
-	}
-	if err := github.Check(); err != nil {
-		return nil, err
-	}
-	m.pr, err = github.FetchPR(r.Owner, r.Name, n)
-	return m, err
+	return &Model{
+		repo:   r,
+		pr:     pr,
+		wt:     wt,
+		nav:    nav{open: map[int]bool{0: true}},
+		hl:     map[string]string{},
+		full:   map[string]bool{},
+		expand: map[string]int{},
+		llm:    llmState{opts: o},
+	}, nil
 }
 
 // checkedOutMsg says the PR's worktree is ready, at wt.
@@ -138,23 +133,25 @@ type loadedMsg struct {
 
 func (m *Model) Init() tea.Cmd {
 	if m.screen == inboxScreen {
-		return m.initInbox()
+		return tea.Batch(m.initInbox(), m.ensureSpinner())
+	}
+	if m.isCommit() {
+		wt := m.wt
+		return tea.Batch(func() tea.Msg { return checkedOutMsg{wt: wt} }, m.ensureSpinner())
 	}
 	var pruned tea.Cmd
 	if m.inbox == nil { // else the Inbox pruned at launch
-		pruned = prune(m.repo, m.pr.Number)
+		r, keep := m.repo, m.pr.Number
+		pruned = func() tea.Msg { app.Prune(r, keep); return nil }
 	}
 	if wt := m.wt; wt.Path != "" { // from the cache: paint it, then ask GitHub
-		return tea.Batch(func() tea.Msg { return checkedOutMsg{wt: wt} }, m.loadThreads(), m.refresh(), pruned)
+		return tea.Batch(func() tea.Msg { return checkedOutMsg{wt: wt} }, m.loadThreads(), m.refresh(), pruned, m.ensureSpinner())
 	}
 	r, pr := m.repo, m.pr
 	return tea.Batch(m.loadThreads(), func() tea.Msg {
-		wt, err := r.Checkout(pr.Number, pr.BaseRef)
-		if err == nil {
-			saveLastOpen(r, pr, wt)
-		}
+		wt, err := app.CheckoutPR(r, pr)
 		return checkedOutMsg{wt, err}
-	}, pruned)
+	}, pruned, m.ensureSpinner())
 }
 
 // load reads the PR's diff into the hunk-level Review. Blobs are read through
@@ -162,38 +159,12 @@ func (m *Model) Init() tea.Cmd {
 func (m *Model) load(wt repo.Worktree) tea.Cmd {
 	r := m.repo
 	return func() tea.Msg {
-		blobs, err := r.Blobs()
+		hunks, pass, err := app.LoadReview(r, wt)
 		if err != nil {
 			return loadedMsg{head: wt.Head, err: err}
-		}
-		// The diff and the Noise input are independent git reads: overlap them.
-		var diff string
-		var diffErr error
-		done := make(chan struct{})
-		go func() {
-			diff, diffErr = r.Diff(wt)
-			close(done)
-		}()
-		var hunks *analysis.Review
-		in, err := r.NoiseInput(wt, blobs)
-		<-done
-		if err = cmp.Or(err, diffErr); err == nil {
-			hunks, err = analysis.Analyze(diff, in)
-		}
-		if err != nil {
-			blobs.Close()
-			return loadedMsg{head: wt.Head, err: err}
-		}
-		in.Blob = func(side analysis.Side, path string) []byte {
-			if side == analysis.Base {
-				return blobs.Get(wt.Base, path)
-			}
-			return blobs.Get(wt.Head, path)
 		}
 		return loadedMsg{head: wt.Head, review: hunks, symbols: func() tea.Msg {
-			defer blobs.Close()
-			review, _ := analysis.Analyze(diff, in) // the diff already parsed once
-			return symbolsMsg{hunks: hunks, review: review}
+			return symbolsMsg{hunks: hunks, review: pass()}
 		}}
 	}
 }
@@ -224,6 +195,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+	case tea.BackgroundColorMsg:
+		applyTheme(msg.IsDark())
+	case spinTickMsg:
+		return m, m.handleSpinTick()
+	case tea.MouseClickMsg:
+		m.handleMouseClick(msg)
+	case tea.MouseWheelMsg:
+		m.handleMouseWheel(msg)
 	case checkedOutMsg:
 		if m.wt, m.err, m.note = msg.wt, msg.err, cmp.Or(msg.wt.Note, m.note); m.err == nil {
 			return m, tea.Batch(m.load(msg.wt), m.leftovers(msg.wt))
@@ -241,6 +220,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.symbolsLoaded(msg)
 	case overviewMsg:
 		m.overviewLoaded(msg)
+	case stackSwitchMsg:
+		return m, m.applyStackSwitch(msg)
+	case noteMsg:
+		m.note = string(msg)
 	case editorDoneMsg:
 		if msg.err != nil {
 			m.note = "editor: " + msg.err.Error()
@@ -253,18 +236,36 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "q", "ctrl+c":
 			if m.inbox != nil && msg.String() == "q" {
 				m.screen = inboxScreen
-				return m, nil
+				return m, m.refreshInbox()
 			}
 			return m, tea.Quit
+		}
+		if m.tab == mapTab {
+			if cmd, ok := m.mapKey(msg); ok {
+				return m, cmd
+			}
 		}
 		if m.review == nil || len(m.review.Themes) == 0 {
 			return m, nil
 		}
 		switch msg.String() {
+		case "tab":
+			if m.tab == diffTab {
+				m.tab = mapTab
+				m.mp.theme = clamp(m.nav.theme, 0, len(m.review.Themes)-1)
+				m.mp.top = 0
+			} else {
+				m.enterDiffFromMap(m.mp.theme)
+			}
+			return m, nil
 		case "j", "down":
 			m.move(1)
 		case "k", "up":
 			m.move(-1)
+		case "pgdown", "ctrl+d":
+			m.move(max(1, (m.h-6)/2))
+		case "pgup", "ctrl+u":
+			m.move(-max(1, (m.h-6)/2))
 		case "l", "enter", "right":
 			m.in()
 		case "h", "esc", "left":
@@ -324,12 +325,33 @@ func (m *Model) cursorRow(rs []row) int {
 	return max(0, slices.Index(rs, at))
 }
 
+// resetForPR clears all PR-scoped state before loading a new PR or commit.
+func (m *Model) resetForPR(pr github.PR, wt repo.Worktree) tea.Cmd {
+	m.Close()
+	m.pr, m.wt, m.review, m.err, m.note = pr, wt, nil, nil, ""
+	m.screen = reviewScreen
+	m.th = threadState{}
+	m.rv = reviewState{edit: -1}
+	m.rd = reviewedState{}
+	m.ins = insightState{}
+	m.ed = editState{}
+	m.full, m.expand, m.hl = map[string]bool{}, map[string]int{}, map[string]string{}
+	m.pos = map[string]*pos{}
+	m.sr, m.ov, m.ovTop, m.zoom = search{}, noOverlay, 0, false
+	m.nav = nav{open: map[int]bool{0: true}}
+	m.tab, m.mp = mapTab, mapState{}
+	return m.Init()
+}
+
 func (m *Model) move(d int) {
 	if m.nav.focus == inCode {
 		m.moveCursor(d)
 		return
 	}
 	rs := m.rows()
+	if len(rs) == 0 {
+		return
+	}
 	r := rs[clamp(m.cursorRow(rs)+d, 0, len(rs)-1)]
 	m.nav.theme = r.theme
 	if r.change < 0 {
@@ -373,7 +395,80 @@ func clamp(v, lo, hi int) int { return max(lo, min(v, hi)) }
 func (m *Model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	return v
+}
+
+func (m *Model) handleMouseClick(msg tea.MouseClickMsg) {
+	if m.screen != reviewScreen || m.ov != noOverlay {
+		return
+	}
+	ev := msg.Mouse()
+	if ev.Button != tea.MouseLeft {
+		return
+	}
+	// Clicking row 0 on the tab strip switches between Map and Diff.
+	if ev.Y == 0 && ev.X < 14 {
+		if ev.X < 6 {
+			m.tab = mapTab
+			if m.review != nil && len(m.review.Themes) > 0 {
+				m.mp.theme = clamp(m.nav.theme, 0, len(m.review.Themes)-1)
+			}
+		} else {
+			m.enterDiffFromMap(m.mp.theme)
+		}
+		return
+	}
+	if m.tab == mapTab {
+		m.mapClick(ev.Y)
+		return
+	}
+	if m.tab == diffTab && !m.zoom && m.review != nil && len(m.review.Themes) > 0 {
+		if ev.X < m.leftW() {
+			rel := ev.Y - m.treeY
+			if rel >= 0 && rel < len(m.treeRows) {
+				r := m.treeRows[rel]
+				m.nav.theme = r.theme
+				if r.change < 0 {
+					m.nav.focus = onTheme
+					m.nav.open[r.theme] = !m.nav.open[r.theme]
+				} else {
+					m.nav.focus, m.nav.change = onChange, r.change
+				}
+				return
+			}
+			if m.nav.focus == inCode {
+				m.nav.focus = onChange
+			}
+		} else if m.nav.focus == onChange {
+			m.nav.focus = inCode
+		}
+	}
+}
+
+func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) {
+	if m.screen != reviewScreen || m.ov != noOverlay || m.review == nil || len(m.review.Themes) == 0 {
+		return
+	}
+	ev := msg.Mouse()
+	delta := 0
+	switch ev.Button {
+	case tea.MouseWheelUp:
+		delta = -3
+	case tea.MouseWheelDown:
+		delta = 3
+	default:
+		return
+	}
+	if m.tab == mapTab {
+		m.mp.top = max(0, m.mp.top+delta)
+		return
+	}
+	if m.nav.focus == inCode {
+		m.moveCursor(delta)
+	} else {
+		m.move(delta)
+	}
 }
 
 func (m *Model) render() string {
@@ -383,139 +478,324 @@ func (m *Model) render() string {
 	if m.screen == inboxScreen {
 		return m.inboxView()
 	}
-	if m.rv.phase >= reviewing || m.rv.phase == composing && m.rv.edit >= 0 {
+	if m.rv.phase >= reviewing || (m.rv.fromReview && (m.rv.phase == composing || m.rv.phase == suggesting)) {
 		return m.reviewView()
 	}
 	lw := m.leftW()
-	bodyH := m.h - 3 - m.drawerH()
+	rw := m.rightW()
+	goal := m.goalLines()
+	stackBar := m.stackLine()
+	extraH := len(goal)
+	if stackBar != "" {
+		extraH++
+	}
+	bodyH := max(3, m.h-2-extraH-m.drawerH())
+	topChrome := append([]string{m.header()}, goal...)
+	if stackBar != "" {
+		topChrome = append(topChrome, stackBar)
+	}
+	if m.boxOverlay() {
+		return lipgloss.JoinVertical(lipgloss.Left, append(topChrome, m.overlayView(bodyH), m.status())...)
+	}
+	if m.tab == mapTab && m.ed.show == nil && !m.ed.dl.open {
+		parts := append(topChrome, m.renderMap(bodyH, len(topChrome)))
+		if m.drawerH() > 0 {
+			parts = append(parts, m.drawerView())
+		}
+		return lipgloss.JoinVertical(lipgloss.Left, append(parts, m.status())...)
+	}
+
+	p := currentPalette
 	var left, right []string
+	var leftScroll, rightScroll scrollInfo
+	leftTitle, leftSub := "Themes", ""
+	rightTitle, rightSub := "Diff", ""
 	switch {
 	case m.err != nil:
-		left = wrap("Could not open the PR: "+m.err.Error(), lw-2)
+		left = wrap("Could not open the PR: "+m.err.Error(), panelInnerW(lw))
 	case m.review == nil && m.wt.Path != "":
-		left = []string{dim.Render("Reading the diff…")}
+		left = []string{dim.Render(m.spinFrame() + " Reading the diff…")}
 	case m.review == nil:
-		left = []string{dim.Render(fmt.Sprintf("Fetching pull/%d/head…", m.pr.Number))}
+		left = []string{dim.Render(fmt.Sprintf("%s Fetching pull/%d/head…", m.spinFrame(), m.pr.Number))}
 	case len(m.review.Themes) == 0:
 		left = []string{dim.Render("This PR changes nothing.")}
 	default:
 		rs := m.rows()
-		cr := m.cursorRow(rs)
-		// Only the rows in view are built: the pane keeps the cursor on its last row.
-		h := max(0, bodyH-2)
-		first := max(0, cr-h+1)
-		for i, r := range rs[first:min(len(rs), first+h)] {
-			i += first
-			t := m.review.Themes[r.theme]
-			var label string
-			if r.change < 0 {
-				label = m.themeLabel(r.theme, lw-4)
-			} else {
-				c := m.review.Changes[t.ChangeIDs[r.change]]
-				label = "    " + c.Symbol + riskMark(c.Risk != "", "") + m.threadBadge(c) + overBadge(c) + m.reviewedTag(c.ID)
-			}
-			left = append(left, cursor(i == cr && m.nav.focus != inCode, label))
-		}
-		if m.nav.focus == onTheme {
-			right = m.themeOverview(m.review.Themes[m.nav.theme])
+		if len(rs) == 0 {
+			left = wrap(dim.Render("All changes reviewed — press u to show all."), panelInnerW(lw))
+			right = []string{dim.Render("No unreviewed changes remaining.")}
 		} else {
-			c := m.change()
-			top := 0
-			if m.nav.focus == inCode {
-				top = m.posOf(c.ID).top
+			cr := m.cursorRow(rs)
+			// Only the rows in view are built: the pane keeps the cursor on its last row.
+			h := max(0, bodyH-2)
+			first := max(0, cr-h+1)
+			m.treeY = len(topChrome) + 1
+			m.treeRows = rs[first:min(len(rs), first+h)]
+			leftScroll = scrollInfo{top: first, visible: h, total: len(rs)}
+			if len(rs) > 0 {
+				leftSub = fmt.Sprintf("%d/%d", cr+1, len(rs))
 			}
-			m.vis = [2]int{top, top + bodyH}
-			v := m.codeRows(c)
-			if m.nav.focus == inCode {
-				p := m.posOf(c.ID)
-				if m.follow(v, p, bodyH-2) {
-					v = m.codeRows(c) // rows near the new window are highlighted now
+			leftW := panelInnerW(lw)
+			for i, r := range rs[first:min(len(rs), first+h)] {
+				i += first
+				t := m.review.Themes[r.theme]
+				var label string
+				if r.change < 0 {
+					label = m.themeLabel(r.theme, leftW-2)
+				} else {
+					c := m.review.Changes[t.ChangeIDs[r.change]]
+					label = m.changeLabel(c, leftW-2)
 				}
-				right = m.markCursor(v, m.cursorIn(v, p))[p.top:]
+				switch {
+				case i == cr && m.nav.focus != inCode:
+					left = append(left, cursor(true, label))
+				case i == cr && m.nav.focus == inCode:
+					left = append(left, "  "+bold.Render(label))
+				default:
+					left = append(left, cursor(false, label))
+				}
+			}
+			if m.nav.focus == onTheme {
+				t := m.review.Themes[m.nav.theme]
+				rightTitle = "Theme · " + t.Title
+				right = m.themeOverview(t, panelInnerW(rw))
+				rightScroll = scrollInfo{top: 0, visible: max(1, bodyH-2), total: len(right)}
 			} else {
-				right = v.rows
+				c := m.change()
+				rightTitle = c.File
+				pos := m.posOf(c.ID)
+				m.vis = [2]int{pos.top, pos.top + bodyH}
+				v := m.codeRows(c)
+				if m.nav.focus == inCode {
+					if m.follow(v, pos, bodyH-2) {
+						v = m.codeRows(c) // rows near the new window are highlighted now
+					}
+					right = m.markCursor(v, m.cursorIn(v, pos))[pos.top:]
+				} else {
+					top := clamp(pos.top, 0, max(0, len(v.rows)-1))
+					right = v.rows[top:]
+				}
+				rightScroll = scrollInfo{top: pos.top, visible: max(1, bodyH-2), total: len(v.rows)}
+				if len(v.rows) > bodyH-2 {
+					rightSub = fmt.Sprintf("L%d/%d", pos.top+1, len(v.rows))
+				}
 			}
 		}
 		if e := m.editPane(); e != nil {
+			rightTitle = "Edit"
+			if m.ed.show == nil && m.ed.dl.open {
+				rightTitle = "Deliver Edits"
+			}
 			right = e
+			rightScroll = scrollInfo{}
 		}
 	}
-	if m.ov == helpOverlay || m.ov == paletteOverlay || m.ov == signalsOverlay {
-		return lipgloss.JoinVertical(lipgloss.Left, m.header(), m.goalLine(), m.overlayView(bodyH), m.status())
+	rightFocused := m.nav.focus == inCode || m.ed.show != nil || m.ed.dl.open || m.zoom
+	var mainPane string
+	if m.zoom && m.review != nil && len(m.review.Themes) > 0 {
+		mainPane = panel(rightTitle, rightSub, right, m.w, bodyH, true, p.mainBG, rightScroll)
+	} else {
+		mainPane = lipgloss.JoinHorizontal(lipgloss.Top,
+			panel(leftTitle, leftSub, left, lw, bodyH, !rightFocused, p.sidebarBG, leftScroll),
+			panel(rightTitle, rightSub, right, rw, bodyH, rightFocused, p.mainBG, rightScroll))
 	}
-	parts := []string{m.header(), m.goalLine(), lipgloss.JoinHorizontal(lipgloss.Top,
-		box(left, lw, bodyH, m.nav.focus != inCode),
-		box(right, m.w-lw, bodyH, m.nav.focus == inCode))}
+	parts := append(topChrome, mainPane)
 	if m.drawerH() > 0 {
 		parts = append(parts, m.drawerView())
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, append(parts, m.status())...)
 }
 
-func (m *Model) header() string {
-	return ansi.Truncate(bold.Render(fmt.Sprintf(" #%d %s ", m.pr.Number, m.pr.Title))+
-		dim.Render(fmt.Sprintf(" @%s · +%d -%d · %d files", m.pr.Author, m.pr.Additions, m.pr.Deletions, m.pr.Files))+m.headerProgress()+m.editTag(), m.w, "…")
+func (m *Model) rightW() int {
+	if m.zoom {
+		return m.w
+	}
+	return m.w - m.leftW()
 }
 
-func (m *Model) goalLine() string {
-	goal := m.pr.Title
+func (m *Model) toggleZoom() tea.Cmd {
+	m.zoom = !m.zoom
+	return nil
+}
+
+func (m *Model) changeLabel(c *analysis.Change, w int) string {
+	marks := riskMark(c.Risk != "", "") + m.threadBadge(c)
+	tag := m.reviewedTag(c.ID)
+	suffix := marks + overBadge(c, w-4-ansi.StringWidth(marks+tag)) + tag
+	sym := ansi.Truncate(c.Symbol, max(1, w-4-ansi.StringWidth(suffix)), "…")
+	if m.reviewed(c.ID) {
+		sym = dim.Render(sym)
+	}
+	return "    " + sym + suffix
+}
+
+func (m *Model) header() string {
+	p := currentPalette
+	tabs := tabBar(m.tab) + " "
+	prog := m.headerProgress()
+	if !m.parsing && m.review != nil {
+		if ov := m.overall(); ov.Total > 0 {
+			prog = "  " + progressBar(ov.Done, ov.Total, 8) + prog
+		}
+	}
+	suffix := dim.Render(fmt.Sprintf(" @%s · +%d -%d · %d files", m.pr.Author, m.pr.Additions, m.pr.Deletions, m.pr.Files)) + prog + m.editTag()
+	prefix := fmt.Sprintf("#%d ", m.pr.Number)
+	if m.isCommit() {
+		prefix = fmt.Sprintf("commit %s ", m.pr.HeadRef)
+	}
+	budget := max(4, m.w-ansi.StringWidth(tabs)-ansi.StringWidth(prefix)-ansi.StringWidth(suffix)-1)
+	title := ansi.Truncate(m.pr.Title, budget, "…")
+	// The PR number is a terminal hyperlink: cmd/ctrl+click opens the PR.
+	return barLine(tabs+bold.Hyperlink(m.prURL()).Render(prefix)+bold.Render(title+" ")+suffix, m.w, p.headerBG)
+}
+
+// prURL is the PR's GitHub page, or "" for a local commit.
+func (m *Model) prURL() string {
+	if m.isCommit() {
+		return ""
+	}
+	return fmt.Sprintf("https://github.com/%s/%s/pull/%d", m.repo.Owner, m.repo.Name, m.pr.Number)
+}
+
+func (m *Model) goalLines() []string {
+	goal := app.DefaultGoal(m.pr.Title, m.pr.Body)
+	badge := ""
 	if m.review != nil && m.review.Goal != "" {
 		goal = m.review.Goal
+		badge = agent.ProviderLabel(m.modelSpec())
+	} else if m.llm.opts.NoLLM {
+		badge = "deterministic (--no-llm)"
 	}
-	return ansi.Truncate(goalTag.Render(" GOAL ")+" "+goal, m.w, "…")
+	var loading string
+	if m.llm.cancel != nil {
+		loading = m.spinFrame() + " " + agent.ProviderLabel(m.modelSpec()) + " analyzing…"
+	}
+	expanded := m.tab == mapTab && m.ov == noOverlay && m.h >= 24
+	return purposeHeroLines(goal, badge, loading, m.prURL(), m.w, expanded)
 }
 
 func (m *Model) status() string {
+	p := currentPalette
 	if s := m.editStatus(); s != "" {
-		return s
-	}
-	if s := m.searchStatus(); s != "" && m.rv.phase != composing {
-		return s
-	}
-	if m.note != "" {
-		return dim.Render(ansi.Truncate(" "+m.note, m.w, "…"))
+		return barLine(s, m.w, p.footerBG)
 	}
 	if s := m.reviewStatus(); s != "" {
-		return s
+		return barLine(s, m.w, p.footerBG)
 	}
 	if s := m.threadStatus(); s != "" {
-		return s
+		return barLine(s, m.w, p.footerBG)
 	}
-	keys := " j/k move · l/enter in · h/esc out · d full diff of Noise · q quit"
-	if m.nav.focus == inCode {
-		keys = fmt.Sprintf(" c comment · v select range · P pending review (%d) · h out", len(m.rv.draft.Comments))
+	if s := m.searchStatus(); s != "" {
+		return barLine(s, m.w, p.footerBG)
 	}
-	if m.parsing {
-		keys += " · parsing symbols…"
+	if m.note != "" {
+		return barLine(dim.Render(" "+m.note), m.w, p.footerBG)
 	}
-	if n := m.runningCount(); n > 0 {
-		keys = fmt.Sprintf(" %d Insights running ·", n) + keys
+	var bar string
+	switch {
+	case m.tab == mapTab:
+		bar = keycap("j/k", "Move") + keycap("enter", "Open") + keycap("n", "Next unreviewed") + keycap("tab", "Diff") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("?", "Help") + keycap("q", "Quit")
+	case m.nav.focus == inCode:
+		bar = keycap("c", "Comment") + keycap("S", "Suggest") + keycap("v", "Range") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("z", "Zoom") + keycap("?", "Help")
+	default:
+		bar = keycap("j/k", "Move") + keycap("l", "In") + keycap("x", "Reviewed") + keycap("n", "Next") + keycap("space", "Insights") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("?", "Help") + keycap("q", "Quit")
 	}
-	if m.llm.status != "" {
-		keys = " " + m.llm.status + " ·" + keys
+	var prefix string
+	if m.rd.only {
+		prefix += " new only ·"
 	}
 	if m.llm.notice != "" {
-		keys = " " + m.llm.notice + " ·" + keys
+		prefix += " " + m.llm.notice + " ·"
 	}
-	if m.rd.only {
-		keys = " new only ·" + keys
+	if m.llm.status != "" {
+		if m.llm.cancel != nil {
+			prefix += " " + m.spinFrame() + " " + m.llm.status + " ·"
+		} else {
+			prefix += " " + m.llm.status + " ·"
+		}
 	}
-	return dim.Render(ansi.Truncate(keys, m.w, "…"))
+	if n := m.runningCount(); n > 0 {
+		prefix += fmt.Sprintf(" %s %d Insights running ·", m.spinFrame(), n)
+	}
+	if m.parsing {
+		prefix += " " + m.spinFrame() + " parsing symbols… ·"
+	}
+	if prefix != "" {
+		bar = dim.Render(prefix+" ") + bar
+	}
+	return barLine(bar, m.w, currentPalette.footerBG)
 }
 
-func (m *Model) themeOverview(t analysis.Theme) []string {
-	out := []string{bold.Render(t.Title)}
-	if t.Why != "" {
-		out = append(out, dim.Render(t.Why))
+func (m *Model) themeOverview(t analysis.Theme, w int) []string {
+	p := currentPalette
+	w = max(20, w)
+	rail := lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render("┃")
+	textW := max(16, w-4)
+	var out []string
+	out = append(out, fillSurface(rail+" "+lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render("THEME")+"  "+bold.Render(t.Title), p.cardBG, w))
+	summary := app.ThemeSummary(m.review, m.nav.theme)
+	for _, l := range strings.Split(ansi.Wrap(summary, textW, ""), "\n") {
+		out = append(out, fillSurface(rail+"  "+bold.Render(l), p.cardBG, w))
 	}
-	out = append(out, "")
+	if t.Why != "" {
+		out = append(out, fillSurface(rail, p.cardBG, w))
+		for _, l := range strings.Split(ansi.Wrap("⚑ "+t.Why, textW, ""), "\n") {
+			out = append(out, fillSurface(rail+"  "+warn.Render(l), p.cardBG, w))
+		}
+	}
+	inLinks, outLinks := app.RelatedThemeLinks(m.review, m.nav.theme)
+	if len(inLinks) > 0 || len(outLinks) > 0 {
+		var rel []string
+		for _, l := range inLinks {
+			rel = append(rel, fmt.Sprintf("← %s (%s)", l.Title, l.Label))
+		}
+		for _, l := range outLinks {
+			rel = append(rel, fmt.Sprintf("→ %s (%s)", l.Title, l.Label))
+		}
+		out = append(out, fillSurface(rail+"  "+lipgloss.NewStyle().Foreground(p.cyanColor).Render(ansi.Truncate(strings.Join(rel, "   "), textW, "…")), p.cardBG, w))
+	}
+	out = append(out, "", dim.Render(strings.Repeat("─", w)))
 	if t.Noise {
 		return append(out, m.noiseFiles(t)...)
 	}
+	out = append(out, lipgloss.NewStyle().Foreground(p.accentColor).Bold(true).Render(fmt.Sprintf("CHANGES (%d)", len(t.ChangeIDs)))+dim.Render("  j/k to read each one"), "")
 	for _, id := range t.ChangeIDs {
 		c := m.review.Changes[id]
-		out = append(out, c.Symbol, "    "+dim.Render(c.File+" · "+c.Kind))
+		add, del := c.Stat()
+		stat := addSty.Render(fmt.Sprintf("+%d", add)) + " " + delSty.Render(fmt.Sprintf("-%d", del))
+		out = append(out, bold.Render(c.Symbol)+"  "+stat+riskMark(c.Risk != "", "")+overBadge(c, w)+m.reviewedTag(c.ID),
+			"    "+dim.Render(c.File+" · "+c.Kind))
+		if c.Role != "" {
+			for _, wl := range strings.Split(ansi.Wrap(c.Role, max(16, w-4), ""), "\n") {
+				out = append(out, "    "+dim.Render(wl))
+			}
+		}
 	}
+	return out
+}
+
+func (m *Model) codeHeader(c *analysis.Change, w int) []string {
+	add, del := c.Stat()
+	stat := "  " + addSty.Render(fmt.Sprintf("+%d", add)) + " " + delSty.Render(fmt.Sprintf("-%d", del))
+	title := bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind) + riskMark(c.Risk != "", c.Risk) + stat + m.reviewedTag(c.ID)
+	var out []string
+	if w >= 20 && ansi.StringWidth(title) > w {
+		out = append(out, strings.Split(ansi.Wrap(title, w, ""), "\n")...)
+	} else {
+		out = append(out, title)
+	}
+	if c.Role != "" {
+		for _, wl := range strings.Split(ansi.Wrap(c.Role, max(16, w), ""), "\n") {
+			out = append(out, dim.Render(wl))
+		}
+	}
+	if rel := m.relatedStrip(c, w); rel != "" {
+		out = append(out, rel)
+	}
+	if sigs := signalBadges(c, true); sigs != "" {
+		out = append(out, sigs)
+	}
+	out = append(out, dim.Render(strings.Repeat("─", max(10, w))))
 	return out
 }
 
@@ -524,7 +804,8 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 	var owner []*github.Thread
 	var drafts, rowOf []int
 	pl := m.place(c)
-	out := []string{bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind) + riskMark(c.Risk != "", c.Risk), signalBadges(c, true)}
+	paneW := panelInnerW(m.rightW())
+	out := m.codeHeader(c, paneW)
 	if c.Noise != "" && !m.full[c.ID] {
 		return codeView{rows: append(out, noiseSummary(c), "", dim.Render("press d for the full diff"))}
 	}
@@ -536,6 +817,9 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 		lo, hi = min(m.rv.anchor, lo), max(m.rv.anchor, hi)
 	}
 	fill := m.context(c)
+	// Gutter is: 1-cell cursor slot + 4 old + 1 space + 4 new + 4 marker = 14 cells.
+	const gutterW = 14
+	codeW := max(16, paneW-gutterW)
 	num := func(n int) string {
 		if n == 0 {
 			return "    "
@@ -549,30 +833,45 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 		}
 		if l.New > 0 {
 			if len(fill[i]) == 0 && prev > 0 && l.New > prev+1 {
-				out = append(out, dim.Render(fmt.Sprintf("          ⋯ %d lines", l.New-prev-1)))
+				label := fmt.Sprintf(" ⋯ %d lines ", l.New-prev-1)
+				ruleW := max(2, (paneW-ansi.StringWidth(label))/2)
+				out = append(out, dim.Render(strings.Repeat("─", ruleW)+label+strings.Repeat("─", max(0, paneW-ruleW-ansi.StringWidth(label)))))
 			}
 			prev = l.New
 		}
 		rowOf = append(rowOf, len(out))
-		// Only rows in the visible window are built; the others are never shown.
-		if len(out) < m.vis[0] || len(out) > m.vis[1] {
-			out = append(out, "")
+		// Only rows in the visible window are built; off-screen lines reserve their wrapped row count cheaply.
+		rc := wrappedRowCount(l.Text, codeW)
+		if len(out)+rc <= m.vis[0] || len(out) > m.vis[1] {
+			for range rc {
+				out = append(out, "")
+			}
 		} else {
 			nums := dim.Render(num(l.Old) + " " + num(l.New))
 			if m.rv.phase == selecting && i >= lo && i <= hi {
 				nums = accent.Render(num(l.Old) + " " + num(l.New)) // inside the visual selection
 			}
 			code := m.highlightLine(c.File, l)
+			wrapped := wrapCodeLine(code, codeW)
+			var marker, lineBG string
 			switch l.Kind {
 			case '+':
-				out = append(out, nums+addSty.Render(" ▌+ ")+code)
+				marker, lineBG = addSty.Render(" ▌+ "), currentPalette.addBG
 			case '-':
-				out = append(out, nums+delSty.Render(" ▌- ")+code)
+				marker, lineBG = delSty.Render(" ▌- "), currentPalette.delBG
 			default:
-				out = append(out, nums+"    "+code)
+				marker = "    "
+			}
+			contGutter := " " + dim.Render("         ") + dim.Render(" ┆  ")
+			for idx, part := range wrapped {
+				if idx == 0 {
+					out = append(out, tintLine(" "+nums+marker+part, lineBG, paneW))
+				} else {
+					out = append(out, tintLine(contGutter+part, lineBG, paneW))
+				}
 			}
 		}
-		out, owner = m.threadRows(out, owner, pl.at[i])
+		out, owner = m.threadRows(out, owner, pl.At[i])
 		rows, ks := m.draftRows(c, i)
 		for len(drafts) < len(out) {
 			drafts = append(drafts, -1)
@@ -582,9 +881,9 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 	for _, f := range fill[len(c.Lines)] {
 		out = append(out, m.ctxRow(c, f, len(out)))
 	}
-	if len(pl.elsewhere) > 0 {
+	if len(pl.Elsewhere) > 0 {
 		out = append(out, "", dim.Render("    elsewhere in "+c.File))
-		out, owner = m.threadRows(out, owner, pl.elsewhere)
+		out, owner = m.threadRows(out, owner, pl.Elsewhere)
 	}
 	return codeView{out, owner, drafts, rowOf}
 }
@@ -611,7 +910,11 @@ func (m *Model) highlight(file, text string) string {
 	s := text
 	if it, err := lx.Tokenise(text); err == nil {
 		var b strings.Builder
-		if formatters.Get("terminal16m").Format(&b, styles.Get("monokai"), it) == nil {
+		st := styles.Get(currentPalette.chromaStyle)
+		if st == nil {
+			st = styles.Get("monokai")
+		}
+		if formatters.Get("terminal16m").Format(&b, st, it) == nil {
 			s = strings.TrimRight(b.String(), "\n")
 		}
 	}
@@ -628,37 +931,6 @@ func cursor(on bool, s string) string {
 
 func wrap(s string, w int) []string {
 	return strings.Split(lipgloss.NewStyle().Width(max(1, w)).Render(s), "\n")
-}
-
-// window keeps the cursor row visible in a pane h rows tall.
-func window(lines []string, cursor, h int) []string {
-	if h < 1 {
-		return nil
-	}
-	if cursor >= h {
-		return lines[cursor-h+1:]
-	}
-	return lines
-}
-
-// box renders lines in a rounded border of exactly w×h cells.
-func box(lines []string, w, h int, focused bool) string {
-	iw, ih := w-2, h-2
-	if iw < 1 || ih < 1 {
-		return ""
-	}
-	out := make([]string, ih)
-	for i := range out {
-		if i < len(lines) {
-			out[i] = ansi.Truncate(lines[i], iw, "…")
-		}
-	}
-	c := lipgloss.Color("238")
-	if focused {
-		c = lipgloss.Color("212")
-	}
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(c).
-		Width(w).Height(h).Render(strings.Join(out, "\n"))
 }
 
 // noiseSummary is the one line a Noise Change shows instead of its diff.
