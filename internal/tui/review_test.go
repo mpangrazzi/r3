@@ -26,8 +26,14 @@ func reviewCalls(h *apptest.Harness) (out []apptest.Call) {
 	return
 }
 
-func draftFile(h *apptest.Harness) string {
-	return filepath.Join(h.Home, "Library", "Application Support", "r3", "drafts", "acme", "widgets", "7.json")
+func draftFile(_ *apptest.Harness) string {
+	return stateFile("drafts", "acme", "widgets", "7.json")
+}
+
+// stateFile is a path under r3's State dir, which apptest points at its own HOME.
+func stateFile(parts ...string) string {
+	cfg, _ := os.UserConfigDir()
+	return filepath.Join(append([]string{cfg, "r3"}, parts...)...)
 }
 
 func stdinJSON(t *testing.T, c apptest.Call) map[string]any {

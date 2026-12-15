@@ -128,7 +128,7 @@ func TestStaleCommitWorktreesArePrunedAtLaunch(t *testing.T) {
 	h := apptest.New(t, widgets)
 	s := h.OpenMap("HEAD", 120, 32)
 	s.Close()
-	wts, err := filepath.Glob(filepath.Join(h.Home, "Library/Caches/r3/worktrees/*/*/commit-*"))
+	wts, err := filepath.Glob(cacheDir(t, "worktrees", "*", "*", "commit-*"))
 	if err != nil || len(wts) != 1 {
 		t.Fatalf("commit review made worktrees %v (%v), want one", wts, err)
 	}

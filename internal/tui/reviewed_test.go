@@ -2,7 +2,6 @@ package tui_test
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -22,8 +21,8 @@ var fourFuncs = apptest.PR{
 	},
 }
 
-func reviewedFile(h *apptest.Harness) string {
-	return filepath.Join(h.Home, "Library", "Application Support", "r3", "reviewed", "acme", "widgets", "7.json")
+func reviewedFile(_ *apptest.Harness) string {
+	return stateFile("reviewed", "acme", "widgets", "7.json")
 }
 
 func TestReviewedMarksSurviveForcePushOnlyForUnchangedChanges(t *testing.T) {
@@ -36,7 +35,7 @@ func TestReviewedMarksSurviveForcePushOnlyForUnchangedChanges(t *testing.T) {
 		"a/a.go": "package p\n\nfunc A() int {\n\treturn 2\n}\n\nfunc B() int {\n\treturn 3\n}\n",
 		"c/c.go": "package p\n\nfunc C() int {\n\treturn 3\n}\n\nfunc D() int {\n\treturn 2\n}\n",
 	})
-	if err := os.RemoveAll(filepath.Join(h.Home, "Library", "Caches", "r3")); err != nil {
+	if err := os.RemoveAll(cacheDir(t)); err != nil {
 		t.Fatal(err)
 	}
 	s2 := h.Open("7", 100, 30)
