@@ -4,28 +4,37 @@ r3 runs on macOS and Linux.
 
 ## Install a release
 
-Install r3 v0.2.0 for your OS and CPU into `~/.local/bin`:
+Install the latest release for your OS and CPU into `~/.local/bin`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mpangrazzi/r3/v0.2.0/install.sh | R3_VERSION=v0.2.0 bash
+curl -fsSL https://raw.githubusercontent.com/mpangrazzi/r3/main/install.sh | bash
 ```
 
-The script checks the download against the release checksums. To install somewhere else, set `R3_INSTALL_DIR`. To get the newest release instead, leave out `R3_VERSION`.
+The script checks the download against the release checksums. It reads two variables:
 
-You can also download a binary from the [v0.2.0 release](https://github.com/mpangrazzi/r3/releases/tag/v0.2.0) yourself:
+- `R3_VERSION` installs a specific release. Use a tag from the [releases page](https://github.com/mpangrazzi/r3/releases), for example `R3_VERSION=v0.2.0`.
+- `R3_INSTALL_DIR` installs somewhere other than `~/.local/bin`.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mpangrazzi/r3/main/install.sh | R3_VERSION=v0.2.0 R3_INSTALL_DIR="$HOME/bin" bash
+```
+
+You can also download a binary from the [latest release](https://github.com/mpangrazzi/r3/releases/latest) yourself. For a specific release, replace `latest/download` in the link with `download/<tag>`, for example `download/v0.2.0`.
 
 | OS | CPU | Binary |
 |---|---|---|
-| macOS | Apple silicon | [`r3_darwin_arm64.tar.gz`](https://github.com/mpangrazzi/r3/releases/download/v0.2.0/r3_darwin_arm64.tar.gz) |
-| macOS | Intel | [`r3_darwin_amd64.tar.gz`](https://github.com/mpangrazzi/r3/releases/download/v0.2.0/r3_darwin_amd64.tar.gz) |
-| Linux | x86-64 | [`r3_linux_amd64.tar.gz`](https://github.com/mpangrazzi/r3/releases/download/v0.2.0/r3_linux_amd64.tar.gz) |
-| Linux | ARM64 | [`r3_linux_arm64.tar.gz`](https://github.com/mpangrazzi/r3/releases/download/v0.2.0/r3_linux_arm64.tar.gz) |
+| macOS | Apple silicon | [`r3_darwin_arm64.tar.gz`](https://github.com/mpangrazzi/r3/releases/latest/download/r3_darwin_arm64.tar.gz) |
+| macOS | Intel | [`r3_darwin_amd64.tar.gz`](https://github.com/mpangrazzi/r3/releases/latest/download/r3_darwin_amd64.tar.gz) |
+| Linux | x86-64 | [`r3_linux_amd64.tar.gz`](https://github.com/mpangrazzi/r3/releases/latest/download/r3_linux_amd64.tar.gz) |
+| Linux | ARM64 | [`r3_linux_arm64.tar.gz`](https://github.com/mpangrazzi/r3/releases/latest/download/r3_linux_arm64.tar.gz) |
 
 To install with Go instead, you need Go 1.26 or later and a C compiler, because the tree-sitter parsers are C code. On macOS, `xcode-select --install` gives you one.
 
 ```sh
-go install github.com/mpangrazzi/r3@v0.2.0
+go install github.com/mpangrazzi/r3@latest
 ```
+
+To install a specific release with Go, replace `@latest` with its tag, for example `@v0.2.0`.
 
 To build from source:
 
