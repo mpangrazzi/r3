@@ -22,6 +22,10 @@ Reviewed marks follow the content of each Change. After a force-push, you reread
 
 [GLOSSARY.md](../GLOSSARY.md) defines each term.
 
+![The PR Map: the Goal, then the Themes with their Changes and what to check](images/pr-map.png)
+
+![A Change: the Themes tree, Signals, and the highlighted diff](images/review.png)
+
 ## Open a review
 
 Run r3 inside a clone of the repository:
@@ -33,7 +37,9 @@ r3 https://github.com/owner/repo/pull/1234
 r3 a1b2c3d         # review a local commit or a commit range, read-only
 ```
 
-In the inbox, `tab` switches to local commits.
+In the inbox, `tab` switches to local commits. Bot PRs carry a `[bot]` tag. The `+N -M` size goes from dim through amber to bold red as the PR grows, so big PRs stand out.
+
+![The inbox for deepset-ai/hayhooks](images/inbox.png)
 
 Flags can go before or after the argument:
 

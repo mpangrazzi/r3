@@ -12,6 +12,8 @@
 
 </div>
 
+![r3 opening a hayhooks PR: the Goal and Themes, then each Change with its diff and Signals](docs/images/demo.gif)
+
 ## Install
 
 ```sh
