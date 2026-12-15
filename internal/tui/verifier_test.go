@@ -11,7 +11,7 @@ import (
 func TestThemeRowTruncatesTheTitleNotTheCounts(t *testing.T) {
 	h := apptest.New(t, sizes)
 	ids := changeIDs(t, h)
-	long := "A very long Theme title that cannot possibly fit in the tree pane at all"
+	long := "A very long Code Area title that cannot possibly fit in the tree pane at all"
 	h.Reply("claude", overviewReply("g", theme(long, "w", ids["Small"], ids["Large"]), theme("Serving", "w", ids["Serve"])))
 	s := h.Open("7", 120, 30)
 	s.Keys("l", "x") // first Change of the first Theme: reviewed

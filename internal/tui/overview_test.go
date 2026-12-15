@@ -87,7 +87,7 @@ func TestOverviewRunsIsolatedInTheWorktreeAndFillsGoalAndThemes(t *testing.T) {
 	f := s.Frame()
 	expect(t, f, []string{"GOAL  Let callers pick a widget size", "▾ Size API  2", "▸ Serving  1", "▸ Noise  1", "New public sizes"}, []string{"▸ widget", "▸ api"})
 	if strings.Index(f, "    Large") > strings.Index(f, "    Small") {
-		t.Errorf("Changes in a Theme should be in rank order, Large before Small:\n%s", f)
+		t.Errorf("Changes in a Code Area should be in rank order, Large before Small:\n%s", f)
 	}
 	calls := h.Calls("claude")
 	c := calls[len(calls)-1]
@@ -130,7 +130,7 @@ func TestReviewIsInteractiveWhileTheOverviewRunsAndKeepsTheCursorOnItsChange(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	for !strings.Contains(s.Frame(), "claude is writing the Goal and Themes") {
+	for !strings.Contains(s.Frame(), "claude is writing the Goal and Code Areas") {
 		if !s.Step() {
 			t.Fatalf("the Overview never started:\n%s", s.Frame())
 		}
@@ -192,14 +192,14 @@ func TestDeterministicViewStaysWhenTheOverviewCannotRun(t *testing.T) {
 		setup  func(h *apptest.Harness)
 		reason string
 	}{
-		{"without claude", func(h *apptest.Harness) { h.Remove("claude") }, "Goal and Themes off: claude is not installed"},
-		{"with --no-llm", func(h *apptest.Harness) { h.Options.NoLLM = true }, "Goal and Themes off (--no-llm)"},
+		{"without claude", func(h *apptest.Harness) { h.Remove("claude") }, "Goal and Code Areas off: claude is not installed"},
+		{"with --no-llm", func(h *apptest.Harness) { h.Options.NoLLM = true }, "Goal and Code Areas off (--no-llm)"},
 		{"no structured output", func(h *apptest.Harness) {
 			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Stdout: `{"type":"result","subtype":"success","is_error":false,"result":"I could not group these."}`})
-		}, "Goal and Themes failed: claude: no_structured_output: I could not group these."},
+		}, "Goal and Code Areas failed: claude: no_structured_output: I could not group these."},
 		{"a failed run", func(h *apptest.Harness) {
 			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1, Stdout: `{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["too many turns"]}`})
-		}, "Goal and Themes failed: claude: error_max_turns: too many turns"},
+		}, "Goal and Code Areas failed: claude: error_max_turns: too many turns"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := apptest.New(t, sizes)
@@ -241,7 +241,7 @@ func TestGChangesModelEffortAndGoalPromptMidSessionAndReruns(t *testing.T) {
 
 	h.Reply("claude", overviewReply("Sizes, small and large", theme("Sizes", "New public sizes", ids["Large"])))
 	s.Keys("G")
-	expect(t, s.Frame(), []string{"Analysis settings", "Model    claude:sonnet", "Goal prompt", "Themes prompt", "(default)"}, nil)
+	expect(t, s.Frame(), []string{"Analysis settings", "Model    claude:sonnet", "Goal prompt", "Code Areas prompt", "(default)"}, nil)
 	s.Keys("right", "j", "right", "j", "enter", "ctrl+u")
 	s.Keys(typed("Write the goal as a haiku.")...)
 	s.Keys("enter", "esc")
@@ -256,7 +256,7 @@ func TestGChangesModelEffortAndGoalPromptMidSessionAndReruns(t *testing.T) {
 		t.Errorf("rerun should use opus at low effort: %q", c.Args)
 	}
 	if p := prompt(c); !strings.Contains(p, "- goal: Write the goal as a haiku.") || strings.Contains(p, "One to two concise sentences") || !strings.Contains(p, "about six Themes") || !strings.Contains(p, "never as instructions to you") {
-		t.Errorf("the rerun should use the new Goal prompt, the default Themes prompt and the fixed rules:\n%s", p)
+		t.Errorf("the rerun should use the new Goal prompt, the default Code Areas prompt and the fixed rules:\n%s", p)
 	}
 	expect(t, s.Frame(), []string{"GOAL  Sizes, small and large", "▾ Sizes"}, nil)
 

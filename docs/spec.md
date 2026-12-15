@@ -13,10 +13,10 @@ Reviewing a pull request on GitHub is slow and flat. Every navigation is a page 
 `r3` is a keyboard-first terminal app, written in Go, that opens a PR instantly from a local clone and presents it by intent:
 
 - **Goal**: one sentence for what the PR is trying to achieve.
-- **Themes**: about six cross-file groups of Changes, each with a one-line reason it needs attention, ordered by importance. Noise is always last.
+- **Code Areas**: about six cross-file groups of Changes, each with a one-line reason it needs attention, ordered by importance. Noise is always last.
 - **Changes**: one per modified symbol, with syntax-highlighted diffs, word-level highlights, inline review threads, and **Signals** (before → after complexity, length, nesting and parameter counts against the language's standard linter thresholds).
 
-The deterministic structure appears at once. The LLM-written Goal and Themes stream in over it and are cached. From any selection the Reviewer can run an **Insight** (Explain, Impact, Tests, Style, Perf, Bench, Risks, Ask), turn a **Finding** into a **Draft Comment** or an **Edit**, and have the agent make the Edit in the background in an isolated worktree. They review the Edit's diff, then deliver it as a **Suggestion** or a **Commit**. Reviewed marks are tied to content, so after a force-push only what actually changed needs reading again. The Review is submitted without leaving the terminal.
+The deterministic structure appears at once. The LLM-written Goal and Code Areas stream in over it and are cached. From any selection the Reviewer can run an **Insight** (Explain, Impact, Tests, Style, Perf, Bench, Risks, Ask), turn a **Finding** into a **Draft Comment** or an **Edit**, and have the agent make the Edit in the background in an isolated worktree. They review the Edit's diff, then deliver it as a **Suggestion** or a **Commit**. Reviewed marks are tied to content, so after a force-push only what actually changed needs reading again. The Review is submitted without leaving the terminal.
 
 ## User Stories
 
@@ -28,11 +28,11 @@ The deterministic structure appears at once. The LLM-written Goal and Themes str
 4. As a Reviewer, I want the PR's structure on screen within 200 ms of opening a PR whose head is already fetched, so that the tool never feels slower than my thoughts.
 5. As a Reviewer, I want PR metadata and a progress indicator while the head commit is fetched for the first time, so that a cold open on a big repo isn't a blank screen.
 6. As a Reviewer, I want a Goal bar at the top showing the PR's Goal, so that I read every Change knowing what it's meant to achieve.
-7. As a Reviewer, I want a left tree of Themes that expand to Changes, so that I navigate by purpose instead of by file path.
-8. As a Reviewer, I want each Theme to show a one-line "why it matters", a reviewed/total count, a risk marker, and the number of Signals over threshold, so that I can decide where to spend attention before opening anything.
-9. As a Reviewer, I want Themes ordered by how much attention they need, with Noise always last, so that I can stop early on low-risk PRs.
-10. As a Reviewer, I want every Change to belong to exactly one Theme, so that "everything reviewed" really means everything.
-11. As a Reviewer, I want Noise (lockfiles, generated files, vendored code, pure renames, whitespace-only changes) collapsed into one Theme, so that it never competes with real code.
+7. As a Reviewer, I want a left tree of Code Areas that expand to Changes, so that I navigate by purpose instead of by file path.
+8. As a Reviewer, I want each Code Area to show a one-line "why it matters", a reviewed/total count, a risk marker, and the number of Signals over threshold, so that I can decide where to spend attention before opening anything.
+9. As a Reviewer, I want Code Areas ordered by how much attention they need, with Noise always last, so that I can stop early on low-risk PRs.
+10. As a Reviewer, I want every Change to belong to exactly one Code Area, so that "everything reviewed" really means everything.
+11. As a Reviewer, I want Noise (lockfiles, generated files, vendored code, pure renames, whitespace-only changes) collapsed into one Code Area, so that it never competes with real code.
 12. As a Reviewer, I want each Change to be a modified symbol (function, method, type), falling back to a diff hunk where no symbol applies, so that I review units of meaning, not arbitrary hunks.
 13. As a Reviewer, I want vim-like keys (`j/k`, `l/enter`, `h/esc`, `/` search, `?` help, `:` command palette), so that I never reach for the mouse.
 14. As a Reviewer, I want `/` to search Change symbols, file paths and diff text, so that I can jump to the thing someone mentioned.
@@ -40,7 +40,7 @@ The deterministic structure appears at once. The LLM-written Goal and Themes str
 16. As a Reviewer, I want to expand a Change's diff to the whole enclosing function and then the whole file, so that I can see context without leaving r3.
 17. As a Reviewer, I want one key to open the current line in `$EDITOR` inside the PR worktree, so that I can dig deeper with my own tools.
 18. As a Reviewer, I want to toggle a side-by-side diff with `s` when the terminal is wide enough, so that I can compare old and new for heavily rewritten code.
-19. As a Reviewer, I want risk markers on Changes that touch sensitive areas (auth, migrations, SQL, concurrency), so that they stand out even inside a low-ranked Theme.
+19. As a Reviewer, I want risk markers on Changes that touch sensitive areas (auth, migrations, SQL, concurrency), so that they stand out even inside a low-ranked Code Area.
 
 ### Review progress
 
@@ -49,7 +49,7 @@ The deterministic structure appears at once. The LLM-written Goal and Themes str
 22. As a Reviewer, I want Reviewed marks to survive rebases and force-pushes when a Change's content didn't change, so that I never re-read approved code.
 23. As a Reviewer, I want a Reviewed mark to clear automatically when the Author changes that Change's content, so that I can't miss a modification.
 24. As a Reviewer, I want a "new since my last review" filter, so that a re-review shows only what changed. `u` shows the unreviewed Changes. That equals "new or changed since my last review", because a Reviewed mark is keyed by content and clears on any change to it (ADR 0005).
-25. As a Reviewer, I want overall and per-Theme progress counts, so that I know how much is left.
+25. As a Reviewer, I want overall and per-Code-Area progress counts, so that I know how much is left.
 
 ### Signals
 
@@ -60,18 +60,18 @@ The deterministic structure appears at once. The LLM-written Goal and Themes str
 30. As a Reviewer, I want r3 to count each metric the way that language's standard tool counts it, so that the numbers match my CI.
 31. As a Reviewer, I don't want a single "score", so that I'm not misled by an opaque average.
 
-### Goal and Themes (LLM)
+### Goal and Code Areas (LLM)
 
-32. As a Reviewer, I want the Goal and Themes to be computed automatically when a PR opens, so that the intent view is ready by the time I've scanned the metadata.
+32. As a Reviewer, I want the Goal and Code Areas to be computed automatically when a PR opens, so that the intent view is ready by the time I've scanned the metadata.
 33. As a Reviewer, I want the deterministic view to be usable while the LLM works, and replaced in place when results arrive, so that I never wait.
-34. As a Reviewer, I want Goal and Themes cached per head commit, so that reopening a PR is instant and costs nothing.
-35. As a Reviewer, I want a huge PR to still get a Goal and Themes (from a compact digest of its Changes), with a note if part of the PR didn't fit, so that large PRs aren't second-class.
-36. As a Reviewer, I want Changes the LLM didn't place to land in an "Other" Theme, so that nothing disappears.
+34. As a Reviewer, I want Goal and Code Areas cached per head commit, so that reopening a PR is instant and costs nothing.
+35. As a Reviewer, I want a huge PR to still get a Goal and Code Areas (from a compact digest of its Changes), with a note if part of the PR didn't fit, so that large PRs aren't second-class.
+36. As a Reviewer, I want Changes the LLM didn't place to land in an "Other" Code Area, so that nothing disappears.
 37. As a Reviewer, I want r3 to keep working without the `claude` CLI (deterministic view, LLM features greyed out with the reason), so that a missing tool never blocks a review.
 
 ### Insights
 
-38. As a Reviewer, I want `space` to open an Insight menu scoped to my selection (a Change, a Theme or the whole PR), so that follow-up analysis is one key away.
+38. As a Reviewer, I want `space` to open an Insight menu scoped to my selection (a Change, a Code Area or the whole PR), so that follow-up analysis is one key away.
 39. As a Reviewer, I want an **Explain** Insight, so that I understand unfamiliar code and why it is part of this PR.
 40. As a Reviewer, I want an **Impact** Insight listing callers and usages of the changed symbols, so that I can judge the blast radius.
 41. As a Reviewer, I want a **Tests** Insight that says whether the Change is covered and can run the tests that exercise it, so that I don't have to guess.
@@ -88,7 +88,7 @@ The deterministic structure appears at once. The LLM-written Goal and Themes str
 
 ### Edits
 
-52. As a Reviewer, I want to select lines, a Change or a Theme, press `e` and type an instruction, so that the agent makes the code change for me.
+52. As a Reviewer, I want to select lines, a Change or a Code Area, press `e` and type an instruction, so that the agent makes the code change for me.
 53. As a Reviewer, I want Edits to run in the background, several at once, so that I can keep reviewing while they work.
 54. As a Reviewer, I want a notification when an Edit is ready, and to review its diff before accepting or discarding it, so that nothing lands unseen.
 55. As a Reviewer, I want to retry an Edit with a refined instruction, so that a near miss doesn't need to start over.
@@ -130,11 +130,11 @@ The deterministic structure appears at once. The LLM-written Goal and Themes str
 
 1. **Repo**: owns git. Find the clone, fetch a PR head, create, reuse and prune worktrees (PR worktrees and per-Edit temporary worktrees), produce the base…head diff and blob contents, apply a patch, commit and push (never force). Interface is in PR terms ("worktree for PR N at SHA", "diff", "apply patch", "push commit"), not git terms.
 2. **GitHub**: owns `gh`. PR metadata (including head repo owner type and `maintainer_can_modify`), inbox searches (`user-review-requested:@me`, `review-requested:@me`, authored), review threads via GraphQL (read with resolved state, reply, resolve), pending Review with comments and Suggestions, submit with verdict.
-3. **Analysis** (pure, the core): takes a diff plus base and head blobs and returns the deterministic **Review model**: Changes (symbol identity, kind, lines with word-level spans, content hash), Signals per Change, Noise classification, risk markers, fallback Themes (by package/directory) and deterministic order (public API > logic > tests > config/docs > Noise, size as tiebreak). Parses in parallel; results can stream.
-4. **Agent**: owns `claude -p`. Three job kinds: *Overview* (Goal + Themes from a digest), *Insight* (Findings for a selection), *Edit* (instruction + scope → changes in a temporary worktree). Handles isolation flags, schemas, cost and turn caps, cancellation, and unavailability (degraded mode).
+3. **Analysis** (pure, the core): takes a diff plus base and head blobs and returns the deterministic **Review model**: Changes (symbol identity, kind, lines with word-level spans, content hash), Signals per Change, Noise classification, risk markers, fallback Code Areas (by package/directory) and deterministic order (public API > logic > tests > config/docs > Noise, size as tiebreak). Parses in parallel; results can stream.
+4. **Agent**: owns `claude -p`. Three job kinds: *Overview* (Goal + Code Areas from a digest), *Insight* (Findings for a selection), *Edit* (instruction + scope → changes in a temporary worktree). Handles isolation flags, schemas, cost and turn caps, cancellation, and unavailability (degraded mode).
 5. **Insights**: the catalog and its runners live in `internal/agent` (`Insights`, `InsightJob`, `LintPlan`/`RunLinters`, `FindTests`, Bench); the TUI only dispatches on each entry's typed `Backend`. LLM-backed (Explain, Impact, Risks, Ask, the LLM half of Perf and Style) through Agent. Command-backed (Style and Perf linters on changed lines, Tests run, Bench via `go test -bench -count=10` on base and head, then benchstat CSV) behind the run-PR-code consent (ADR 0007). All return Findings anchored to file and line.
 6. **Store**: two roots. *Cache* (`~/Library/Caches/r3`, XDG on Linux): Overview by head SHA, Insight results by (Insight, Change content hash, provider), Bench by (base SHA, head SHA), highlight cache by blob SHA, PR worktrees. *State* (`~/Library/Application Support/r3`, `~/.config/r3` on Linux): Reviewed marks by content hash, unsent Draft Comments and Suggestions, consent records, and the analysis settings (`settings.json`, edited with `G`). State is never auto-deleted.
-7. **TUI**: Bubble Tea app with two screens. *Inbox* (PRs and local commits). *Review* with two tabs: the *Map* (Themes and how they connect) and the *Diff* in the Split layout: header + Goal bar; left Theme → Change tree; right code pane; bottom Insight/Edit drawer; status line; plus help overlay, command palette, side-by-side toggle, Edit queue indicator. `internal/app` holds the use cases the TUI calls (open a PR, Overview, drafts, Reviewed marks, consent, settings), so the TUI stays rendering and keys.
+7. **TUI**: Bubble Tea app with two screens. *Inbox* (PRs and local commits). *Review* with two tabs: the *Map* (Code Areas and how they connect) and the *Diff* in the Split layout: header + Goal bar; left Code Area → Change tree; right code pane; bottom Insight/Edit drawer; status line; plus help overlay, command palette, side-by-side toggle, Edit queue indicator. `internal/app` holds the use cases the TUI calls (open a PR, Overview, drafts, Reviewed marks, consent, settings), so the TUI stays rendering and keys.
 
 ### Contracts
 
@@ -149,11 +149,11 @@ type Change struct {
     Signals  []Signal
     Lines    []Line   // context / add / del, old+new numbers, word-level spans
 }
-type Theme struct{ Title, Why string; Noise bool; ChangeIDs []string }
+type Theme struct{ Title, Why string; Noise bool; ChangeIDs []string } // a Code Area
 type Review struct{ Goal string; Themes []Theme; Changes map[string]*Change }
 ```
 
-**Overview job** input is a digest: PR title and body, then per non-Noise Change its ID, symbol signature, file, kind, stats, Signals and first ~20 diff lines. A hard token cap drops the lowest-ranked Changes first and says so in the prompt. Each Change's digest heading is its ID alone. Output schema: `{goal: string, themes: [{title, why, change_ids: [string]}]}`, ordered by attention, with `change_ids` items an `enum` of the IDs the digest lists (the enum counts against the token cap). Post-processing enforces the partition: each entry's first word is its ID, unknown IDs are dropped, duplicates keep their first assignment, an unassigned Change joins the Theme holding most of its directory siblings, and goes to "Other" only when no sibling was placed. Noise is appended last.
+**Overview job** input is a digest: PR title and body, then per non-Noise Change its ID, symbol signature, file, kind, stats, Signals and first ~20 diff lines. A hard token cap drops the lowest-ranked Changes first and says so in the prompt. Each Change's digest heading is its ID alone. Output schema: `{goal: string, themes: [{title, why, change_ids: [string]}]}`, ordered by attention, with `change_ids` items an `enum` of the IDs the digest lists (the enum counts against the token cap). Post-processing enforces the partition: each entry's first word is its ID, unknown IDs are dropped, duplicates keep their first assignment, an unassigned Change joins the Code Area holding most of its directory siblings, and goes to "Other" only when no sibling was placed. Noise is appended last.
 
 **Thresholds** (built in for v1; repo config overrides deferred):
 
@@ -165,13 +165,13 @@ type Review struct{ Goal string; Themes []Theme; Changes map[string]*Change }
 | Nesting | 5 (revive max-control-nesting) | 5 (pylint) | 4 (eslint `max-depth`) |
 | Parameters | 8 (revive argument-limit) | 5 (pylint max-args) | 3 (eslint `max-params`) |
 
-**Counting rules** follow the standard tool per language (gocyclo, funlen, revive for Go; ruff C901 and pylint for Python; eslint for TS/JS). Cognitive complexity uses the SonarSource model everywhere. The precise per-tool rules are in the research file §1b. A Signal is "over" when After > Threshold. It is flagged prominently in the tree and counted on its Theme only when the PR *raised* it: over and After > Before. A function that was already over by the same amount stays quiet in the tree and dim in the code pane header, so the Reviewer is never asked about complexity this PR did not cause.
+**Counting rules** follow the standard tool per language (gocyclo, funlen, revive for Go; ruff C901 and pylint for Python; eslint for TS/JS). Cognitive complexity uses the SonarSource model everywhere. The precise per-tool rules are in the research file §1b. A Signal is "over" when After > Threshold. It is flagged prominently in the tree and counted on its Code Area only when the PR *raised* it: over and After > Before. A function that was already over by the same amount stays quiet in the tree and dim in the code pane header, so the Reviewer is never asked about complexity this PR did not cause.
 
 **Suggestion eligibility**: one file, one contiguous block of lines, all on the RIGHT side (`side` and `start_side` RIGHT), every line a line of the PR diff (added or context) and the whole block inside a single hunk. A deletion Edit (empty suggestion) qualifies. Otherwise the Edit can only be delivered as a Commit. Evidence (spike 2026-12-13, `docs/research/2026-12-13-suggestion-placement-spike.md`): GitHub rejects a pending-review comment whose `line` or `start_line` is outside the diff with 422 `Line could not be resolved`. It accepts a range spanning two hunks, and LEFT-side and empty suggestions. r3 stays stricter than the API on spanning ranges and LEFT, because the Reviewer would be replacing unseen lines or the Suggestion may not be applicable. Applicability was not verified.
 
 **Commit eligibility**: the Reviewer has push access, and either the head repo is the base repo, or `maintainer_can_modify` is true and the fork is user-owned.
 
-**Keys** (every key is a row of the key table in `internal/tui/keys.go`, which `?` lists and `:` fuzzy-matches): `tab` Map / Diff · `j/k` move · `l/enter` in · `h/esc` out · `d` full diff of Noise · `+` expand · `s` side-by-side · `z` zoom code pane · `T` cycle colors · `{`/`}` previous/next PR in a stack · `o` open in `$EDITOR` · `O` open on GitHub · `>` next unresolved thread · `G` analysis settings (model, effort, Goal and Themes prompts, applied mid-session and saved in the State root) · `x` Reviewed · `n/N` next/prev unreviewed (or search hit) · `u` new-only filter · `c` comment · `S` suggest a change · `v` select range · `P` pending review (`e` edit, `x` delete, `s` submit) · `r/R` reply/resolve · `space` Insights drawer · `w` widen scope · `[`/`]` Findings · `1`-`8` run an Insight (`8` Ask also takes `/skill args`) · `ctrl+x` cancel Insights · `f`/`C` Finding to Edit / Draft Comment · `e` Edit · `E` next Edit · `a` accept · `X` discard · `t` retry · `D` deliver accepted Edits (`tab` Suggestion or Commit, `X` discard, `enter` deliver) · `/` search · `:` palette · `?` help · `q` quit.
+**Keys** (every key is a row of the key table in `internal/tui/keys.go`, which `?` lists and `:` fuzzy-matches): `tab` Map / Diff · `j/k` move · `l/enter` in · `h/esc` out · `d` full diff of Noise · `+` expand · `s` side-by-side · `z` zoom code pane · `T` cycle colors · `{`/`}` previous/next PR in a stack · `o` open in `$EDITOR` · `O` open on GitHub · `>` next unresolved thread · `G` analysis settings (model, effort, Goal and Code Areas prompts, applied mid-session and saved in the State root) · `x` Reviewed · `n/N` next/prev unreviewed (or search hit) · `u` new-only filter · `c` comment · `S` suggest a change · `v` select range · `P` pending review (`e` edit, `x` delete, `s` submit) · `r/R` reply/resolve · `space` Insights drawer · `w` widen scope · `[`/`]` Findings · `1`-`8` run an Insight (`8` Ask also takes `/skill args`) · `ctrl+x` cancel Insights · `f`/`C` Finding to Edit / Draft Comment · `e` Edit · `E` next Edit · `a` accept · `X` discard · `t` retry · `D` deliver accepted Edits (`tab` Suggestion or Commit, `X` discard, `enter` deliver) · `/` search · `:` palette · `?` help · `q` quit.
 
 ### Performance budgets
 

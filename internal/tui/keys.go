@@ -37,7 +37,7 @@ type keyDef struct {
 
 var keyTable = sync.OnceValue(func() []keyDef {
 	return append([]keyDef{
-		{"tab", "switch tab", "switch between the Map (Themes and how they connect) and the Diff", nil},
+		{"tab", "switch tab", "switch between the Map (Code Areas and how they connect) and the Diff", nil},
 		{"j/k", "move", "move down / up", nil},
 		{"l/enter", "in", "go in", nil},
 		{"h/esc", "out", "go out", nil},
@@ -53,7 +53,7 @@ var keyTable = sync.OnceValue(func() []keyDef {
 		{"}", "next stack PR", "open the child (up-stack) PR in a stacked PR chain", (*Model).nextStackPR},
 		{"O", "open on GitHub", "open the PR in the browser, for CI logs and the conversation", (*Model).openBrowser},
 		{">", "next thread", "jump to the next unresolved review thread", (*Model).nextThread},
-		{"G", "analysis settings", "model, effort and the prompts that write the Goal and Themes; saved for every PR, applied at once", (*Model).openSettings},
+		{"G", "analysis settings", "model, effort and the prompts that write the Goal and Code Areas; saved for every PR, applied at once", (*Model).openSettings},
 		{"o", "open in editor", "open the current line in $EDITOR in the PR worktree", (*Model).openEditor},
 		{"x", "mark reviewed", "toggle the Reviewed mark of the Change (delete a Draft Comment in the pending review)", (*Model).toggleReviewed},
 		{"c", "comment", "in code: add or edit a Draft Comment on the line or selected range", nil},
@@ -406,3 +406,6 @@ func (m *Model) searchStatus() string {
 	}
 	return ""
 }
+
+// Note is a line for the status bar, sent from outside the program.
+func Note(s string) tea.Msg { return noteMsg(s) }

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"image/color"
 	"strings"
 
@@ -77,6 +78,7 @@ var (
 	progressEmptySty  lipgloss.Style
 	tabActiveSty      lipgloss.Style
 	tabIdleSty        lipgloss.Style
+	mainBGColor       color.Color
 	scrollTrackStr    string
 	scrollThumbStr    string
 	activePillStr     string
@@ -100,7 +102,7 @@ func textualDarkPalette() palette {
 		activeBG:      "\x1b[48;2;39;49;75m",
 		addBG:         "\x1b[48;2;22;58;36m",
 		delBG:         "\x1b[48;2;68;24;30m",
-		addWordBG:     "\x1b[48;5;28m",
+		addWordBG:     "\x1b[48;5;22m",
 		delWordBG:     "\x1b[48;5;88m",
 		searchBG:      "\x1b[48;2;130;98;18m",
 		borderMuted:   lipgloss.Color("#2b344d"),
@@ -138,7 +140,7 @@ func tokyoNightPalette() palette {
 		activeBG:      "\x1b[48;2;41;46;66m",
 		addBG:         "\x1b[48;2;26;58;42m",
 		delBG:         "\x1b[48;2;66;28;38m",
-		addWordBG:     "\x1b[48;5;28m",
+		addWordBG:     "\x1b[48;5;22m",
 		delWordBG:     "\x1b[48;5;88m",
 		searchBG:      "\x1b[48;2;120;90;24m",
 		borderMuted:   lipgloss.Color("#3b4261"),
@@ -151,7 +153,7 @@ func tokyoNightPalette() palette {
 		keycapBG:      lipgloss.Color("#292e42"),
 		keycapFG:      lipgloss.Color("#7dcfff"),
 		textPrimary:   lipgloss.Color("#c0caf5"),
-		textMuted:     lipgloss.Color("#565f89"),
+		textMuted:     lipgloss.Color("#7c84ad"),
 		accentColor:   lipgloss.Color("#bb9af7"),
 		cyanColor:     lipgloss.Color("#7dcfff"),
 		addColor:      lipgloss.Color("#9ece6a"),
@@ -176,7 +178,7 @@ func catppuccinPalette() palette {
 		activeBG:      "\x1b[48;2;69;71;90m",
 		addBG:         "\x1b[48;2;30;62;45m",
 		delBG:         "\x1b[48;2;74;32;44m",
-		addWordBG:     "\x1b[48;5;28m",
+		addWordBG:     "\x1b[48;5;22m",
 		delWordBG:     "\x1b[48;5;88m",
 		searchBG:      "\x1b[48;2;130;100;28m",
 		borderMuted:   lipgloss.Color("#45475a"),
@@ -189,7 +191,7 @@ func catppuccinPalette() palette {
 		keycapBG:      lipgloss.Color("#313244"),
 		keycapFG:      lipgloss.Color("#89dceb"),
 		textPrimary:   lipgloss.Color("#cdd6f4"),
-		textMuted:     lipgloss.Color("#7f849c"),
+		textMuted:     lipgloss.Color("#9399b2"),
 		accentColor:   lipgloss.Color("#cba6f7"),
 		cyanColor:     lipgloss.Color("#89dceb"),
 		addColor:      lipgloss.Color("#a6e3a1"),
@@ -214,7 +216,7 @@ func gruvboxPalette() palette {
 		activeBG:      "\x1b[48;2;80;73;69m",
 		addBG:         "\x1b[48;2;45;64;36m",
 		delBG:         "\x1b[48;2;80;32;28m",
-		addWordBG:     "\x1b[48;5;28m",
+		addWordBG:     "\x1b[48;5;22m",
 		delWordBG:     "\x1b[48;5;88m",
 		searchBG:      "\x1b[48;2;140;100;20m",
 		borderMuted:   lipgloss.Color("#504945"),
@@ -225,9 +227,9 @@ func gruvboxPalette() palette {
 		tabActiveFG:   lipgloss.Color("#1d2021"),
 		tabIdleFG:     lipgloss.Color("#a89984"),
 		keycapBG:      lipgloss.Color("#3c3836"),
-		keycapFG:      lipgloss.Color("#83a598"),
+		keycapFG:      lipgloss.Color("#8ec07c"),
 		textPrimary:   lipgloss.Color("#ebdbb2"),
-		textMuted:     lipgloss.Color("#928374"),
+		textMuted:     lipgloss.Color("#a89984"),
 		accentColor:   lipgloss.Color("#fe8019"),
 		cyanColor:     lipgloss.Color("#8ec07c"),
 		addColor:      lipgloss.Color("#b8bb26"),
@@ -248,7 +250,7 @@ func githubLightPalette() palette {
 		mainBG:        "\x1b[48;2;255;255;255m",
 		cardBG:        "\x1b[48;2;243;246;251m",
 		headerBGS:     "\x1b[48;2;226;232;240m",
-		footerBGS:     "\x1b[48;2;232;237;245m",
+		footerBGS:     "\x1b[48;2;241;245;249m",
 		activeBG:      "\x1b[48;2;220;230;251m",
 		addBG:         "\x1b[48;2;218;251;225m",
 		delBG:         "\x1b[48;2;255;235;233m",
@@ -258,16 +260,16 @@ func githubLightPalette() palette {
 		borderMuted:   lipgloss.Color("#cbd5e1"),
 		borderFocused: lipgloss.Color("#4f46e5"),
 		headerBG:      lipgloss.Color("#e2e8f0"),
-		footerBG:      lipgloss.Color("#e8edf5"),
+		footerBG:      lipgloss.Color("#f1f5f9"),
 		tabActiveBG:   lipgloss.Color("#4f46e5"),
 		tabActiveFG:   lipgloss.Color("#ffffff"),
 		tabIdleFG:     lipgloss.Color("#475569"),
 		keycapBG:      lipgloss.Color("#cbd5e1"),
 		keycapFG:      lipgloss.Color("#1e293b"),
 		textPrimary:   lipgloss.Color("#0f172a"),
-		textMuted:     lipgloss.Color("#64748b"),
+		textMuted:     lipgloss.Color("#5f6f84"),
 		accentColor:   lipgloss.Color("#4f46e5"),
-		cyanColor:     lipgloss.Color("#0891b2"),
+		cyanColor:     lipgloss.Color("#0e7490"),
 		addColor:      lipgloss.Color("#15803d"),
 		delColor:      lipgloss.Color("#b91c1c"),
 		warnColor:     lipgloss.Color("#b45309"),
@@ -276,13 +278,20 @@ func githubLightPalette() palette {
 	}
 }
 
+// sgrColor reads the color of a 24-bit SGR background sequence such as
+// mainBG, or nil if it is not one.
+func sgrColor(sgr string) color.Color {
+	var r, g, b uint8
+	if _, err := fmt.Sscanf(sgr, "\x1b[48;2;%d;%d;%dm", &r, &g, &b); err != nil {
+		return nil
+	}
+	return color.RGBA{r, g, b, 255}
+}
+
 func applyPalette(p palette) {
 	currentPalette = p
-	if p.dark {
-		dim = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
-	} else {
-		dim = lipgloss.NewStyle().Foreground(p.textMuted)
-	}
+	mainBGColor = sgrColor(p.mainBG)
+	dim = lipgloss.NewStyle().Foreground(p.textMuted)
 	accent = lipgloss.NewStyle().Foreground(p.accentColor).Bold(true)
 	addSty = lipgloss.NewStyle().Foreground(p.addColor)
 	delSty = lipgloss.NewStyle().Foreground(p.delColor)

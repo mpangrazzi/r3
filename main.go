@@ -6,9 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
+	"slices"
+	"strconv"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/mpangrazzi/r3/internal/github"
 	"github.com/mpangrazzi/r3/internal/tui"
 )
 
@@ -55,9 +60,56 @@ func run() int {
 		return 1
 	}
 	defer m.Close()
-	if _, err := tea.NewProgram(m).Run(); err != nil {
+	p := tea.NewProgram(m)
+	update := make(chan string, 1)
+	go checkUpdate(p, update)
+	if _, err := p.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "r3:", err)
 		return 1
 	}
+	select {
+	case note := <-update:
+		fmt.Fprintln(os.Stderr, note)
+	default:
+	}
 	return 0
+}
+
+func checkUpdate(p *tea.Program, update chan<- string) {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok || os.Getenv("R3_NO_UPDATE_CHECK") != "" {
+		return
+	}
+	if _, ok := release(bi.Main.Version); !ok {
+		return
+	}
+	latest, err := github.LatestRelease()
+	if err != nil || !newer(latest, bi.Main.Version) {
+		return
+	}
+	note := fmt.Sprintf("r3 %s is out (you have %s)", latest, bi.Main.Version)
+	update <- note + "; to update:\n  curl -fsSL https://mpangrazzi.github.io/r3/install.sh | bash"
+	p.Send(tui.Note(note))
+}
+
+// release parses a plain vMAJOR.MINOR.PATCH; devel and pseudo-versions are not.
+func release(v string) ([]int, bool) {
+	parts := strings.Split(strings.TrimPrefix(v, "v"), ".")
+	if !strings.HasPrefix(v, "v") || len(parts) != 3 {
+		return nil, false
+	}
+	n := make([]int, 3)
+	for i, s := range parts {
+		var err error
+		if n[i], err = strconv.Atoi(s); err != nil {
+			return nil, false
+		}
+	}
+	return n, true
+}
+
+func newer(latest, current string) bool {
+	l, okL := release(latest)
+	c, okC := release(current)
+	return okL && okC && slices.Compare(l, c) > 0
 }

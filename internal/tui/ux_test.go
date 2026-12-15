@@ -94,7 +94,7 @@ func TestDesignSystemConsistencyColorThemesAndPurposeHero(t *testing.T) {
 
 	// The Diff's tree is titled with the glossary term, and T cycles the color palette.
 	s.Keys("tab")
-	expect(t, s.Frame(), []string{"Themes"}, []string{"Code Area"})
+	expect(t, s.Frame(), []string{"Code Areas"}, []string{"Themes"})
 	s.Keys("T")
 	fr2 := s.Frame()
 	checkSize(t, "theme-switched", fr2, 120, 32)

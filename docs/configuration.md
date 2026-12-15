@@ -10,10 +10,11 @@ r3 has no config file. It reads flags, environment variables, and the settings y
 | `R3_MODEL` | Default for `--model` |
 | `R3_BASE_URL` | Endpoint for HTTP providers. Required for `openai-compat`. |
 | `R3_API_KEY` | API key for any HTTP provider. Wins over the provider's own variable. |
+| `R3_NO_UPDATE_CHECK` | Set to any value to skip the update check. |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY` | Keys for those providers. `ollama` needs none. |
 | `EDITOR` | Editor that `o` opens |
 
-`G` edits the model, the effort, and the prompts that write the Goal and the Themes. Changes apply at once and are saved for every PR. A flag or an environment variable wins over the saved model.
+`G` edits the model, the effort, and the prompts that write the Goal and the Code Areas. Changes apply at once and are saved for every PR. A flag or an environment variable wins over the saved model.
 
 ## LLM providers
 
@@ -24,9 +25,9 @@ Two other agent CLIs can do the same work with your own login ([ADR 0009](adr/00
 - `codex` reads the worktree inside codex's read-only sandbox, so it runs every Insight. It makes Edits in the workspace-write sandbox, which allows writes only in the worktree and turns the network off.
 - `agy` sees only the prompt, like an HTTP provider. All its shell commands are denied.
 
-An HTTP provider can write the Goal, the Themes, and most Insights ([ADR 0008](adr/0008-http-providers-for-analysis-only.md)). It sees only the prompt and can't read the repository.
+An HTTP provider can write the Goal, the Code Areas, and most Insights ([ADR 0008](adr/0008-http-providers-for-analysis-only.md)). It sees only the prompt and can't read the repository.
 
-| Provider | Goal, Themes, most Insights | Impact and Style (they read the repository) | Edits | `--effort` |
+| Provider | Goal, Code Areas, most Insights | Impact and Style (they read the repository) | Edits | `--effort` |
 |---|---|---|---|---|
 | `claude` | yes | yes | yes | yes |
 | `codex` | yes | yes | yes | yes, `max` runs as `xhigh` |
@@ -48,5 +49,5 @@ R3_BASE_URL=http://localhost:8000/v1/chat/completions r3 --provider openai-compa
 
 | Directory | Contents |
 |---|---|
-| Cache: `~/Library/Caches/r3` on macOS, `$XDG_CACHE_HOME/r3` or `~/.cache/r3` on Linux | PR worktrees, Goals and Themes, Insight and Bench results. You can delete it at any time. r3 removes worktrees of merged or closed PRs. |
+| Cache: `~/Library/Caches/r3` on macOS, `$XDG_CACHE_HOME/r3` or `~/.cache/r3` on Linux | PR worktrees, Goals and Code Areas, Insight and Bench results. You can delete it at any time. r3 removes worktrees of merged or closed PRs. |
 | State: `~/Library/Application Support/r3` on macOS, `$XDG_CONFIG_HOME/r3` or `~/.config/r3` on Linux | Reviewed marks, unsent Draft Comments and suggestions, consent records, and settings. r3 never deletes it. |

@@ -83,7 +83,7 @@ type editDoneMsg struct {
 
 func editKeys() []keyDef {
 	return []keyDef{
-		{"e", "edit", "Edit: instruct the agent to change the line, range (v), Change or Theme", (*Model).startEdit},
+		{"e", "edit", "Edit: instruct the agent to change the line, range (v), Change or Code Area", (*Model).startEdit},
 		{"E", "next edit", "show the next Edit's diff in the code pane", (*Model).nextEdit},
 		{"a", "accept edit", "accept the Edit on show: apply it to the PR worktree", (*Model).acceptEdit},
 		{"X", "discard edit", "discard the Edit on show", (*Model).discardEdit},
@@ -132,7 +132,7 @@ func (m *Model) startEdit() tea.Cmd {
 func (m *Model) editScope() agent.Scope {
 	t := m.review.Themes[m.nav.theme]
 	if m.nav.focus == onTheme {
-		s := agent.Scope{Kind: agent.ThemeScope, Label: "Theme: " + t.Title}
+		s := agent.Scope{Kind: agent.ThemeScope, Label: "Code Area: " + t.Title}
 		for _, id := range t.ChangeIDs {
 			s.Changes = append(s.Changes, m.review.Changes[id])
 		}
@@ -337,7 +337,7 @@ func (m *Model) nextEdit() tea.Cmd {
 			return nil
 		}
 	}
-	m.note = "No Edits: e on a line, a Change or a Theme makes one"
+	m.note = "No Edits: e on a line, a Change or a Code Area makes one"
 	return nil
 }
 

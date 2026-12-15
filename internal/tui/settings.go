@@ -123,7 +123,7 @@ func (m *Model) applySettings() tea.Cmd {
 		m.note = "settings saved; they apply without --no-llm"
 		return nil
 	}
-	m.note = "settings saved; rerunning the Goal and Themes with " + agent.ProviderLabel(m.modelSpec())
+	m.note = "settings saved; rerunning the Goal and Code Areas with " + agent.ProviderLabel(m.modelSpec())
 	return m.startOverview()
 }
 
@@ -138,9 +138,9 @@ func (m *Model) settingsLines(w int) []string {
 		{"Model", p.s.Model, "←/→ claude, codex, agy · enter types any provider:model"},
 		{"Effort", effort, "←/→ low to max"},
 		{"Goal prompt", "", "enter edits · ctrl+j new line · ctrl+u clears · r resets"},
-		{"Themes prompt", "", "what the Themes, their links and Change roles say · enter edits · r resets"},
+		{"Code Areas prompt", "", "what the Code Areas, their links and Change roles say · enter edits · r resets"},
 	}
-	lines := []string{dim.Render(" Applies to the Goal, Themes, Insights and Edits. j/k move · esc applies"), ""}
+	lines := []string{dim.Render(" Applies to the Goal, Code Areas, Insights and Edits. j/k move · esc applies"), ""}
 	for i, r := range rows {
 		head := cursor(i == p.sel, bold.Render(fmt.Sprintf("%-7s", r.label)))
 		if r.value != "" && !(p.edit.on && i == p.sel) {

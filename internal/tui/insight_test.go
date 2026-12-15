@@ -98,8 +98,8 @@ func TestThemeScopeSendsEveryChangeAndPRScopeRefusesImpact(t *testing.T) {
 
 	s.Keys(" ", "w", "1")
 	p := prompt(insightCalls(h)[0])
-	if !strings.Contains(p, "Selection: Theme:") || !strings.Contains(p, "func Large") || !strings.Contains(p, "func Small") || strings.Contains(p, "func Serve") {
-		t.Errorf("Theme scope should hold the widget Theme's Changes:\n%s", p)
+	if !strings.Contains(p, "Selection: Code Area:") || !strings.Contains(p, "func Large") || !strings.Contains(p, "func Small") || strings.Contains(p, "func Serve") {
+		t.Errorf("Code Area scope should hold the widget Code Area's Changes:\n%s", p)
 	}
 	s.Keys("w", "2")
 	if n := len(insightCalls(h)); n != 1 {
@@ -201,7 +201,7 @@ func TestLLMInsightsAreUnavailableInDegradedModeWithTheReason(t *testing.T) {
 				t.Errorf("an Insight ran in degraded mode")
 			}
 			for item, grey := range map[string]bool{"1 Explain": true, "3 Risks": true, "8 Ask": true, "4 Perf": false, "6 Tests": false} {
-				if strings.Contains(s.Styled(), "244m"+item) != grey {
+				if strings.Contains(s.Styled(), textualDarkMutedFG+item) != grey {
 					t.Errorf("%q greyed out = %v, want %v", item, !grey, grey)
 				}
 			}
@@ -225,6 +225,8 @@ func TestAFailedInsightShowsWhyAndCanBeRetried(t *testing.T) {
 	}
 }
 
+const textualDarkMutedFG = "38;2;126;138;166m"
+
 func TestRepoReadingInsightsNeedClaude(t *testing.T) {
 	h := apptest.New(t, sizes)
 	h.Options.Provider = "deepseek"
@@ -234,7 +236,7 @@ func TestRepoReadingInsightsNeedClaude(t *testing.T) {
 
 	expect(t, s.Frame(), []string{"Impact needs claude or codex to read the repository (current: deepseek)"}, nil)
 	for item, grey := range map[string]bool{"2 Impact": true, "1 Explain": false, "3 Risks": false} {
-		if strings.Contains(s.Styled(), "244m"+item) != grey {
+		if strings.Contains(s.Styled(), textualDarkMutedFG+item) != grey {
 			t.Errorf("%q greyed out = %v, want %v", item, !grey, grey)
 		}
 	}

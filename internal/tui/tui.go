@@ -437,6 +437,10 @@ func (m *Model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
+	// Cells r3 leaves unstyled take the terminal's default colors; make those
+	// the palette's, so no palette depends on a dark (or light) terminal.
+	v.ForegroundColor = currentPalette.textPrimary
+	v.BackgroundColor = mainBGColor
 	return v
 }
 
@@ -551,7 +555,7 @@ func (m *Model) render() string {
 	var leftScroll, rightScroll scrollInfo
 	var codeThread *github.Thread
 	hasCodeThread := false
-	leftTitle, leftSub := "Themes", ""
+	leftTitle, leftSub := "Code Areas", ""
 	rightTitle, rightSub := "Diff", ""
 	switch {
 	case m.err != nil:
@@ -599,7 +603,7 @@ func (m *Model) render() string {
 			}
 			if m.nav.focus == onTheme {
 				t := m.review.Themes[m.nav.theme]
-				rightTitle = "Theme · " + t.Title
+				rightTitle = "Code Area · " + t.Title
 				right = m.themeOverview(t, panelInnerW(rw))
 				rightScroll = scrollInfo{top: 0, visible: max(1, bodyH-2), total: len(right)}
 			} else {
@@ -789,7 +793,7 @@ func (m *Model) themeOverview(t analysis.Theme, w int) []string {
 	rail := cyanBoldSty.Render("┃")
 	textW := max(16, w-4)
 	var out []string
-	out = append(out, fillSurface(rail+" "+cyanBoldSty.Render("THEME")+"  "+bold.Render(t.Title), p.cardBG, w))
+	out = append(out, fillSurface(rail+" "+cyanBoldSty.Render("CODE AREA")+"  "+bold.Render(t.Title), p.cardBG, w))
 	summary := app.ThemeSummary(m.review, m.nav.theme)
 	for l := range strings.SplitSeq(ansi.Wrap(summary, textW, ""), "\n") {
 		out = append(out, fillSurface(rail+"  "+bold.Render(l), p.cardBG, w))

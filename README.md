@@ -12,7 +12,17 @@
 
 </div>
 
-![r3 opening a hayhooks PR: the Goal and Themes, then each Change with its diff and Signals](docs/images/demo.gif)
+![r3 opening a PR: the Goal on top, Code Areas ranked by attention, then each Change with its diff](docs/images/demo.gif)
+
+GitHub shows a pull request as files in alphabetical order. In a 300-file PR, the one function that matters sits between a lockfile and some generated mocks. r3 shows the same PR by what it does:
+
+- **Goal**: one sentence that says what the PR is for. You read it first, so you know what to check the code against.
+- **Code Areas**: about six groups of Changes that serve one purpose, across files. They're ranked by how much attention they need, and each says what to verify. Noise (lockfiles, generated code, renames) always comes last.
+- **Changes**: one per changed function, method, or type, with a highlighted diff and before/after complexity Signals.
+
+Work through the Code Areas top down, mark each Change as reviewed, and stop when what's left is Noise. Reviewed marks follow the code, so after a force-push you reread only what changed.
+
+From any Change or Code Area you can also ask an LLM to explain it or look for risks, turn what it finds into review comments, or have an agent make an edit you send back as a suggestion. You submit the review without leaving the terminal.
 
 ## Install
 
@@ -43,7 +53,7 @@ r3          # inbox: PRs waiting on you or your teams, and your own PRs
 r3 1234     # open PR #1234
 ```
 
-r3 groups the PR into a **Goal**, a few **Themes**, and one **Change** per changed function. Press `j` and `k` to move, `x` to mark a Change as reviewed, `n` for the next unreviewed one, and `?` for every key.
+Press `j` and `k` to move, `enter` to open a Code Area, `x` to mark a Change as reviewed, `n` for the next unreviewed one, and `?` for every key.
 
 ## Documentation
 

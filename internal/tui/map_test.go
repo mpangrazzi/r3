@@ -28,18 +28,18 @@ func TestMapEntersCodeAreasDirectlyWithHighlightedAreaGoal(t *testing.T) {
 	checkSize(t, "map-overview", fr, 120, 34)
 	expect(t, fr, []string{
 		"GOAL   https://github.com/acme/widgets/pull/42",
-		"PR Map · 2 Themes",
+		"PR Map · 2 Code Areas",
 		"1. api",
 		"2. core",
-		"HOW THEMES CONNECT",
+		"HOW CODE AREAS CONNECT",
 		"calls ComputeScore",
-	}, []string{"CHANGES (1)", "THEME  "})
+	}, []string{"CHANGES (1)", "CODE AREA  "})
 
 	// enter on Theme 2 (core) opens the Diff on that Theme, expanded in the tree.
 	s.Keys("j", "enter")
 	fr2 := s.Frame()
 	checkSize(t, "code-areas-direct", fr2, 120, 34)
-	expect(t, fr2, []string{"Themes", "THEME  core", "← api (calls ComputeScore)", "ComputeScore"}, nil)
+	expect(t, fr2, []string{"Code Areas", "CODE AREA  core", "← api (calls ComputeScore)", "ComputeScore"}, nil)
 
 	// Press j + l to enter ComputeScore's diff directly.
 	s.Keys("j", "l")
@@ -49,9 +49,9 @@ func TestMapEntersCodeAreasDirectlyWithHighlightedAreaGoal(t *testing.T) {
 
 	// Tab back returns to the high-level PR Map.
 	s.Keys("tab")
-	expect(t, s.Frame(), []string{"PR Map · 2 Themes", "GOAL"}, nil)
+	expect(t, s.Frame(), []string{"PR Map · 2 Code Areas", "GOAL"}, nil)
 
 	// l opens the selected Theme too, as everywhere else.
 	s.Keys("k", "l")
-	expect(t, s.Frame(), []string{"THEME  api"}, []string{"PR Map ·"})
+	expect(t, s.Frame(), []string{"CODE AREA  api"}, []string{"PR Map ·"})
 }

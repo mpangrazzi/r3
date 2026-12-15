@@ -7,10 +7,10 @@ This page covers what r3 shows you, how to open a review, and the keys.
 GitHub lists a pull request's files in alphabetical order. In a 300-file PR, the one function that matters sits between a lockfile and some generated mocks. r3 groups the same PR by what it tries to do:
 
 - **Goal**: one sentence that says what the PR is for.
-- **Themes**: about six groups of Changes that cut across files, sorted by how much attention they need. Noise always comes last: lockfiles, generated or vendored code, pure renames, and whitespace.
+- **Code Areas**: about six groups of Changes that cut across files, sorted by how much attention they need. Noise always comes last: lockfiles, generated or vendored code, pure renames, and whitespace.
 - **Changes**: one per changed function, method, or type, found with tree-sitter. Each Change has a highlighted diff, its review threads, and **Signals**. Signals show complexity, length, nesting, and parameter count before and after, against the limits of the language's standard linter.
 
-r3 builds the Changes from the diff, so they show up at once. An LLM writes the Goal and the Themes a few seconds later, and r3 caches them for each head commit.
+r3 builds the Changes from the diff, so they show up at once. An LLM writes the Goal and the Code Areas a few seconds later, and r3 caches them for each head commit.
 
 From any selection you can:
 
@@ -22,9 +22,9 @@ Reviewed marks follow the content of each Change. After a force-push, you reread
 
 [GLOSSARY.md](../GLOSSARY.md) defines each term.
 
-![The PR Map: the Goal, then the Themes with their Changes and what to check](images/pr-map.png)
+![The PR Map: the Goal, then the Code Areas with their Changes and what to check](images/pr-map.png)
 
-![A Change: the Themes tree, Signals, and the highlighted diff](images/review.png)
+![A Change: the Code Areas tree, Signals, and the highlighted diff](images/review.png)
 
 ## Open a review
 

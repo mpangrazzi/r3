@@ -125,8 +125,8 @@ func (m *Model) renderMap(bodyH, topY int) string {
 	if m.mp.top < len(hits) {
 		m.mp.rowHits = hits[m.mp.top:]
 	}
-	title := fmt.Sprintf("PR Map · %d %s", len(m.review.Themes), plural(len(m.review.Themes), "Theme"))
-	sub := "enter opens a Theme"
+	title := fmt.Sprintf("PR Map · %d %s", len(m.review.Themes), plural(len(m.review.Themes), "Code Area"))
+	sub := "enter opens a Code Area"
 	if m.parsing {
 		sub = m.spinFrame() + " parsing symbols…"
 	}
@@ -197,7 +197,7 @@ func (m *Model) renderOverviewList(iw int) (lines []string, hits []int, curStart
 	if len(m.review.ThemeEdges) > 0 {
 		appendRow("", -1)
 		appendRow("  "+dim.Render(strings.Repeat("─", max(10, iw-4))), -1)
-		appendRow("  "+lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render("HOW THEMES CONNECT"), -1)
+		appendRow("  "+lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render("HOW CODE AREAS CONNECT"), -1)
 		edgeW := max(20, iw-6)
 		for _, e := range m.review.ThemeEdges {
 			if e.From < 0 || e.From >= len(m.review.Themes) || e.To < 0 || e.To >= len(m.review.Themes) {

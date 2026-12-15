@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strconv"
+	"strings"
 
 	"github.com/mpangrazzi/r3/internal/proc"
 )
@@ -156,3 +157,9 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 }
 
 func gh(args ...string) ([]byte, error) { return proc.Run("", nil, "gh", args...) }
+
+// LatestRelease returns r3's newest release tag, such as v0.3.0.
+func LatestRelease() (string, error) {
+	out, err := gh("api", "repos/mpangrazzi/r3/releases/latest", "--jq", ".tag_name")
+	return strings.TrimSpace(string(out)), err
+}

@@ -66,7 +66,7 @@ type insightMsg struct {
 func insightKeys() []keyDef {
 	ks := []keyDef{
 		{"space", "insights", "open or close the Insight drawer for the selection", (*Model).toggleDrawer},
-		{"w", "widen insight scope", "drawer scope: the Change, its Theme, the whole PR", (*Model).widen},
+		{"w", "widen insight scope", "drawer scope: the Change, its Code Area, the whole PR", (*Model).widen},
 		{"]", "next finding", "select the next Finding and jump to its line", func(m *Model) tea.Cmd { m.stepFinding(1); return nil }},
 		{"[", "previous finding", "select the previous Finding and jump to its line", func(m *Model) tea.Cmd { m.stepFinding(-1); return nil }},
 		{"ctrl+x", "cancel insights", "stop every running Insight, including Bench's two runs", func(m *Model) tea.Cmd { m.cancelInsights(); return nil }},
@@ -142,7 +142,7 @@ func (m *Model) scope() agent.Scope {
 		c := m.change()
 		return agent.Scope{Kind: kind, Label: "Change: " + c.Symbol, Changes: []*analysis.Change{c}}
 	case agent.ThemeScope:
-		s := agent.Scope{Kind: kind, Label: "Theme: " + t.Title}
+		s := agent.Scope{Kind: kind, Label: "Code Area: " + t.Title}
 		for _, id := range t.ChangeIDs {
 			s.Changes = append(s.Changes, m.review.Changes[id])
 		}

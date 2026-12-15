@@ -41,14 +41,14 @@ type overviewMsg struct {
 func (m *Model) startOverview() tea.Cmd {
 	m.stopOverview()
 	if m.llm.opts.NoLLM {
-		m.llm.status = "Goal and Themes off (--no-llm)"
+		m.llm.status = "Goal and Code Areas off (--no-llm)"
 		return nil
 	}
 	if m.review == nil || len(m.review.Themes) == 0 {
 		return nil
 	}
 	prov, _ := agent.SplitProviderModel(m.modelSpec())
-	m.llm.status = prov + " is writing the Goal and Themes…"
+	m.llm.status = prov + " is writing the Goal and Code Areas…"
 	ctx, cancel := context.WithCancel(context.Background())
 	m.llm.cancel = cancel
 	r, pr, wt, owner, name, model, effort := m.review, m.pr, m.wt, m.repo.Owner, m.repo.Name, m.modelSpec(), m.llm.opts.Effort
@@ -75,10 +75,10 @@ func (m *Model) overviewLoaded(msg overviewMsg) {
 	}
 	switch {
 	case errors.Is(msg.err, agent.ErrNoClaude):
-		m.llm.status = "Goal and Themes off: claude is not installed"
+		m.llm.status = "Goal and Code Areas off: claude is not installed"
 		return
 	case msg.err != nil:
-		m.llm.status = "Goal and Themes failed: " + msg.err.Error()
+		m.llm.status = "Goal and Code Areas failed: " + msg.err.Error()
 		return
 	}
 	m.llm.status, m.llm.notice = "", ""
