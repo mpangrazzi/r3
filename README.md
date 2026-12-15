@@ -15,10 +15,10 @@
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mpangrazzi/r3/v0.1.0/install.sh | R3_VERSION=v0.1.0 bash
+curl -fsSL https://raw.githubusercontent.com/mpangrazzi/r3/v0.2.0/install.sh | R3_VERSION=v0.2.0 bash
 ```
 
-This installs r3 v0.1.0 into `~/.local/bin` on macOS or Linux. For direct downloads, `go install`, and building from source, see [Install r3](docs/install.md).
+This installs r3 v0.2.0 into `~/.local/bin` on macOS or Linux. For direct downloads, `go install`, and building from source, see [Install r3](docs/install.md).
 
 r3 also needs:
 
