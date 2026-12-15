@@ -7,7 +7,7 @@ r3 runs on macOS and Linux.
 Install the latest release for your OS and CPU into `~/.local/bin`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mpangrazzi/r3/main/install.sh | bash
+curl -fsSL https://mpangrazzi.github.io/r3/install.sh | bash
 ```
 
 The script checks the download against the release checksums. It reads two variables:
@@ -16,7 +16,7 @@ The script checks the download against the release checksums. It reads two varia
 - `R3_INSTALL_DIR` installs somewhere other than `~/.local/bin`.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mpangrazzi/r3/main/install.sh | R3_VERSION=v0.2.0 R3_INSTALL_DIR="$HOME/bin" bash
+curl -fsSL https://mpangrazzi.github.io/r3/install.sh | R3_VERSION=v0.2.0 R3_INSTALL_DIR="$HOME/bin" bash
 ```
 
 You can also download a binary from the [latest release](https://github.com/mpangrazzi/r3/releases/latest) yourself. For a specific release, replace `latest/download` in the link with `download/<tag>`, for example `download/v0.2.0`.

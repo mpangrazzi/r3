@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install r3: curl -fsSL https://raw.githubusercontent.com/mpangrazzi/r3/main/install.sh | bash
+# Install r3: curl -fsSL https://mpangrazzi.github.io/r3/install.sh | bash
 # Env: R3_VERSION (e.g. v0.1.0, default latest), R3_INSTALL_DIR (default ~/.local/bin).
 set -euo pipefail
 
