@@ -17,6 +17,7 @@ import (
 
 // consentAsk is the prompt on screen; then runs once the Reviewer says yes.
 type consentAsk struct {
+	run  *run // the pending command run waiting on this prompt
 	fork bool
 	info string // what is about to run and how long it takes
 	ok   bool   // the head SHA is already consented to: only confirm
@@ -47,11 +48,11 @@ func (m *Model) grant() {
 }
 
 // guarded runs then now if the head SHA is consented to, else asks first.
-func (m *Model) guarded(then func() tea.Cmd) tea.Cmd {
+func (m *Model) guarded(r *run, then func() tea.Cmd) tea.Cmd {
 	if m.consented() {
 		return then()
 	}
-	m.ins.consent = &consentAsk{fork: m.pr.Fork, then: then}
+	m.ins.consent = &consentAsk{run: r, fork: m.pr.Fork, then: then}
 	return nil
 }
 
@@ -106,7 +107,7 @@ func (m *Model) startLint(d agent.InsightDef, sc agent.Scope) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	dir := m.wt.Path
-	return m.guarded(func() tea.Cmd {
+	return m.guarded(r, func() tea.Cmd {
 		return func() tea.Msg {
 			fs, more := agent.RunLinters(ctx, dir, perf, plan, sc.Changes)
 			return lintMsg{r, fs, append(notes, more...)}
@@ -127,7 +128,7 @@ func (m *Model) startTests(d agent.InsightDef, sc agent.Scope) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	dir := m.wt.Path
-	return m.guarded(func() tea.Cmd {
+	return m.guarded(r, func() tea.Cmd {
 		ch := agent.RunTests(ctx, dir, cmds)
 		return nextLine(r, ch)
 	})
@@ -145,10 +146,18 @@ func (m *Model) commandUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case lintMsg:
 		r := msg.r
+		if r.cancel != nil {
+			r.cancel()
+			r.cancel = nil
+		}
 		r.state, r.fs, r.note = done, stamp(r.def, msg.fs), strings.Join(msg.notes, ", ")
 		return nil, true
 	case testLineMsg:
 		if msg.end {
+			if msg.r.cancel != nil {
+				msg.r.cancel()
+				msg.r.cancel = nil
+			}
 			msg.r.state = done
 			return nil, true
 		}
@@ -167,10 +176,12 @@ func (m *Model) commandUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			m.grant()
 			return c.then(), true
 		}
-		for _, r := range m.ins.runs { // refused: nothing will run
-			if r.state == running && r.kind.Command() {
-				r.state, r.note = done, "not run: consent refused"
+		if c.run != nil && c.run.state == running {
+			if c.run.cancel != nil {
+				c.run.cancel()
+				c.run.cancel = nil
 			}
+			c.run.state, c.run.note = done, "not run: consent refused"
 		}
 		return nil, true
 	}

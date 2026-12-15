@@ -48,7 +48,7 @@ func SuggestionFor(prDiff, editDiff string) (Suggestion, string) {
 		return Suggestion{}, "its changes are not contiguous"
 	}
 	frag := f.TextFragments[0]
-	ls := lines(frag)
+	ls := rawLines(frag)
 	first, last := -1, -1
 	for i, l := range ls {
 		if l.Kind != ' ' {
@@ -62,6 +62,7 @@ func SuggestionFor(prDiff, editDiff string) (Suggestion, string) {
 		return Suggestion{}, "it changes nothing"
 	}
 	var s Suggestion
+	var text strings.Builder
 	lo, hi := 0, 0
 	for _, l := range ls[first : last+1] {
 		switch l.Kind {
@@ -70,9 +71,11 @@ func SuggestionFor(prDiff, editDiff string) (Suggestion, string) {
 		case '-':
 			lo, hi = cmp.Or(lo, l.Old), l.Old
 		case '+':
-			s.Text += l.Text + "\n"
+			text.WriteString(l.Text)
+			text.WriteByte('\n')
 		}
 	}
+	s.Text = text.String()
 	if lo == 0 { // a pure insertion replaces a neighbour with itself plus the new lines
 		switch {
 		case first > 0:
@@ -121,8 +124,8 @@ func hunkAround(prDiff, path string, lo, hi int) (map[int]string, bool) {
 			if lo < start || hi >= start+int(frag.NewLines) {
 				continue
 			}
-			head := map[int]string{}
-			for _, l := range lines(frag) {
+			head := make(map[int]string, len(frag.Lines))
+			for _, l := range rawLines(frag) {
 				if l.Kind != '-' {
 					head[l.New] = l.Text
 				}

@@ -55,3 +55,12 @@ func TestCodePaneHighlightsTheChangedWords(t *testing.T) {
 		t.Errorf("highlighted words: got %q, want the 1 and the 2", got)
 	}
 }
+
+func TestHeaderPreservesOSC8HyperlinkInsideBackground(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("7", 120, 30)
+	firstLine, _, _ := strings.Cut(s.Styled(), "\n")
+	if !strings.Contains(firstLine, "\x1b]8;;https://github.com/") || !strings.Contains(ansi.Strip(firstLine), "#7") {
+		t.Errorf("header OSC 8 hyperlink corrupted: %q", firstLine)
+	}
+}

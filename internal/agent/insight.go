@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
@@ -159,7 +160,7 @@ func InsightJob(d InsightDef, s Scope, c Context, q string) Job {
 func writeSelection(b *strings.Builder, s Scope, c Context, task string) {
 	body := c.Body
 	if len(body) > maxBody {
-		body = body[:maxBody] + "\n[description cut]"
+		body = truncateRunes(body, maxBody) + "\n[description cut]"
 	}
 	fmt.Fprintf(b, "\n---\nRepository: %s\nPull request: %s\n\n%s\n\nTask: %s\n", c.Repo, c.Title, strings.TrimSpace(body), task)
 	fmt.Fprintf(b, "\n# Selection: %s\n", s.Label)
@@ -188,7 +189,7 @@ func changeText(c *analysis.Change, max int) string {
 		}
 		text := l.Text
 		if len(text) > maxLine {
-			text = text[:maxLine] + "…"
+			text = truncateRunes(text, maxLine)
 		}
 		num := "     "
 		if l.New > 0 {
@@ -206,6 +207,7 @@ var lineSuffix = regexp.MustCompile(`:(\d+)(?::\d+)?$`)
 // as the line when none was given. A file that is not in dir loses its
 // anchor, and a line outside its file becomes 0; the text is kept.
 func Anchor(dir string, fs []Finding) []Finding {
+	out := make([]Finding, len(fs))
 	lines := map[string]int{} // file -> its line count, -1 when it is not a file in dir
 	for i, f := range fs {
 		file, _, _ := strings.Cut(strings.TrimSpace(f.File), " ")
@@ -215,17 +217,26 @@ func Anchor(dir string, fs []Finding) []Finding {
 				f.Line, _ = strconv.Atoi(m[1])
 			}
 		}
+		relOK := true
 		if filepath.IsAbs(file) {
-			file, _ = filepath.Rel(dir, file)
+			if r, err := filepath.Rel(dir, file); err == nil {
+				file = r
+			} else {
+				relOK = false
+			}
 		}
 		file = filepath.ToSlash(filepath.Clean(file))
-		n, ok := lines[file]
-		if !ok {
-			n = -1
-			if b, err := os.ReadFile(filepath.Join(dir, file)); err == nil && filepath.IsLocal(file) {
-				n = strings.Count(string(b), "\n") + 1
+		n := -1
+		if relOK && filepath.IsLocal(file) {
+			var ok bool
+			n, ok = lines[file]
+			if !ok {
+				n = -1
+				if b, err := os.ReadFile(filepath.Join(dir, file)); err == nil {
+					n = bytes.Count(b, []byte{'\n'}) + 1
+				}
+				lines[file] = n
 			}
-			lines[file] = n
 		}
 		switch {
 		case n < 0:
@@ -235,7 +246,7 @@ func Anchor(dir string, fs []Finding) []Finding {
 		default:
 			f.File = file
 		}
-		fs[i] = f
+		out[i] = f
 	}
-	return fs
+	return out
 }

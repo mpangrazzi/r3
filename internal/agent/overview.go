@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -103,26 +104,33 @@ func OverviewJob(r *analysis.Review, c Context, goal, themes string) (j Job, omi
 			continue
 		}
 		for _, id := range t.ChangeIDs {
-			changes = append(changes, r.Changes[id])
+			if c := r.Changes[id]; c != nil {
+				changes = append(changes, c)
+			}
 		}
 	}
 	const notice = "\n[truncated: %d of %d Changes did not fit and are not listed. Do not guess their IDs.]\n"
 	room := MaxDigestTokens*4 - b.Len() - len(notice) - 20 - len(overviewSchema)
+	ranks := make(map[*analysis.Change]analysis.Rank, len(changes))
+	for _, c := range changes {
+		ranks[c] = analysis.RankOf(c)
+	}
 	ranked := slices.Clone(changes)
-	slices.SortStableFunc(ranked, func(x, y *analysis.Change) int { return analysis.CompareRank(analysis.RankOf(x), analysis.RankOf(y)) })
-	fits := map[*analysis.Change]bool{}
+	slices.SortStableFunc(ranked, func(x, y *analysis.Change) int { return analysis.CompareRank(ranks[x], ranks[y]) })
+	entries := make(map[*analysis.Change]string, len(changes))
 	for _, c := range ranked {
-		n := len(entry(c)) + len(c.ID) + 3 // its digest entry and its place in the schema's enum
+		e := entry(c)
+		n := len(e) + len(c.ID) + 3 // its digest entry and its place in the schema's enum
 		if n > room {
 			break
 		}
-		fits[c] = true
+		entries[c] = e
 		room -= n
 	}
-	ids := []string{}
+	ids := make([]string, 0, len(entries))
 	for _, c := range changes {
-		if fits[c] {
-			b.WriteString(entry(c))
+		if e, ok := entries[c]; ok {
+			b.WriteString(e)
 			ids = append(ids, c.ID)
 		}
 	}
@@ -155,7 +163,7 @@ func entry(c *analysis.Change) string {
 		}
 		text := l.Text
 		if len(text) > maxLine {
-			text = text[:maxLine] + "…"
+			text = truncateRunes(text, maxLine)
 		}
 		fmt.Fprintf(&b, "%c%s\n", l.Kind, text)
 	}
@@ -169,9 +177,7 @@ func entry(c *analysis.Change) string {
 // rank order. r is not modified.
 func (g OverviewResult) Apply(r *analysis.Review) *analysis.Review {
 	changes := make(map[string]*analysis.Change, len(r.Changes))
-	for id, c := range r.Changes {
-		changes[id] = c
-	}
+	maps.Copy(changes, r.Changes)
 	for _, cr := range g.ChangeRoles {
 		rawID, role := cr.ID, cr.Role
 		f := strings.Fields(rawID)
@@ -226,8 +232,12 @@ func (g OverviewResult) Apply(r *analysis.Review) *analysis.Review {
 			if placed[id] {
 				continue
 			}
+			c := r.Changes[id]
+			if c == nil {
+				continue
+			}
 			best, n := -1, 0
-			for ti, k := range siblings[path.Dir(r.Changes[id].File)] {
+			for ti, k := range siblings[path.Dir(c.File)] {
 				if k > n || k == n && ti < best {
 					best, n = ti, k
 				}
@@ -239,9 +249,15 @@ func (g OverviewResult) Apply(r *analysis.Review) *analysis.Review {
 			}
 		}
 	}
+	ranks := make(map[string]analysis.Rank, len(r.Changes))
+	for id, c := range r.Changes {
+		if c != nil {
+			ranks[id] = analysis.RankOf(c)
+		}
+	}
 	for _, t := range themes {
 		slices.SortStableFunc(t.ChangeIDs, func(a, b string) int {
-			return analysis.CompareRank(analysis.RankOf(r.Changes[a]), analysis.RankOf(r.Changes[b]))
+			return analysis.CompareRank(ranks[a], ranks[b])
 		})
 	}
 	out.Themes = themes
@@ -251,9 +267,7 @@ func (g OverviewResult) Apply(r *analysis.Review) *analysis.Review {
 	out.Themes = append(out.Themes, noise...)
 	remapped := analysis.GroupSimilarThemes(out)
 	titleIdx := make(map[string]int, len(out.Themes)+len(remapped))
-	for k, idx := range remapped {
-		titleIdx[k] = idx
-	}
+	maps.Copy(titleIdx, remapped)
 	for ti, t := range out.Themes {
 		titleIdx[strings.ToLower(strings.TrimSpace(t.Title))] = ti
 	}

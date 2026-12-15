@@ -39,12 +39,15 @@ func (m *Model) highlightLine(file string, l analysis.Line) string {
 		if l.Kind == '-' {
 			bg = currentPalette.delWordBG
 		}
-		// highlight expands each tab to four spaces; shift the spans to match.
-		spans := make([]analysis.Span, len(l.Words))
-		for i, w := range l.Words {
-			spans[i] = analysis.Span{
-				Start: w.Start + 3*strings.Count(l.Text[:w.Start], "\t"),
-				End:   w.End + 3*strings.Count(l.Text[:w.End], "\t"),
+		spans := l.Words
+		if strings.Contains(l.Text, "\t") {
+			// highlight expands each tab to four spaces; shift the spans to match.
+			spans = make([]analysis.Span, len(l.Words))
+			for i, w := range l.Words {
+				spans[i] = analysis.Span{
+					Start: w.Start + 3*strings.Count(l.Text[:w.Start], "\t"),
+					End:   w.End + 3*strings.Count(l.Text[:w.End], "\t"),
+				}
 			}
 		}
 		code = paintWords(code, spans, bg)
@@ -62,21 +65,47 @@ func (m *Model) activeSearchQuery() string {
 	return ""
 }
 
+// ansiSeqEnd returns the exclusive end index of the ANSI escape sequence
+// starting at s[i] == '\x1b', handling both CSI (including SGR) and OSC
+// (including OSC 8 hyperlinks). Returns len(s) if unterminated.
+func ansiSeqEnd(s string, i int) (end int, isSGR bool) {
+	if i+1 >= len(s) {
+		return len(s), false
+	}
+	switch s[i+1] {
+	case '[': // CSI: ESC [ params final(0x40-0x7E)
+		for j := i + 2; j < len(s); j++ {
+			if s[j] >= 0x40 && s[j] <= 0x7e {
+				return j + 1, s[j] == 'm'
+			}
+		}
+		return len(s), false
+	case ']': // OSC: terminated by BEL (\x07) or ST (ESC \)
+		for j := i + 2; j < len(s); j++ {
+			if s[j] == '\x07' {
+				return j + 1, false
+			}
+			if s[j] == '\x1b' && j+1 < len(s) && s[j+1] == '\\' {
+				return j + 2, false
+			}
+		}
+		return len(s), false
+	default:
+		return min(len(s), i+2), false
+	}
+}
+
 // paintWords sets background bg under the spans of the visible text of
 // styled, re-applying it after every escape sequence that would reset it.
 func paintWords(styled string, spans []analysis.Span, bg string) string {
 	var b strings.Builder
+	b.Grow(len(styled) + len(spans)*16)
 	pos, si, on := 0, 0, false
 	for i := 0; i < len(styled); {
 		if styled[i] == '\x1b' {
-			end := strings.IndexByte(styled[i:], 'm')
-			if end < 0 {
-				b.WriteString(styled[i:])
-				break
-			}
-			j := i + end + 1
+			j, isSGR := ansiSeqEnd(styled, i)
 			b.WriteString(styled[i:j])
-			if on {
+			if on && isSGR {
 				b.WriteString(bg)
 			}
 			i = j
@@ -136,7 +165,7 @@ func tintLine(styled, lineBG string, width int) string {
 
 // applyBackground paints bg behind unstyled text and trailing padding up to
 // width cells, re-applying bg after SGR resets while preserving 256-color
-// intraline word highlights.
+// intraline word highlights and OSC hyperlinks.
 func applyBackground(s, bg string, width int) string {
 	pad := max(0, width-ansi.StringWidth(s))
 	var b strings.Builder
@@ -144,15 +173,14 @@ func applyBackground(s, bg string, width int) string {
 	b.WriteString(bg)
 	for i := 0; i < len(s); {
 		if s[i] == '\x1b' {
-			if end := strings.IndexByte(s[i:], 'm'); end >= 0 {
-				seq := s[i : i+end+1]
-				b.WriteString(seq)
-				if seq == "\x1b[0m" || seq == "\x1b[m" || seq == noWords {
-					b.WriteString(bg)
-				}
-				i += end + 1
-				continue
+			j, isSGR := ansiSeqEnd(s, i)
+			seq := s[i:j]
+			b.WriteString(seq)
+			if isSGR && (seq == "\x1b[0m" || seq == "\x1b[m" || seq == noWords) {
+				b.WriteString(bg)
 			}
+			i = j
+			continue
 		}
 		b.WriteByte(s[i])
 		i++

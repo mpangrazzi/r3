@@ -3,6 +3,7 @@ package analysis
 import (
 	"path"
 	"strings"
+	"unicode"
 )
 
 // lockfiles are matched on the base name.
@@ -28,7 +29,7 @@ var noiseRules = []struct {
 		if hasAttr(a, c.File, "linguist-generated") {
 			return true
 		}
-		for _, l := range strings.Split(in.Heads[c.File], "\n") {
+		for l := range strings.SplitSeq(in.Heads[c.File], "\n") {
 			if strings.Contains(l, "Code generated") && strings.Contains(l, "DO NOT EDIT") {
 				return true
 			}
@@ -37,16 +38,19 @@ var noiseRules = []struct {
 	}},
 	{"rename", func(c *Change, _ Input, _ []attrRule) bool { return c.Kind == "renamed" && len(c.Lines) == 0 }},
 	{"whitespace", func(c *Change, _ Input, _ []attrRule) bool {
+		if c.Kind != "modified" || len(c.Lines) == 0 || indentMatters(c.File) {
+			return false
+		}
 		var del, add strings.Builder
 		for _, l := range c.Lines {
 			switch l.Kind {
 			case '-':
-				del.WriteString(stripSpace(l.Text))
+				writeNonSpace(&del, l.Text)
 			case '+':
-				add.WriteString(stripSpace(l.Text))
+				writeNonSpace(&add, l.Text)
 			}
 		}
-		return c.Kind == "modified" && len(c.Lines) > 0 && del.String() == add.String() && !indentMatters(c.File)
+		return del.String() == add.String()
 	}},
 }
 
@@ -60,7 +64,13 @@ func indentMatters(file string) bool {
 	return path.Base(file) == "Makefile"
 }
 
-func stripSpace(s string) string { return strings.Join(strings.Fields(s), "") }
+func writeNonSpace(b *strings.Builder, s string) {
+	for _, r := range s {
+		if !unicode.IsSpace(r) {
+			b.WriteRune(r)
+		}
+	}
+}
 
 type attrRule struct {
 	pattern string
@@ -69,7 +79,7 @@ type attrRule struct {
 
 func parseAttrs(s string) []attrRule {
 	var out []attrRule
-	for _, l := range strings.Split(s, "\n") {
+	for l := range strings.SplitSeq(s, "\n") {
 		if f := strings.Fields(l); len(f) > 1 && !strings.HasPrefix(f[0], "#") {
 			out = append(out, attrRule{f[0], f[1:]})
 		}
@@ -80,6 +90,14 @@ func parseAttrs(s string) []attrRule {
 // hasAttr reports whether the last matching rule sets attr (bare or =true).
 // ponytail: path.Match semantics only (no "**"); add a gitignore-style matcher if real repos need it.
 func hasAttr(rules []attrRule, file, attr string) bool {
+	if len(rules) == 0 {
+		return false
+	}
+	attrTrue := attr + "=true"
+	attrFalse := attr + "=false"
+	attrNeg := "-" + attr
+	attrUnset := "!" + attr
+	base := path.Base(file)
 	set := false
 	for _, r := range rules {
 		p := strings.TrimPrefix(r.pattern, "/")
@@ -90,16 +108,16 @@ func hasAttr(rules []attrRule, file, attr string) bool {
 		case strings.Contains(p, "/"):
 			ok, _ = path.Match(p, file)
 		default:
-			ok, _ = path.Match(p, path.Base(file))
+			ok, _ = path.Match(p, base)
 		}
 		if !ok {
 			continue
 		}
 		for _, a := range r.attrs {
 			switch a {
-			case attr, attr + "=true":
+			case attr, attrTrue:
 				set = true
-			case "-" + attr, "!" + attr, attr + "=false":
+			case attrNeg, attrUnset, attrFalse:
 				set = false
 			}
 		}

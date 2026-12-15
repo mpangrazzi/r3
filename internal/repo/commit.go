@@ -93,7 +93,7 @@ func (r *Repo) ResolveCommit(spec string) (CommitInfo, error) {
 		info.Body = strings.TrimSpace(parts[3])
 	}
 	if numstat, err := gitRaw(r.Dir, "diff", "--numstat", baseSHA, headSHA); err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(numstat), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(numstat), "\n") {
 			if line == "" {
 				continue
 			}
@@ -140,12 +140,18 @@ func (r *Repo) PruneCommits(maxAge time.Duration) error {
 	}
 	es, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
 	var errs []error
 	for _, e := range es {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "commit-") {
+			continue
+		}
 		info, err := e.Info()
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), "commit-") || err != nil || time.Since(info.ModTime()) < maxAge {
+		if err != nil || time.Since(info.ModTime()) < maxAge {
 			continue
 		}
 		if _, err := git(r.Dir, "worktree", "remove", "--force", filepath.Join(dir, e.Name())); err != nil {
@@ -174,8 +180,8 @@ func (r *Repo) RecentCommits(limit int) ([]RecentCommit, error) {
 	if err != nil {
 		return nil, err
 	}
-	var commits []RecentCommit
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	commits := make([]RecentCommit, 0, limit)
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		if line == "" {
 			continue
 		}

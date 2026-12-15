@@ -103,14 +103,22 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 // threadStatus replaces the status line while there is something to say.
-func (m *Model) threadStatus() string {
+// When hasThread is true, curThread is the already-resolved thread at the
+// cursor from render(), avoiding a redundant codeRows rebuild.
+func (m *Model) threadStatus(curThread *github.Thread, hasThread bool) string {
 	th := &m.th
 	var s string
 	switch {
 	case th.reply.on:
 		s = " reply · enter send · esc cancel"
-	case m.nav.focus == inCode && m.review != nil && m.cursorAt().thread != nil:
-		s = " r reply · R resolve/unresolve · h out"
+	case m.nav.focus == inCode && m.review != nil:
+		t := curThread
+		if !hasThread {
+			t = m.cursorAt().thread
+		}
+		if t != nil {
+			s = " r reply · R resolve/unresolve · h out"
+		}
 	}
 	if th.err != nil {
 		return delSty.Render(ansi.Truncate(" "+th.err.Error()+" ·"+s, m.w, "…"))
@@ -137,6 +145,9 @@ func (m *Model) threadBadge(c *analysis.Change) string {
 // threadRows appends the blocks of ts to out, keeping owner in step: owner[i]
 // is the thread row i belongs to, nil for code rows.
 func (m *Model) threadRows(out []string, owner []*github.Thread, ts []*github.Thread) ([]string, []*github.Thread) {
+	if len(ts) == 0 {
+		return out, owner
+	}
 	for len(owner) < len(out) {
 		owner = append(owner, nil)
 	}
@@ -194,10 +205,7 @@ func (m *Model) nextThread() tea.Cmd {
 	after := func(h app.SearchHit) bool {
 		return h.Theme > cur.Theme || h.Theme == cur.Theme && (h.Change > cur.Change || h.Change == cur.Change && h.Line > cur.Line)
 	}
-	i := slices.IndexFunc(hs, after)
-	if i < 0 {
-		i = 0
-	}
+	i := max(slices.IndexFunc(hs, after), 0)
 	m.jump(hs[i])
 	if hs[i].Line < 0 {
 		m.nav.focus = inCode // the thread is below the diff: show the code pane

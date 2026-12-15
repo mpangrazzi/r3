@@ -69,7 +69,10 @@ func (m *Model) overviewLoaded(msg overviewMsg) {
 	if m.review != msg.review {
 		return
 	}
-	m.llm.cancel = nil
+	if m.llm.cancel != nil {
+		m.llm.cancel()
+		m.llm.cancel = nil
+	}
 	switch {
 	case errors.Is(msg.err, agent.ErrNoClaude):
 		m.llm.status = "Goal and Themes off: claude is not installed"

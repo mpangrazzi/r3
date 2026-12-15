@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -34,7 +35,7 @@ type keyDef struct {
 	do              func(*Model) tea.Cmd
 }
 
-func keyTable() []keyDef {
+var keyTable = sync.OnceValue(func() []keyDef {
 	return append([]keyDef{
 		{"tab", "switch tab", "switch between the Map (Themes and how they connect) and the Diff", nil},
 		{"j/k", "move", "move down / up", nil},
@@ -75,7 +76,7 @@ func keyTable() []keyDef {
 		{"", "signals", "explain this Change's Signals (palette)", func(m *Model) tea.Cmd { m.openSignals(); return nil }},
 		{"q", "quit", "quit (back to the inbox when opened from it)", nil},
 	}, append(insightKeys(), editKeys()...)...)
-}
+})
 
 // search is the state of `/`: while typing (ov == searchOverlay) and after
 // enter, while n/N step through hits.
@@ -135,7 +136,11 @@ func (m *Model) viewKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if m.sr.kept {
 		switch k {
 		case "n", "N":
-			m.stepSearch(map[string]int{"n": 1, "N": -1}[k])
+			step := 1
+			if k == "N" {
+				step = -1
+			}
+			m.stepSearch(step)
 			return nil, true
 		case "esc":
 			m.nav, m.sr = m.sr.prior, search{}

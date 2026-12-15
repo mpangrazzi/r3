@@ -1,7 +1,6 @@
 package github
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -65,49 +64,51 @@ repository(owner:$owner,name:$repo){pullRequests(states:OPEN,first:100,orderBy:{
 // FetchInbox reads the Inbox of owner/repo in one GraphQL query.
 func FetchInbox(owner, repo string) (Inbox, error) {
 	in := "repo:" + owner + "/" + repo + " is:pr is:open "
-	out, err := graphql(inboxQuery, "-f", "direct="+in+"user-review-requested:@me", "-f", "team="+in+"review-requested:@me",
-		"-f", "mine="+in+"author:@me", "-f", "owner="+owner, "-f", "repo="+repo)
-	if err != nil {
+	type list struct{ Nodes []inboxNode }
+	var d struct {
+		Direct, Team, Mine list
+		Repository         struct{ PullRequests list }
+	}
+	if err := graphqlInto(inboxQuery, &d, "parsing the Inbox",
+		"-f", "direct="+in+"user-review-requested:@me", "-f", "team="+in+"review-requested:@me",
+		"-f", "mine="+in+"author:@me", "-f", "owner="+owner, "-f", "repo="+repo); err != nil {
 		return Inbox{}, err
 	}
-	type list struct{ Nodes []inboxNode }
-	var raw struct {
-		Data struct {
-			Direct, Team, Mine list
-			Repository         struct{ PullRequests list }
-		}
-	}
-	if err := json.Unmarshal(out, &raw); err != nil {
-		return Inbox{}, fmt.Errorf("parsing the Inbox: %w", err)
-	}
-	d := raw.Data
 	return Inbox{items(d.Direct.Nodes), items(d.Team.Nodes), items(d.Mine.Nodes), items(d.Repository.PullRequests.Nodes)}, nil
 }
 
 // NotOpen returns which of the given PRs are merged or closed, asking about
 // exactly those in one GraphQL query.
 func NotOpen(owner, repo string, numbers []int) ([]int, error) {
+	unique := make([]int, 0, len(numbers))
+	seen := make(map[int]struct{}, len(numbers))
+	for _, n := range numbers {
+		if n <= 0 {
+			continue
+		}
+		if _, ok := seen[n]; !ok {
+			seen[n] = struct{}{}
+			unique = append(unique, n)
+		}
+	}
+	if len(unique) == 0 {
+		return nil, nil
+	}
 	var q strings.Builder
 	q.WriteString("query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){")
-	for _, n := range numbers {
+	for _, n := range unique {
 		fmt.Fprintf(&q, "pr%d:pullRequest(number:%d){state}", n, n)
 	}
 	q.WriteString("}}")
-	out, err := graphql(q.String(), "-f", "owner="+owner, "-f", "repo="+repo)
-	if err != nil {
+	var data struct {
+		Repository map[string]*struct{ State string }
+	}
+	if err := graphqlInto(q.String(), &data, "parsing PR states", "-f", "owner="+owner, "-f", "repo="+repo); err != nil {
 		return nil, err
 	}
-	var raw struct {
-		Data struct {
-			Repository map[string]*struct{ State string }
-		}
-	}
-	if err := json.Unmarshal(out, &raw); err != nil {
-		return nil, fmt.Errorf("parsing PR states: %w", err)
-	}
 	var nums []int
-	for _, n := range numbers {
-		if p := raw.Data.Repository[fmt.Sprintf("pr%d", n)]; p != nil && (p.State == "CLOSED" || p.State == "MERGED") {
+	for _, n := range unique {
+		if p := data.Repository[fmt.Sprintf("pr%d", n)]; p != nil && (p.State == "CLOSED" || p.State == "MERGED") {
 			nums = append(nums, n)
 		}
 	}

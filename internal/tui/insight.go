@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -44,14 +45,15 @@ type run struct {
 // insightState is the Insight drawer: see insight.go. wide widens the scope
 // of the selection: 0 the Change, 1 its Theme, 2 the whole PR.
 type insightState struct {
-	open    bool
-	wide    int
-	runs    []*run
-	sel     int // selected Finding of the scope on show
-	ask     input
-	tried   map[string]bool             // cache entries already looked for
-	consent *consentAsk                 // set while the drawer asks to run the PR's code
-	benches map[string][]agent.BenchCmd // matching benchmarks by scope
+	open     bool
+	wide     int
+	runs     []*run
+	sel      int // selected Finding of the scope on show
+	ask      input
+	tried    map[string]bool             // cache entries already looked for
+	consent  *consentAsk                 // set while the drawer asks to run the PR's code
+	benches  map[string][]agent.BenchCmd // matching benchmarks by scope
+	lookPath map[string]bool             // cached exec.LookPath hits keyed by name+"\x00"+PATH
 }
 
 type insightMsg struct {
@@ -85,6 +87,20 @@ func (m *Model) widen() tea.Cmd {
 	return nil
 }
 
+func (m *Model) hasCLI(name string) bool {
+	key := name + "\x00" + os.Getenv("PATH")
+	if ok, cached := m.ins.lookPath[key]; cached {
+		return ok
+	}
+	_, err := exec.LookPath(name)
+	ok := err == nil
+	if m.ins.lookPath == nil {
+		m.ins.lookPath = map[string]bool{}
+	}
+	m.ins.lookPath[key] = ok
+	return ok
+}
+
 // insightOff is why LLM-backed Insights cannot run, or "". Command-backed
 // ones (linters, Tests) need no LLM and run regardless.
 func (m *Model) insightOff() string {
@@ -92,7 +108,7 @@ func (m *Model) insightOff() string {
 		return "LLM Insights off (--no-llm)"
 	}
 	if p := agent.Provider(m.modelSpec()); strings.HasSuffix(p.Wire, "-cli") {
-		if _, err := exec.LookPath(p.Name); err != nil {
+		if !m.hasCLI(p.Name) {
 			return "LLM Insights off: " + p.Name + " is not installed"
 		}
 	}
@@ -101,7 +117,11 @@ func (m *Model) insightOff() string {
 
 // llmOff is why d's LLM half cannot run, or "".
 func (m *Model) llmOff(d agent.InsightDef) string {
-	if off := m.insightOff(); off != "" {
+	return m.llmOffWith(d, m.insightOff())
+}
+
+func (m *Model) llmOffWith(d agent.InsightDef, off string) string {
+	if off != "" {
 		return off
 	}
 	if p := agent.Provider(m.modelSpec()); d.NeedsRepo && !p.Repo {
@@ -189,7 +209,11 @@ func (m *Model) startRun(d agent.InsightDef, sc agent.Scope, q string) tea.Cmd {
 		Repo: m.repo.Owner + "/" + m.repo.Name, Title: m.pr.Title, Body: m.pr.Body,
 		Dir: m.wt.Path, Model: m.modelSpec(), Effort: m.llm.opts.Effort,
 	}, q)
-	path, base := m.insightPath(d, sc), firstNew(sc.Changes[0])
+	base := 0
+	if len(sc.Changes) > 0 {
+		base = firstNew(sc.Changes[0])
+	}
+	path := m.insightPath(d, sc)
 	return func() tea.Msg {
 		var res agent.InsightResult
 		err := agent.Run(ctx, job, &res)
@@ -221,6 +245,10 @@ func (m *Model) insightUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case insightMsg:
 		r := msg.r
+		if r.cancel != nil {
+			r.cancel()
+			r.cancel = nil
+		}
 		switch {
 		case errors.Is(msg.err, context.Canceled):
 			return nil, true
@@ -272,6 +300,8 @@ func firstNew(c *analysis.Change) int {
 	return 0
 }
 
+var insightKeyReplacer = strings.NewReplacer(":", "-", "/", "-")
+
 // insightPath is where d's result for sc is cached, or "" when it is not:
 // ponytail: only single-Change runs are cached (by Change ID); Theme and PR
 // runs stay in memory. Add a key over the Change IDs if reruns hurt.
@@ -280,7 +310,7 @@ func (m *Model) insightPath(d agent.InsightDef, sc agent.Scope) string {
 		return ""
 	}
 	// Keyed by model and effort too: one model's Findings are not another's.
-	who := strings.NewReplacer(":", "-", "/", "-").Replace(m.modelSpec() + "-" + m.llm.opts.Effort)
+	who := insightKeyReplacer.Replace(m.modelSpec() + "-" + m.llm.opts.Effort)
 	p, _ := store.Cache("insights", m.repo.Owner, m.repo.Name, d.Key, who, sc.Key()+".json")
 	return p
 }
@@ -288,7 +318,7 @@ func (m *Model) insightPath(d agent.InsightDef, sc agent.Scope) string {
 // loadCached adds the cached results for the Change sc to the runs, once. It
 // is called from the view, so returning to a Change shows them at once.
 func (m *Model) loadCached(sc agent.Scope) {
-	if sc.Kind != agent.ChangeScope {
+	if sc.Kind != agent.ChangeScope || len(sc.Changes) == 0 {
 		return
 	}
 	if m.ins.tried == nil {
@@ -416,7 +446,7 @@ func (m *Model) drawerView() string {
 				continue
 			}
 			item := fmt.Sprintf("%d %s", i+1, d.Name)
-			if sc.Kind > d.Widest || m.llmOff(d) != "" && (d.Backend == agent.LLM || d.Backend == agent.Ask) {
+			if sc.Kind > d.Widest || m.llmOffWith(d, off) != "" && (d.Backend == agent.LLM || d.Backend == agent.Ask) {
 				item = dim.Render(item)
 			}
 			menu = append(menu, item)
@@ -437,7 +467,7 @@ func (m *Model) drawerView() string {
 		case r.state == running:
 			lines = append(lines, dim.Render(m.spinFrame()+" "+name+" running"))
 		case r.state == failed:
-			for _, wl := range strings.Split(ansi.Wrap("✗ "+name+" failed: "+r.err.Error(), iw, ""), "\n") {
+			for wl := range strings.SplitSeq(ansi.Wrap("✗ "+name+" failed: "+r.err.Error(), iw, ""), "\n") {
 				lines = append(lines, warn.Render(wl))
 			}
 		case len(r.fs) == 0:

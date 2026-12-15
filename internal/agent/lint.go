@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
 )
@@ -60,7 +62,7 @@ func parseGolangci(out []byte) []Finding {
 		}
 	}
 	json.Unmarshal(out, &r)
-	var fs []Finding
+	fs := make([]Finding, 0, len(r.Issues))
 	for _, i := range r.Issues {
 		fs = append(fs, Finding{File: i.Pos.Filename, Line: i.Pos.Line, Text: i.Text + " (" + i.FromLinter + ")"})
 	}
@@ -73,7 +75,7 @@ func parseRuff(out []byte) []Finding {
 		Location                struct{ Row int }
 	}
 	json.Unmarshal(out, &r)
-	var fs []Finding
+	fs := make([]Finding, 0, len(r))
 	for _, i := range r {
 		fs = append(fs, Finding{File: i.Filename, Line: i.Location.Row, Text: i.Message + " (" + i.Code + ")"})
 	}
@@ -150,32 +152,55 @@ func touches(cs []*analysis.Change, exts []string) bool {
 	return false
 }
 
-// RunLinters runs the planned linters in dir and returns their Findings on
-// the changed lines.
+// RunLinters runs the planned linters in dir concurrently and returns their
+// Findings on the changed lines.
 func RunLinters(ctx context.Context, dir string, perf bool, run []Linter, cs []*analysis.Change) (fs []Finding, notes []string) {
-	for _, l := range run {
+	if len(run) == 0 || ctx.Err() != nil {
+		return nil, nil
+	}
+	type result struct {
+		fs   []Finding
+		note string
+	}
+	results := make([]result, len(run))
+	runOne := func(i int, l Linter) {
+		if ctx.Err() != nil {
+			return
+		}
 		args := l.Style
 		if perf {
 			args = l.Perf
 		}
 		cmd := exec.CommandContext(ctx, l.Tool, args...)
 		cmd.Dir = dir
+		setProcessGroup(cmd)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
+		if ctx.Err() != nil {
+			return
+		}
 		got := l.Parse(out)
 		if len(got) == 0 && err != nil && !json.Valid(out) {
-			notes = append(notes, fmt.Sprintf("%s failed: %s", l.Tool, strings.TrimSpace(nonBlank(stderr.String(), err.Error()))))
-			continue
+			results[i].note = fmt.Sprintf("%s failed: %s", l.Tool, strings.TrimSpace(cmp.Or(strings.TrimSpace(stderr.String()), err.Error())))
+			return
 		}
-		fs = append(fs, FilterChanged(Anchor(dir, got), cs)...)
+		results[i].fs = FilterChanged(Anchor(dir, got), cs)
 	}
-	return
-}
-
-func nonBlank(a, b string) string {
-	if strings.TrimSpace(a) != "" {
-		return a
+	if len(run) == 1 {
+		runOne(0, run[0])
+	} else {
+		var wg sync.WaitGroup
+		for i, l := range run {
+			wg.Go(func() { runOne(i, l) })
+		}
+		wg.Wait()
 	}
-	return b
+	for _, r := range results {
+		if r.note != "" {
+			notes = append(notes, r.note)
+		}
+		fs = append(fs, r.fs...)
+	}
+	return fs, notes
 }

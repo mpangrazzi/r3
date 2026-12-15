@@ -84,6 +84,20 @@ func (m *Model) draftsAt(c *analysis.Change, i int) []int {
 	return app.DraftsAt(m.rv.draft, c, i)
 }
 
+// hasDraftsFor reports whether file has any saved draft comments or an active
+// inline draft editor, so codeRows can skip per-line draft scans when false.
+func (m *Model) hasDraftsFor(file string) bool {
+	if (m.rv.phase == composing || m.rv.phase == suggesting) && !m.rv.fromReview && m.rv.target.Path == file {
+		return true
+	}
+	for i := range m.rv.draft.Comments {
+		if m.rv.draft.Comments[i].Path == file {
+			return true
+		}
+	}
+	return false
+}
+
 // draftRows are the rows shown under line i of c: its drafts, and the editor
 // when a comment or suggestion is being composed there.
 func (m *Model) draftRows(c *analysis.Change, i int) (out []string, idx []int) {

@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -14,9 +15,7 @@ func sizesWithTests(fork bool) apptest.PR {
 	pr := sizes
 	pr.Fork = fork
 	pr.Base = map[string]string{}
-	for k, v := range sizes.Base {
-		pr.Base[k] = v
-	}
+	maps.Copy(pr.Base, sizes.Base)
 	pr.Base["widget/size_test.go"] = "package widget\n\nimport \"testing\"\n\nfunc TestSmall(t *testing.T) { _ = Small() }\n\nfunc TestLargeIsBig(t *testing.T) {\n\tif Large() < 10 {\n\t\tt.Fatal(\"small\")\n\t}\n}\n"
 	return pr
 }

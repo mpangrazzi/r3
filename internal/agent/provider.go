@@ -151,27 +151,45 @@ func postJSON(ctx context.Context, url string, headers map[string]string, payloa
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, &Error{Subtype: "network", Detail: firstLine(err.Error())}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, &Error{Subtype: "network", Detail: firstLine(err.Error()), Err: err}
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	const maxResponseBytes = 4 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, &Error{Subtype: "network", Detail: firstLine(err.Error()), Err: err}
 	}
-	if resp.StatusCode >= 400 {
+	if len(data) > maxResponseBytes {
+		return nil, &Error{Subtype: "response_too_large", Detail: "provider response exceeded 4 MiB"}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, &Error{Subtype: fmt.Sprintf("http_%d", resp.StatusCode), Detail: firstLine(string(data))}
 	}
 	return data, nil
 }
 
+type chatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
 func callAnthropic(ctx context.Context, url, apiKey, model, system, prompt string) (string, error) {
-	payload := map[string]any{
-		"model":      model,
-		"max_tokens": 8192,
-		"system":     system,
-		"messages": []map[string]string{
-			{"role": "user", "content": prompt},
-		},
+	payload := struct {
+		Model     string        `json:"model"`
+		MaxTokens int           `json:"max_tokens"`
+		System    string        `json:"system"`
+		Messages  []chatMessage `json:"messages"`
+	}{
+		Model:     model,
+		MaxTokens: 8192,
+		System:    system,
+		Messages:  []chatMessage{{Role: "user", Content: prompt}},
 	}
 	data, err := postJSON(ctx, url, map[string]string{
 		"x-api-key":         apiKey,
@@ -188,7 +206,7 @@ func callAnthropic(ctx context.Context, url, apiKey, model, system, prompt strin
 		StopReason string `json:"stop_reason"`
 	}
 	if err := json.Unmarshal(data, &parsed); err != nil {
-		return "", &Error{Subtype: "invalid_response", Detail: err.Error()}
+		return "", &Error{Subtype: "invalid_response", Detail: err.Error(), Err: err}
 	}
 	var sb strings.Builder
 	for _, block := range parsed.Content {
@@ -206,17 +224,23 @@ func callAnthropic(ctx context.Context, url, apiKey, model, system, prompt strin
 }
 
 func callOpenAICompat(ctx context.Context, url, apiKey, model, system, prompt string) (string, error) {
-	payload := map[string]any{
-		"model": model,
-		"messages": []map[string]string{
-			{"role": "system", "content": system},
-			{"role": "user", "content": prompt},
+	payload := struct {
+		Model          string        `json:"model"`
+		Messages       []chatMessage `json:"messages"`
+		ResponseFormat struct {
+			Type string `json:"type"`
+		} `json:"response_format"`
+	}{
+		Model: model,
+		Messages: []chatMessage{
+			{Role: "system", Content: system},
+			{Role: "user", Content: prompt},
 		},
-		"response_format": map[string]string{"type": "json_object"},
 	}
-	headers := map[string]string{}
+	payload.ResponseFormat.Type = "json_object"
+	var headers map[string]string
 	if apiKey != "" {
-		headers["Authorization"] = "Bearer " + apiKey
+		headers = map[string]string{"Authorization": "Bearer " + apiKey}
 	}
 	data, err := postJSON(ctx, url, headers, payload)
 	if err != nil {
@@ -231,7 +255,7 @@ func callOpenAICompat(ctx context.Context, url, apiKey, model, system, prompt st
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(data, &parsed); err != nil {
-		return "", &Error{Subtype: "invalid_response", Detail: err.Error()}
+		return "", &Error{Subtype: "invalid_response", Detail: err.Error(), Err: err}
 	}
 	if len(parsed.Choices) > 0 && parsed.Choices[0].FinishReason == "length" {
 		return "", &Error{Subtype: "truncated", Detail: "the answer outgrew the model's output limit"}

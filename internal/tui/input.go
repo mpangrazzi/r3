@@ -120,21 +120,21 @@ func (in *input) viewWidth(w int) string {
 		width += rw
 		start--
 	}
-	tail := ""
+	var tail strings.Builder
 	rem := budget - width
 	for _, r := range after {
 		rw := ansi.StringWidth(string(r))
 		if rw > rem {
 			break
 		}
-		tail += string(r)
+		tail.WriteRune(r)
 		rem -= rw
 	}
 	prefix := "↳ "
 	if start > 0 {
 		prefix = "↳ …"
 	}
-	return prefix + string(before[start:]) + "▏" + tail
+	return prefix + string(before[start:]) + "▏" + tail.String()
 }
 
 // viewLines renders a multi-line input with the cursor ▏ placed on its line,

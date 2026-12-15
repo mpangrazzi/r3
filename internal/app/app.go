@@ -35,7 +35,7 @@ type LastOpen struct {
 	WT repo.Worktree
 }
 
-var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
+var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)(?:/.*)?$`)
 
 // OpenRepo checks git and locates the clone containing dir.
 func OpenRepo(dir string) (*repo.Repo, error) {
@@ -64,20 +64,27 @@ func ParsePRArg(r *repo.Repo, arg string) (int, error) {
 // GitHub PR description, skipping HTML template comments, markdown headings,
 // badges, and checklist boilerplate.
 func PRDescriptionSummary(body string) string {
-	for {
-		start := strings.Index(body, "<!--")
-		if start < 0 {
-			break
+	if strings.Contains(body, "<!--") {
+		var clean strings.Builder
+		clean.Grow(len(body))
+		for rest := body; rest != ""; {
+			start := strings.Index(rest, "<!--")
+			if start < 0 {
+				clean.WriteString(rest)
+				break
+			}
+			clean.WriteString(rest[:start])
+			after := rest[start+4:]
+			_, after0, ok := strings.Cut(after, "-->")
+			if !ok {
+				break
+			}
+			rest = after0
 		}
-		end := strings.Index(body[start+4:], "-->")
-		if end < 0 {
-			body = body[:start]
-			break
-		}
-		body = body[:start] + body[start+4+end+3:]
+		body = clean.String()
 	}
 	var para []string
-	for _, raw := range strings.Split(body, "\n") {
+	for raw := range strings.SplitSeq(body, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" {
 			if len(para) > 0 {
@@ -98,8 +105,10 @@ func PRDescriptionSummary(body string) string {
 		}
 	}
 	out := strings.Join(para, " ")
-	if rs := []rune(out); len(rs) > 260 {
-		out = strings.TrimSpace(string(rs[:259])) + "…"
+	if len(out) > 260 {
+		if rs := []rune(out); len(rs) > 260 {
+			out = strings.TrimSpace(string(rs[:259])) + "…"
+		}
 	}
 	return out
 }
@@ -335,7 +344,8 @@ func RunOverview(ctx context.Context, r *analysis.Review, pr github.PR, wt repo.
 	job, omitted, total := agent.OverviewJob(r, agent.Context{Title: pr.Title, Body: pr.Body, Dir: wt.Path, Model: model, Effort: effort}, s.GoalPrompt, s.ThemesPrompt)
 	out := OverviewOutput{Omitted: omitted, Total: total}
 	// Everything that shapes the answer except the digest, which wt's range fixes.
-	key := fmt.Sprintf("%s-%s-%.8x", wt.Base, wt.Head, sha256.Sum256([]byte(model+"\x00"+effort+"\x00"+job.Prompt[:strings.Index(job.Prompt, "\n---\n")])))
+	promptHead, _, _ := strings.Cut(job.Prompt, "\n---\n")
+	key := fmt.Sprintf("%s-%s-%.8x", wt.Base, wt.Head, sha256.Sum256([]byte(model+"\x00"+effort+"\x00"+promptHead)))
 	path, err := store.Cache("overview", owner, name, key+".json")
 	if err != nil {
 		return out, err

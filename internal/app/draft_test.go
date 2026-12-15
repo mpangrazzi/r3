@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,5 +94,30 @@ func TestDefaultGoalUsesPRDescription(t *testing.T) {
 	}
 	if got := DefaultGoal("Fix worker flush", "<!-- empty -->\n## Summary\n- [ ] todo\n"); got != "Fix worker flush" {
 		t.Errorf("DefaultGoal with template-only body = %q, want title only", got)
+	}
+}
+
+func TestTargetForRejectsInvalidRangeAndSaveReviewedSkipsFalse(t *testing.T) {
+	c := &analysis.Change{File: "a.go", Lines: []analysis.Line{{Kind: '+', New: 1, Text: "x"}}}
+	if _, ok := TargetFor(c, -1, 0); ok {
+		t.Error("TargetFor accepted negative lo")
+	}
+	if _, ok := TargetFor(c, 1, 0); ok {
+		t.Error("TargetFor accepted lo > hi")
+	}
+	p := filepath.Join(t.TempDir(), "rev.json")
+	if err := SaveReviewedFile(p, map[string]bool{"kept": true, "dropped": false}, Progress{Done: 1, Total: 2}); err != nil {
+		t.Fatal(err)
+	}
+	var got ReviewedFile
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.IDs) != 1 || got.IDs[0] != "kept" {
+		t.Errorf("SaveReviewedFile wrote %+v, want only kept", got.IDs)
 	}
 }

@@ -3,28 +3,50 @@
 package proc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 )
 
+type exitError struct {
+	msg string
+	err error
+}
+
+func (e *exitError) Error() string { return e.msg }
+func (e *exitError) Unwrap() error { return e.err }
+
 // Run runs name with args in dir ("" for the current one), with stdin as its
 // input (nil for none), and returns its stdout.
 func Run(dir string, stdin io.Reader, name string, args ...string) ([]byte, error) {
-	cmd := exec.Command(name, args...)
+	return RunContext(context.Background(), dir, stdin, name, args...)
+}
+
+// RunContext is Run bounded by ctx.
+func RunContext(ctx context.Context, dir string, stdin io.Reader, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir, cmd.Stdin = dir, stdin
+	if name == "git" {
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	}
 	out, err := cmd.Output()
 	if err == nil {
 		return out, nil
 	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	// The subcommand names the failure; a GraphQL query, a refspec list or a
 	// commit message would push stderr, which explains it, off the screen.
 	sub := strings.Join(args[:min(len(args), 2)], " ")
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		return nil, fmt.Errorf("%s %s: %s", name, sub, strings.TrimSpace(string(ee.Stderr)))
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+		if stderr := strings.TrimSpace(string(ee.Stderr)); stderr != "" {
+			return nil, &exitError{msg: fmt.Sprintf("%s %s: %s", name, sub, stderr), err: ee}
+		}
 	}
 	return nil, fmt.Errorf("%s %s: %w", name, sub, err)
 }

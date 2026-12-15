@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"maps"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -18,9 +19,7 @@ const benchstatCSV = ",base.txt,,head.txt,,,\n,sec/op,CI,sec/op,CI,vs base,P\nLa
 func sizesWithBench() apptest.PR {
 	pr := sizes
 	pr.Base = map[string]string{}
-	for k, v := range sizes.Base {
-		pr.Base[k] = v
-	}
+	maps.Copy(pr.Base, sizes.Base)
 	pr.Base["widget/size_test.go"] = "package widget\n\nimport \"testing\"\n\nfunc BenchmarkSmall(b *testing.B) { Small() }\n\nfunc BenchmarkLarge(b *testing.B) {\n\tfor i := 0; i < b.N; i++ {\n\t\tLarge()\n\t}\n}\n"
 	return pr
 }

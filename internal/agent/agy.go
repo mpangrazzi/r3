@@ -1,10 +1,10 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 )
@@ -40,6 +40,7 @@ func runAgy(ctx context.Context, model string, j Job, out any) error {
 	}
 	cmd := exec.CommandContext(ctx, "agy", args...)
 	cmd.Dir = dir // stdin stays nil: the null device
+	setProcessGroup(cmd)
 	stdout, runErr := cmd.Output()
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -50,15 +51,18 @@ func runAgy(ctx context.Context, model string, j Job, out any) error {
 		StructuredOutput json.RawMessage `json:"structured_output"`
 	}
 	if err := json.Unmarshal(stdout, &res); err != nil || res.Status == "" {
-		detail := fmt.Sprint(runErr)
+		detail := ""
+		if runErr != nil {
+			detail = runErr.Error()
+		}
 		if len(stdout) > 0 {
 			detail = firstLine(string(stdout))
 		}
-		var ee *exec.ExitError
-		if errors.As(runErr, &ee) && len(ee.Stderr) > 0 {
+		if ee, ok := errors.AsType[*exec.ExitError](runErr); ok && len(ee.Stderr) > 0 {
 			detail = firstLine(string(ee.Stderr))
 		}
-		return &Error{Subtype: "no_result", Detail: detail}
+		detail = cmp.Or(detail, "empty or non-JSON output")
+		return &Error{Subtype: "no_result", Detail: detail, Err: runErr}
 	}
 	if res.Status != "SUCCESS" {
 		return &Error{Subtype: res.Status, Detail: firstLine(res.Response)}
@@ -67,7 +71,7 @@ func runAgy(ctx context.Context, model string, j Job, out any) error {
 		return &Error{Subtype: "no_structured_output", Detail: firstLine(res.Response)}
 	}
 	if err := json.Unmarshal(res.StructuredOutput, out); err != nil {
-		return &Error{Subtype: "invalid_output", Detail: err.Error()}
+		return &Error{Subtype: "invalid_output", Detail: err.Error(), Err: err}
 	}
 	return nil
 }

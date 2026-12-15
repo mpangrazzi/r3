@@ -17,7 +17,23 @@ const ExpandFallbackLines = 25
 // shows around and between c's own lines: fill[i] goes before c.Lines[i], and
 // fill[len(c.Lines)] after the last of them.
 func ContextSpans(wtPath string, c *analysis.Change, level int) (fill [][]analysis.Line) {
-	fill = make([][]analysis.Line, len(c.Lines)+1)
+	if c == nil || level == 0 || wtPath == "" {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Join(wtPath, c.File))
+	if err != nil {
+		return nil
+	}
+	text := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	return ContextSpansFromLines(text, c, level)
+}
+
+// ContextSpansFromLines computes the same spans as ContextSpans using pre-read
+// head-side file lines, avoiding repeated disk reads while scrolling.
+func ContextSpansFromLines(text []string, c *analysis.Change, level int) (fill [][]analysis.Line) {
+	if c == nil || level == 0 || len(text) == 0 {
+		return nil
+	}
 	first, last := 0, 0
 	for _, l := range c.Lines {
 		if l.New > 0 {
@@ -25,16 +41,17 @@ func ContextSpans(wtPath string, c *analysis.Change, level int) (fill [][]analys
 			last = l.New
 		}
 	}
-	if level == 0 || first == 0 || wtPath == "" {
-		return fill
+	if first == 0 {
+		return nil
 	}
-	b, err := os.ReadFile(filepath.Join(wtPath, c.File))
-	if err != nil {
-		return fill
-	}
-	text := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-	span := func(lo, hi int) (out []analysis.Line) {
-		for n := max(1, lo); n <= min(hi, len(text)); n++ {
+	fill = make([][]analysis.Line, len(c.Lines)+1)
+	span := func(lo, hi int) []analysis.Line {
+		lo, hi = max(1, lo), min(hi, len(text))
+		if lo > hi {
+			return nil
+		}
+		out := make([]analysis.Line, 0, hi-lo+1)
+		for n := lo; n <= hi; n++ {
 			out = append(out, analysis.Line{Kind: ' ', New: n, Text: text[n-1]})
 		}
 		return out
@@ -71,6 +88,9 @@ func FindHits(r *analysis.Review, q string) []SearchHit {
 	for ti, t := range r.Themes {
 		for ci, id := range t.ChangeIDs {
 			c := r.Changes[id]
+			if c == nil {
+				continue
+			}
 			if strings.Contains(strings.ToLower(c.Symbol+" "+c.File), q) {
 				hs = append(hs, SearchHit{ti, ci, -1})
 			}
@@ -89,10 +109,16 @@ func FindHits(r *analysis.Review, q string) []SearchHit {
 
 // NoiseFiles groups a Noise Theme's Changes by file, summing their lines.
 func NoiseFiles(r *analysis.Review, t analysis.Theme) []*analysis.Change {
+	if r == nil {
+		return nil
+	}
 	var order []string
-	sum := map[string]*analysis.Change{}
+	sum := make(map[string]*analysis.Change, len(t.ChangeIDs))
 	for _, id := range t.ChangeIDs {
 		c := r.Changes[id]
+		if c == nil {
+			continue
+		}
 		if sum[c.File] == nil {
 			cp := *c
 			cp.Lines = nil
@@ -115,7 +141,11 @@ func ThemeRaisedSignals(r *analysis.Review, t analysis.Theme) int {
 	}
 	n := 0
 	for _, id := range t.ChangeIDs {
-		for _, s := range r.Changes[id].Signals {
+		c := r.Changes[id]
+		if c == nil {
+			continue
+		}
+		for _, s := range c.Signals {
 			if s.Raised() {
 				n++
 			}

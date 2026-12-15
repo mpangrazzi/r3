@@ -2,7 +2,7 @@ package analysis
 
 import (
 	"path"
-	"regexp"
+	"slices"
 	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -34,7 +34,7 @@ type Metric struct {
 
 // MetricFor returns the registry row for file's language and metric name.
 func MetricFor(file, name string) (Metric, bool) {
-	if g := grammars[extOf(file)]; g != nil {
+	if g := grammars[path.Ext(file)]; g != nil {
 		for _, m := range g.metrics {
 			if m.Name == name {
 				return m, true
@@ -42,10 +42,6 @@ func MetricFor(file, name string) (Metric, bool) {
 		}
 	}
 	return Metric{}, false
-}
-
-func extOf(file string) string {
-	return path.Ext(file)
 }
 
 var (
@@ -107,30 +103,59 @@ var (
 
 // --- tree helpers -----------------------------------------------------------
 
-func kids(n *sitter.Node) []*sitter.Node {
-	out := make([]*sitter.Node, 0, n.ChildCount())
-	for i := range n.ChildCount() {
-		out = append(out, n.Child(i))
-	}
-	return out
-}
-
 func set(kinds ...string) map[string]bool {
-	m := map[string]bool{}
+	m := make(map[string]bool, len(kinds))
 	for _, k := range kinds {
 		m[k] = true
 	}
 	return m
 }
 
-// each calls f for every descendant of n (not n itself); f returns false to
-// skip a node's children.
-func each(n *sitter.Node, f func(*sitter.Node) bool) {
-	for _, c := range kids(n) {
-		if f(c) {
-			each(c, f)
+// forEachChild calls f for every direct child of n via a TreeCursor, avoiding
+// slice allocations and repeated index lookups. f returns false to stop early.
+func forEachChild(n *sitter.Node, f func(child *sitter.Node, field string) bool) {
+	if n == nil {
+		return
+	}
+	cur := n.Walk()
+	defer cur.Close()
+	if !cur.GotoFirstChild() {
+		return
+	}
+	for {
+		if !f(cur.Node(), cur.FieldName()) {
+			return
+		}
+		if !cur.GotoNextSibling() {
+			return
 		}
 	}
+}
+
+// each calls f for every descendant of n (not n itself) using a single
+// TreeCursor; f returns false to skip a node's children.
+func each(n *sitter.Node, f func(*sitter.Node) bool) {
+	if n == nil {
+		return
+	}
+	cur := n.Walk()
+	defer cur.Close()
+	var walk func()
+	walk = func() {
+		if !cur.GotoFirstChild() {
+			return
+		}
+		for {
+			if f(cur.Node()) {
+				walk()
+			}
+			if !cur.GotoNextSibling() {
+				break
+			}
+		}
+		cur.GotoParent()
+	}
+	walk()
 }
 
 func op(n *sitter.Node, src []byte) string {
@@ -160,7 +185,17 @@ func goCyclo(fn *sitter.Node, src []byte) int {
 	return c
 }
 
-var capture = regexp.MustCompile(`^[A-Za-z_]\w*$`)
+func isCaptureIdent(s string) bool {
+	if len(s) == 0 || !(s[0] >= 'a' && s[0] <= 'z' || s[0] >= 'A' && s[0] <= 'Z' || s[0] == '_') {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if !isWordByte(s[i]) {
+			return false
+		}
+	}
+	return true
+}
 
 func pyCyclo(fn *sitter.Node, src []byte) int {
 	c := 1
@@ -170,16 +205,17 @@ func pyCyclo(fn *sitter.Node, src []byte) int {
 			"except_clause", "except_group_clause", "finally_clause", "function_definition":
 			c++
 		case "else_clause":
-			if n.Parent().Kind() == "try_statement" {
+			if parentIs(n, "try_statement") {
 				c++
 			}
 		case "match_statement":
 			var cases []*sitter.Node
 			each(n, func(m *sitter.Node) bool {
-				if m.Kind() == "case_clause" {
+				k := m.Kind()
+				if k == "case_clause" {
 					cases = append(cases, m)
 				}
-				return m.Kind() == "block"
+				return k == "block"
 			})
 			c += len(cases)
 			if len(cases) > 0 && irrefutable(cases[len(cases)-1], src) {
@@ -196,13 +232,16 @@ func irrefutable(c *sitter.Node, src []byte) bool {
 	if c.ChildByFieldName("guard") != nil {
 		return false
 	}
-	for _, k := range kids(c) {
+	res := false
+	forEachChild(c, func(k *sitter.Node, _ string) bool {
 		if k.Kind() == "case_pattern" {
 			t := k.Utf8Text(src)
-			return capture.MatchString(t) && t != "None" && t != "True" && t != "False"
+			res = isCaptureIdent(t) && t != "None" && t != "True" && t != "False"
+			return false
 		}
-	}
-	return false
+		return true
+	})
+	return res
 }
 
 var jsFuncs = set("function_declaration", "function_expression", "function", "arrow_function",
@@ -211,10 +250,11 @@ var jsFuncs = set("function_declaration", "function_expression", "function", "ar
 func jsCyclo(fn *sitter.Node, src []byte) int {
 	c := 1
 	each(fn, func(n *sitter.Node) bool {
-		if jsFuncs[n.Kind()] {
+		k := n.Kind()
+		if jsFuncs[k] {
 			return false
 		}
-		switch n.Kind() {
+		switch k {
 		case "if_statement", "for_statement", "for_in_statement", "while_statement", "do_statement",
 			"catch_clause", "ternary_expression", "switch_case", "optional_chain",
 			"assignment_pattern", "object_assignment_pattern":
@@ -267,36 +307,48 @@ func isAlt(n *sitter.Node, parent string) bool {
 }
 
 func (l cogLang) score(fn *sitter.Node, src []byte) int {
+	if fn == nil {
+		return 0
+	}
 	total, recursed := 0, false
-	var walk func(n *sitter.Node, nest int)
-	walk = func(n *sitter.Node, nest int) {
-		k := n.Kind()
-		switch {
-		case l.flat(n):
-			total++
-		case l.structural[k]:
-			total += 1 + nest
-			nest++
-		case l.funcs[k]:
-			nest++
-		case l.jump != nil && l.jump(n):
-			total++
-		case k == "call_expression" && l.recursive != "" && !recursed:
-			if f := n.ChildByFieldName("function"); f != nil && f.Kind() == "identifier" && f.Utf8Text(src) == l.recursive {
-				recursed = true
+	cur := fn.Walk()
+	defer cur.Close()
+	var walk func(nest int)
+	walk = func(nest int) {
+		if !cur.GotoFirstChild() {
+			return
+		}
+		for {
+			n := cur.Node()
+			k := n.Kind()
+			childNest := nest
+			switch {
+			case l.flat(n):
 				total++
+			case l.structural[k]:
+				total += 1 + nest
+				childNest++
+			case l.funcs[k]:
+				childNest++
+			case l.jump != nil && l.jump(n):
+				total++
+			case k == "call_expression" && l.recursive != "" && !recursed:
+				if f := n.ChildByFieldName("function"); f != nil && f.Kind() == "identifier" && f.Utf8Text(src) == l.recursive {
+					recursed = true
+					total++
+				}
+			}
+			if (k == "binary_expression" || k == "boolean_operator") && l.logic(n, src) != "" && !l.inSequence(n, src) {
+				total += changes(l, n, src)
+			}
+			walk(childNest)
+			if !cur.GotoNextSibling() {
+				break
 			}
 		}
-		if o := l.logic(n, src); o != "" && !l.inSequence(n, src) {
-			total += changes(l, n, src)
-		}
-		for _, c := range kids(n) {
-			walk(c, nest)
-		}
+		cur.GotoParent()
 	}
-	for _, c := range kids(fn) {
-		walk(c, 0)
-	}
+	walk(0)
 	return total
 }
 
@@ -320,7 +372,8 @@ func (l cogLang) inSequence(n *sitter.Node, src []byte) bool {
 
 // changes counts the runs of one operator in the flattened expression n.
 func changes(l cogLang, n *sitter.Node, src []byte) int {
-	var ops []string
+	c := 0
+	prev := ""
 	var flatten func(n *sitter.Node)
 	flatten = func(n *sitter.Node) {
 		n = unparen(n)
@@ -332,26 +385,22 @@ func changes(l cogLang, n *sitter.Node, src []byte) int {
 			return
 		}
 		flatten(n.ChildByFieldName("left"))
-		ops = append(ops, o)
+		if o != prev {
+			c++
+			prev = o
+		}
 		flatten(n.ChildByFieldName("right"))
 	}
 	flatten(n)
-	c := 0
-	for i, o := range ops {
-		if i == 0 || o != ops[i-1] {
-			c++
-		}
-	}
 	return c
 }
 
 func binLogic(ops ...string) func(*sitter.Node, []byte) string {
 	return func(n *sitter.Node, src []byte) string {
 		if k := n.Kind(); k == "binary_expression" || k == "boolean_operator" {
-			for _, o := range ops {
-				if v := op(n, src); v == o {
-					return v
-				}
+			v := op(n, src)
+			if slices.Contains(ops, v) {
+				return v
 			}
 		}
 		return ""
@@ -438,12 +487,16 @@ func goStatements(fn *sitter.Node, src []byte) int {
 
 // goStmts counts the statements directly under n.
 func goStmts(n *sitter.Node) int {
+	if n == nil {
+		return 0
+	}
 	c := 0
-	for _, s := range kids(n) {
+	forEachChild(n, func(s *sitter.Node, _ string) bool {
 		if s.IsNamed() && s.Kind() != "comment" {
 			c += goStmt(s)
 		}
-	}
+		return true
+	})
 	return c
 }
 
@@ -459,11 +512,12 @@ func goStmt(s *sitter.Node) int {
 		return 1 + goStmts(s)
 	case "expression_case", "type_case", "communication_case", "default_case":
 		c := 1
-		for i, k := range kids(s) {
-			if k.IsNamed() && k.Kind() != "comment" && s.FieldNameForChild(uint32(i)) == "" {
+		forEachChild(s, func(k *sitter.Node, field string) bool {
+			if k.IsNamed() && k.Kind() != "comment" && field == "" {
 				c += goStmt(k)
 			}
-		}
+			return true
+		})
 		return c
 	case "short_var_declaration", "assignment_statement":
 		return 1 + funcLits(s.ChildByFieldName("right"))
@@ -487,9 +541,10 @@ func funcLits(n *sitter.Node) int {
 	}
 	c := 0
 	if n.Kind() == "expression_list" {
-		for _, k := range kids(n) {
+		forEachChild(n, func(k *sitter.Node, _ string) bool {
 			c += funcLits(k)
-		}
+			return true
+		})
 	}
 	return c
 }
@@ -497,30 +552,27 @@ func funcLits(n *sitter.Node) int {
 // pyStatements follows pylint's max-statements.
 func pyStatements(fn *sitter.Node, src []byte) int {
 	c := 1
-	var walk func(n *sitter.Node)
-	walk = func(n *sitter.Node) {
-		for _, s := range kids(n) {
-			switch s.Kind() {
-			case "block":
-				for i, st := range kids(s) {
-					if st.IsNamed() && st.Kind() != "comment" && st.Kind() != "try_statement" && !(i == 0 && isDocstring(st)) {
-						c++
-					}
-				}
-			case "elif_clause", "except_clause", "except_group_clause", "finally_clause":
-				c++
-			case "else_clause": // of an if or a try, but not of a loop
-				if !parentIs(s, "for_statement") && !parentIs(s, "while_statement") {
+	each(fn, func(s *sitter.Node) bool {
+		k := s.Kind()
+		switch k {
+		case "block":
+			idx := 0
+			forEachChild(s, func(st *sitter.Node, _ string) bool {
+				if st.IsNamed() && st.Kind() != "comment" && st.Kind() != "try_statement" && !(idx == 0 && isDocstring(st)) {
 					c++
 				}
+				idx++
+				return true
+			})
+		case "elif_clause", "except_clause", "except_group_clause", "finally_clause":
+			c++
+		case "else_clause": // of an if or a try, but not of a loop
+			if !parentIs(s, "for_statement") && !parentIs(s, "while_statement") {
+				c++
 			}
-			if s.Kind() == "function_definition" || s.Kind() == "class_definition" {
-				continue
-			}
-			walk(s)
 		}
-	}
-	walk(fn)
+		return k != "function_definition" && k != "class_definition"
+	})
 	return c
 }
 
@@ -543,28 +595,44 @@ type nestLang struct {
 }
 
 func (l nestLang) depth(fn *sitter.Node) int {
+	if fn == nil {
+		return 0
+	}
 	best := 0
-	var walk func(n *sitter.Node, d int)
-	walk = func(n *sitter.Node, d int) {
-		k := n.Kind()
-		switch {
-		case l.funcs[k]:
-			if !l.reset {
-				return
+	cur := fn.Walk()
+	defer cur.Close()
+	var walk func(d int)
+	walk = func(d int) {
+		if !cur.GotoFirstChild() {
+			return
+		}
+		for {
+			n := cur.Node()
+			k := n.Kind()
+			childD := d
+			skip := false
+			switch {
+			case l.funcs[k]:
+				if !l.reset {
+					skip = true
+				} else {
+					childD = 0
+				}
+			case l.flat != nil && l.flat(n):
+			case l.blocks[k]:
+				childD++
+				best = max(best, childD)
 			}
-			d = 0
-		case l.flat != nil && l.flat(n):
-		case l.blocks[k]:
-			d++
-			best = max(best, d)
+			if !skip {
+				walk(childD)
+			}
+			if !cur.GotoNextSibling() {
+				break
+			}
 		}
-		for _, c := range kids(n) {
-			walk(c, d)
-		}
+		cur.GotoParent()
 	}
-	for _, c := range kids(fn) {
-		walk(c, 0)
-	}
+	walk(0)
 	return best
 }
 
@@ -598,17 +666,21 @@ func goParams(fn *sitter.Node, src []byte) int {
 		return 0
 	}
 	c := 0
-	for _, d := range kids(ps) {
-		for _, k := range kids(d) {
+	forEachChild(ps, func(d *sitter.Node, _ string) bool {
+		forEachChild(d, func(k *sitter.Node, _ string) bool {
 			if k.Kind() == "identifier" {
 				c++
 			}
-		}
-	}
+			return true
+		})
+		return true
+	})
 	return c
 }
 
-var ignoredArg = regexp.MustCompile(`^(_|ignored_|unused_)`)
+func isIgnoredArg(s string) bool {
+	return strings.HasPrefix(s, "_") || strings.HasPrefix(s, "ignored_") || strings.HasPrefix(s, "unused_")
+}
 
 // pyParams follows pylint's max-args.
 func pyParams(fn *sitter.Node, src []byte) int {
@@ -617,7 +689,8 @@ func pyParams(fn *sitter.Node, src []byte) int {
 		return 0
 	}
 	c := 0
-	for i, p := range kids(ps) {
+	firstParam := true
+	forEachChild(ps, func(p *sitter.Node, _ string) bool {
 		var name *sitter.Node
 		switch p.Kind() {
 		case "identifier":
@@ -630,14 +703,17 @@ func pyParams(fn *sitter.Node, src []byte) int {
 			name = p.ChildByFieldName("name")
 		}
 		if name == nil {
-			continue
+			return true
 		}
+		isFirst := firstParam
+		firstParam = false
 		t := name.Utf8Text(src)
-		if ignoredArg.MatchString(t) || i == 1 && (t == "self" || t == "cls") {
-			continue
+		if isIgnoredArg(t) || isFirst && (t == "self" || t == "cls") {
+			return true
 		}
 		c++
-	}
+		return true
+	})
 	return c
 }
 
@@ -651,15 +727,16 @@ func jsParams(fn *sitter.Node, src []byte) int {
 		return 0
 	}
 	c := 0
-	for _, p := range kids(ps) {
+	forEachChild(ps, func(p *sitter.Node, _ string) bool {
 		if !p.IsNamed() || p.Kind() == "comment" {
-			continue
+			return true
 		}
 		if pat := p.ChildByFieldName("pattern"); pat != nil && pat.Kind() == "this" && strings.Contains(p.Utf8Text(src), "void") {
-			continue
+			return true
 		}
 		c++
-	}
+		return true
+	})
 	return c
 }
 
@@ -679,23 +756,27 @@ func funcNode(n *sitter.Node) *sitter.Node {
 }
 
 // measure counts every metric of language g for function node fn.
-func (g *grammar) measure(fn *sitter.Node, src []byte) map[string]int {
-	out := make(map[string]int, len(g.metrics))
-	for _, m := range g.metrics {
-		out[m.Name] = m.count(fn, src)
+func (g *grammar) measure(fn *sitter.Node, src []byte) []int {
+	out := make([]int, len(g.metrics))
+	for i, m := range g.metrics {
+		out[i] = m.count(fn, src)
 	}
 	return out
 }
 
 // signals compares the before and after measures of a modified or added
 // symbol. A deleted symbol has none.
-func signals(g *grammar, before, after map[string]int) []Signal {
+func signals(g *grammar, before, after []int) []Signal {
 	if after == nil {
 		return nil
 	}
-	var out []Signal
-	for _, m := range g.metrics {
-		out = append(out, Signal{m.Name, before[m.Name], after[m.Name], m.Threshold})
+	out := make([]Signal, len(g.metrics))
+	for i, m := range g.metrics {
+		b := 0
+		if i < len(before) {
+			b = before[i]
+		}
+		out[i] = Signal{m.Name, b, after[i], m.Threshold}
 	}
 	return out
 }
@@ -703,11 +784,11 @@ func signals(g *grammar, before, after map[string]int) []Signal {
 // changeSignals is the Signals of a Change of kind in file, given its symbol
 // on each side.
 func changeSignals(file, kind string, base, head *symbol) []Signal {
-	g := grammars[extOf(file)]
+	g := grammars[path.Ext(file)]
 	if g == nil || head == nil || kind == "deleted" {
 		return nil
 	}
-	var before map[string]int
+	var before []int
 	if base != nil && kind != "added" {
 		before = base.measures
 	}

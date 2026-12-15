@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/styles"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/store"
@@ -59,6 +61,30 @@ var builtinThemes = []palette{
 }
 
 var currentPalette = textualDarkPalette()
+
+var (
+	cachedChromaStyle *chroma.Style
+	borderMutedSty    lipgloss.Style
+	borderFocusedSty  lipgloss.Style
+	titleMutedSty     lipgloss.Style
+	titleFocusedSty   lipgloss.Style
+	textMutedSty      lipgloss.Style
+	cyanSty           lipgloss.Style
+	cyanBoldSty       lipgloss.Style
+	keycapKeySty      lipgloss.Style
+	keycapLabelSty    lipgloss.Style
+	progressFillSty   lipgloss.Style
+	progressEmptySty  lipgloss.Style
+	tabActiveSty      lipgloss.Style
+	tabIdleSty        lipgloss.Style
+	scrollTrackStr    string
+	scrollThumbStr    string
+	activePillStr     string
+)
+
+func init() {
+	applyPalette(currentPalette)
+}
 
 func textualDarkPalette() palette {
 	return palette{
@@ -263,6 +289,27 @@ func applyPalette(p palette) {
 	warn = lipgloss.NewStyle().Foreground(p.warnColor)
 	overSty = lipgloss.NewStyle().Foreground(p.delColor).Bold(true)
 	goalTag = lipgloss.NewStyle().Background(p.accentColor).Foreground(p.tabActiveFG).Bold(true)
+
+	cachedChromaStyle = styles.Get(p.chromaStyle)
+	if cachedChromaStyle == nil {
+		cachedChromaStyle = styles.Get("monokai")
+	}
+	borderMutedSty = lipgloss.NewStyle().Foreground(p.borderMuted)
+	borderFocusedSty = lipgloss.NewStyle().Foreground(p.borderFocused)
+	titleMutedSty = lipgloss.NewStyle().Foreground(p.textMuted).Bold(true)
+	titleFocusedSty = lipgloss.NewStyle().Foreground(p.accentColor).Bold(true)
+	textMutedSty = lipgloss.NewStyle().Foreground(p.textMuted)
+	cyanSty = lipgloss.NewStyle().Foreground(p.cyanColor)
+	cyanBoldSty = lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true)
+	keycapKeySty = lipgloss.NewStyle().Background(p.keycapBG).Foreground(p.keycapFG).Bold(true)
+	keycapLabelSty = lipgloss.NewStyle().Background(p.footerBG).Foreground(p.textMuted)
+	progressFillSty = lipgloss.NewStyle().Foreground(p.cyanColor)
+	progressEmptySty = lipgloss.NewStyle().Foreground(p.borderMuted)
+	tabActiveSty = lipgloss.NewStyle().Background(p.tabActiveBG).Foreground(p.tabActiveFG).Bold(true)
+	tabIdleSty = lipgloss.NewStyle().Background(p.headerBG).Foreground(p.tabIdleFG)
+	scrollTrackStr = lipgloss.NewStyle().Foreground(p.scrollTrack).Render("│")
+	scrollThumbStr = lipgloss.NewStyle().Foreground(p.scrollThumb).Render("┃")
+	activePillStr = accent.Render("▎")
 }
 
 // setThemeByName activates a built-in UX + syntax theme by name.
@@ -334,15 +381,9 @@ func panel(title, rightTitle string, lines []string, w, h int, focused bool, sur
 	if iw < 1 || ih < 1 {
 		return ""
 	}
-	p := currentPalette
-	bc := p.borderMuted
+	bSty, tSty := borderMutedSty, titleMutedSty
 	if focused {
-		bc = p.borderFocused
-	}
-	bSty := lipgloss.NewStyle().Foreground(bc)
-	tSty := lipgloss.NewStyle().Foreground(p.textMuted).Bold(true)
-	if focused {
-		tSty = lipgloss.NewStyle().Foreground(p.accentColor).Bold(true)
+		bSty, tSty = borderFocusedSty, titleFocusedSty
 	}
 
 	var topLabel string
@@ -351,7 +392,7 @@ func panel(title, rightTitle string, lines []string, w, h int, focused bool, sur
 	}
 	var rightLabel string
 	if rightTitle != "" {
-		rightLabel = " " + lipgloss.NewStyle().Foreground(p.textMuted).Render(rightTitle) + " "
+		rightLabel = " " + textMutedSty.Render(rightTitle) + " "
 	}
 	tlW := ansi.StringWidth(topLabel)
 	rlW := ansi.StringWidth(rightLabel)
@@ -383,13 +424,13 @@ func panel(title, rightTitle string, lines []string, w, h int, focused bool, sur
 		maxTop := max(1, sc.total-sc.visible)
 		thumbStart = clamp((sc.top*(ih-thumbLen))/maxTop, 0, max(0, ih-thumbLen))
 	}
-	trackChar := lipgloss.NewStyle().Foreground(p.scrollTrack).Render("│")
-	thumbChar := lipgloss.NewStyle().Foreground(p.scrollThumb).Render("┃")
+	trackChar := scrollTrackStr
+	thumbChar := scrollThumbStr
 
 	rows := make([]string, 0, h)
 	rows = append(rows, topBorder)
 	side := bSty.Render("│")
-	for i := 0; i < ih; i++ {
+	for i := range ih {
 		var content string
 		if i < len(lines) {
 			content = ansi.Truncate(lines[i], contentW, "…")
@@ -509,10 +550,7 @@ func fillSurface(s, bg string, width int) string {
 
 // keycap renders a Design System docked footer key binding pill.
 func keycap(k, label string) string {
-	p := currentPalette
-	ks := lipgloss.NewStyle().Background(p.keycapBG).Foreground(p.keycapFG).Bold(true).Render(" " + k + " ")
-	ls := lipgloss.NewStyle().Background(p.footerBG).Foreground(p.textMuted).Render(" " + label + " ")
-	return ks + ls
+	return keycapKeySty.Render(" "+k+" ") + keycapLabelSty.Render(" "+label+" ")
 }
 
 // progressBar renders a compact visual progress bar (e.g. "████░░").
@@ -521,23 +559,17 @@ func progressBar(done, total, barW int) string {
 		return ""
 	}
 	filled := clamp((done*barW)/total, 0, barW)
-	p := currentPalette
-	fSty := lipgloss.NewStyle().Foreground(p.cyanColor)
-	eSty := lipgloss.NewStyle().Foreground(p.borderMuted)
-	return fSty.Render(strings.Repeat("█", filled)) + eSty.Render(strings.Repeat("░", barW-filled))
+	return progressFillSty.Render(strings.Repeat("█", filled)) + progressEmptySty.Render(strings.Repeat("░", barW-filled))
 }
 
 // tabBar renders the docked [Map] [Diff] tab selector.
 func tabBar(active tabMode) string {
-	p := currentPalette
-	act := lipgloss.NewStyle().Background(p.tabActiveBG).Foreground(p.tabActiveFG).Bold(true)
-	idle := lipgloss.NewStyle().Background(p.headerBG).Foreground(p.tabIdleFG)
-	mapTabStr := idle.Render(" Map ")
-	diffTabStr := idle.Render(" Diff ")
+	mapTabStr := tabIdleSty.Render(" Map ")
+	diffTabStr := tabIdleSty.Render(" Diff ")
 	if active == mapTab {
-		mapTabStr = act.Render(" Map ")
+		mapTabStr = tabActiveSty.Render(" Map ")
 	} else {
-		diffTabStr = act.Render(" Diff ")
+		diffTabStr = tabActiveSty.Render(" Diff ")
 	}
 	return mapTabStr + " " + diffTabStr
 }
@@ -565,7 +597,5 @@ func barLine(content string, w int, bg color.Color) string {
 
 // activeRow paints a full-width selection bar in the Design System active surface.
 func activeRow(label string, w int) string {
-	p := currentPalette
-	pill := lipgloss.NewStyle().Foreground(p.accentColor).Bold(true).Render("▎")
-	return tintLine(pill+" "+label, p.activeBG, w)
+	return tintLine(activePillStr+" "+label, currentPalette.activeBG, w)
 }

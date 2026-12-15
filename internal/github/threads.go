@@ -29,24 +29,18 @@ comments(first:100){nodes{author{login} body}}}}}}}`
 // FetchThreads reads the PR's review threads with their resolved state, which
 // REST cannot give. ponytail: first 100 threads of 100 comments; page when a PR exceeds that.
 func FetchThreads(owner, repo string, number int) ([]Thread, error) {
-	out, err := graphql(threadsQuery, "-f", "owner="+owner, "-f", "repo="+repo, "-F", "number="+strconv.Itoa(number))
-	if err != nil {
-		return nil, err
-	}
-	var raw struct {
-		Data struct {
-			Repository struct {
-				PullRequest struct {
-					ReviewThreads struct {
-						Nodes []struct {
-							ID, Path, DiffSide     string
-							IsResolved, IsOutdated bool
-							Line, OriginalLine     *int
-							Comments               struct {
-								Nodes []struct {
-									Author struct{ Login string }
-									Body   string
-								}
+	var data struct {
+		Repository struct {
+			PullRequest struct {
+				ReviewThreads struct {
+					Nodes []struct {
+						ID, Path, DiffSide     string
+						IsResolved, IsOutdated bool
+						Line, OriginalLine     *int
+						Comments               struct {
+							Nodes []struct {
+								Author struct{ Login string }
+								Body   string
 							}
 						}
 					}
@@ -54,12 +48,20 @@ func FetchThreads(owner, repo string, number int) ([]Thread, error) {
 			}
 		}
 	}
-	if err := json.Unmarshal(out, &raw); err != nil {
-		return nil, fmt.Errorf("parsing review threads: %w", err)
+	if err := graphqlInto(threadsQuery, &data, "parsing review threads", "-f", "owner="+owner, "-f", "repo="+repo, "-F", "number="+strconv.Itoa(number)); err != nil {
+		return nil, err
 	}
-	var ts []Thread
-	for _, n := range raw.Data.Repository.PullRequest.ReviewThreads.Nodes {
-		t := Thread{ID: n.ID, Path: n.Path, Side: n.DiffSide, Resolved: n.IsResolved, Outdated: n.IsOutdated}
+	nodes := data.Repository.PullRequest.ReviewThreads.Nodes
+	ts := make([]Thread, 0, len(nodes))
+	for _, n := range nodes {
+		t := Thread{
+			ID:       n.ID,
+			Path:     n.Path,
+			Side:     n.DiffSide,
+			Resolved: n.IsResolved,
+			Outdated: n.IsOutdated,
+			Comments: make([]Comment, 0, len(n.Comments.Nodes)),
+		}
 		switch {
 		case n.Line != nil:
 			t.Line = *n.Line
@@ -76,10 +78,10 @@ func FetchThreads(owner, repo string, number int) ([]Thread, error) {
 
 // ReplyToThread adds a comment to an existing review thread.
 func ReplyToThread(threadID, body string) error {
-	_, err := graphql(`mutation Reply($threadId:ID!,$body:String!){
+	var discard json.RawMessage
+	return graphqlInto(`mutation Reply($threadId:ID!,$body:String!){
 addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId,body:$body}){comment{id}}}`,
-		"-f", "threadId="+threadID, "-f", "body="+body)
-	return err
+		&discard, "replying to review thread", "-f", "threadId="+threadID, "-f", "body="+body)
 }
 
 // SetResolved resolves or unresolves a review thread.
@@ -88,20 +90,27 @@ func SetResolved(threadID string, resolved bool) error {
 	if resolved {
 		q = `mutation Resolve($threadId:ID!){resolveReviewThread(input:{threadId:$threadId}){thread{id}}}`
 	}
-	_, err := graphql(q, "-f", "threadId="+threadID)
-	return err
+	var discard json.RawMessage
+	return graphqlInto(q, &discard, "updating review thread", "-f", "threadId="+threadID)
 }
 
-// graphql runs query with the given variable flags. The flags come first so
-// that a call is recognisable by its leading args; the query is last.
-func graphql(query string, vars ...string) ([]byte, error) {
-	out, err := gh(append(append([]string{"api", "graphql"}, vars...), "-f", "query="+query)...)
+// graphqlInto runs query with vars and decodes the response envelope in a single
+// pass, returning GraphQL errors or decode errors with context.
+func graphqlInto[T any](query string, out *T, what string, vars ...string) error {
+	raw, err := gh(append(append([]string{"api", "graphql"}, vars...), "-f", "query="+query)...)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var r struct{ Errors []struct{ Message string } }
-	if json.Unmarshal(out, &r) == nil && len(r.Errors) > 0 {
-		return nil, errors.New(r.Errors[0].Message)
+	var env struct {
+		Data   T
+		Errors []struct{ Message string }
 	}
-	return out, nil
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	if len(env.Errors) > 0 {
+		return errors.New(env.Errors[0].Message)
+	}
+	*out = env.Data
+	return nil
 }

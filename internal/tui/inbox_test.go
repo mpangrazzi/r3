@@ -199,7 +199,7 @@ func TestInboxRowsShowReviewedProgressOfOpenedPRs(t *testing.T) {
 }
 
 func rowOf(frame, s string) string {
-	for _, l := range strings.Split(frame, "\n") {
+	for l := range strings.SplitSeq(frame, "\n") {
 		if strings.Contains(l, s) {
 			return l
 		}

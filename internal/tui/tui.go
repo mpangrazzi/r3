@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/alecthomas/chroma/v3"
 	"github.com/alecthomas/chroma/v3/formatters"
 	"github.com/alecthomas/chroma/v3/lexers"
 	"github.com/alecthomas/chroma/v3/styles"
@@ -49,15 +50,17 @@ type nav struct {
 }
 
 type Model struct {
-	repo   *repo.Repo
-	pr     github.PR
-	review *analysis.Review // nil until the head is fetched and analysed
-	err    error
-	w, h   int
-	nav    nav
-	hl     map[string]string
-	th     threadState
-	rv     reviewState // Draft Comments and submit: see review.go
+	repo      *repo.Repo
+	pr        github.PR
+	review    *analysis.Review // nil until the head is fetched and analysed
+	err       error
+	w, h      int
+	nav       nav
+	hl        map[string]string
+	lexers    map[string]chroma.Lexer // cached per file path
+	fileLines map[string][]string     // cached head-side file lines for expanded Changes
+	th        threadState
+	rv        reviewState // Draft Comments and submit: see review.go
 	// screen and inbox: see inbox.go. inbox is nil when r3 opened a PR directly.
 	screen screen
 	inbox  *inboxState
@@ -212,6 +215,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, msg.symbols
 		}
 		m.review, m.err, m.parsing = msg.review, msg.err, msg.symbols != nil
+		clear(m.fileLines)
 		m.clampNav()
 		return m, msg.symbols
 	case refreshedMsg:
@@ -235,6 +239,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "q", "ctrl+c":
 			if m.inbox != nil && msg.String() == "q" {
+				m.Close()
 				m.screen = inboxScreen
 				return m, m.refreshInbox()
 			}
@@ -284,20 +289,50 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 type row struct{ theme, change int }
 
 func (m *Model) rows() []row {
-	var rs []row
-	for ti, t := range m.review.Themes {
-		var cs []row
-		for ci, id := range t.ChangeIDs {
-			if !m.hidden(id) {
-				cs = append(cs, row{ti, ci})
+	ts := m.review.Themes
+	capHint := len(ts)
+	for ti := range ts {
+		if m.nav.open[ti] {
+			capHint += len(ts[ti].ChangeIDs)
+		}
+	}
+	rs := make([]row, 0, capHint)
+	if !m.rd.only {
+		for ti, t := range ts {
+			rs = append(rs, row{ti, -1})
+			if m.nav.open[ti] {
+				for ci := range t.ChangeIDs {
+					rs = append(rs, row{ti, ci})
+				}
 			}
 		}
-		if len(cs) == 0 && len(t.ChangeIDs) > 0 {
-			continue // the filter left the Theme empty
+		return rs
+	}
+	for ti, t := range ts {
+		if len(t.ChangeIDs) == 0 {
+			rs = append(rs, row{ti, -1})
+			continue
 		}
+		if !m.nav.open[ti] {
+			for _, id := range t.ChangeIDs {
+				if !m.hidden(id) {
+					rs = append(rs, row{ti, -1})
+					break
+				}
+			}
+			continue
+		}
+		headerAt := len(rs)
 		rs = append(rs, row{ti, -1})
-		if m.nav.open[ti] {
-			rs = append(rs, cs...)
+		added := false
+		for ci, id := range t.ChangeIDs {
+			if !m.hidden(id) {
+				rs = append(rs, row{ti, ci})
+				added = true
+			}
+		}
+		if !added {
+			rs = rs[:headerAt]
 		}
 	}
 	return rs
@@ -314,7 +349,12 @@ func (m *Model) clampNav() {
 		return
 	}
 	m.nav.theme = min(m.nav.theme, len(ts)-1)
-	m.nav.change = min(m.nav.change, len(ts[m.nav.theme].ChangeIDs)-1)
+	n := len(ts[m.nav.theme].ChangeIDs)
+	if n == 0 {
+		m.nav.focus, m.nav.change = onTheme, 0
+		return
+	}
+	m.nav.change = clamp(m.nav.change, 0, n-1)
 }
 
 func (m *Model) cursorRow(rs []row) int {
@@ -336,6 +376,7 @@ func (m *Model) resetForPR(pr github.PR, wt repo.Worktree) tea.Cmd {
 	m.ins = insightState{}
 	m.ed = editState{}
 	m.full, m.expand, m.hl = map[string]bool{}, map[string]int{}, map[string]string{}
+	clear(m.fileLines)
 	m.pos = map[string]*pos{}
 	m.sr, m.ov, m.ovTop, m.zoom = search{}, noOverlay, 0, false
 	m.nav = nav{open: map[int]bool{0: true}}
@@ -508,6 +549,8 @@ func (m *Model) render() string {
 	p := currentPalette
 	var left, right []string
 	var leftScroll, rightScroll scrollInfo
+	var codeThread *github.Thread
+	hasCodeThread := false
 	leftTitle, leftSub := "Themes", ""
 	rightTitle, rightSub := "Diff", ""
 	switch {
@@ -532,11 +575,10 @@ func (m *Model) render() string {
 			m.treeY = len(topChrome) + 1
 			m.treeRows = rs[first:min(len(rs), first+h)]
 			leftScroll = scrollInfo{top: first, visible: h, total: len(rs)}
-			if len(rs) > 0 {
-				leftSub = fmt.Sprintf("%d/%d", cr+1, len(rs))
-			}
+			leftSub = fmt.Sprintf("%d/%d", cr+1, len(rs))
 			leftW := panelInnerW(lw)
-			for i, r := range rs[first:min(len(rs), first+h)] {
+			left = make([]string, 0, len(m.treeRows))
+			for i, r := range m.treeRows {
 				i += first
 				t := m.review.Themes[r.theme]
 				var label string
@@ -564,19 +606,24 @@ func (m *Model) render() string {
 				c := m.change()
 				rightTitle = c.File
 				pos := m.posOf(c.ID)
-				m.vis = [2]int{pos.top, pos.top + bodyH}
+				ih := max(1, bodyH-2)
+				// Overscan a few rows so single-line scrolls stay inside the highlighted window.
+				m.vis = [2]int{max(0, pos.top-4), pos.top + ih + 4}
 				v := m.codeRows(c)
 				if m.nav.focus == inCode {
-					if m.follow(v, pos, bodyH-2) {
-						v = m.codeRows(c) // rows near the new window are highlighted now
+					oldVis := m.vis
+					if m.follow(v, pos, ih) && (pos.top < oldVis[0] || pos.top+ih-1 > oldVis[1]) {
+						v = m.codeRows(c)
 					}
-					right = m.markCursor(v, m.cursorIn(v, pos))[pos.top:]
+					at := m.cursorIn(v, pos)
+					codeThread, hasCodeThread = at.thread, true
+					right = m.markCursor(v, at, pos.top, ih)
 				} else {
 					top := clamp(pos.top, 0, max(0, len(v.rows)-1))
-					right = v.rows[top:]
+					right = v.rows[top:min(len(v.rows), top+ih)]
 				}
-				rightScroll = scrollInfo{top: pos.top, visible: max(1, bodyH-2), total: len(v.rows)}
-				if len(v.rows) > bodyH-2 {
+				rightScroll = scrollInfo{top: pos.top, visible: ih, total: len(v.rows)}
+				if len(v.rows) > ih {
 					rightSub = fmt.Sprintf("L%d/%d", pos.top+1, len(v.rows))
 				}
 			}
@@ -603,7 +650,7 @@ func (m *Model) render() string {
 	if m.drawerH() > 0 {
 		parts = append(parts, m.drawerView())
 	}
-	return lipgloss.JoinVertical(lipgloss.Left, append(parts, m.status())...)
+	return lipgloss.JoinVertical(lipgloss.Left, append(parts, m.statusWith(codeThread, hasCodeThread))...)
 }
 
 func (m *Model) rightW() int {
@@ -632,9 +679,15 @@ func (m *Model) changeLabel(c *analysis.Change, w int) string {
 func (m *Model) header() string {
 	p := currentPalette
 	tabs := tabBar(m.tab) + " "
-	prog := m.headerProgress()
+	var prog string
 	if !m.parsing && m.review != nil {
-		if ov := m.overall(); ov.Total > 0 {
+		ov := m.overall()
+		s := fmt.Sprintf(" · %d/%d reviewed", ov.Done, ov.Total)
+		if m.rd.only {
+			s += " · new only"
+		}
+		prog = dim.Render(s)
+		if ov.Total > 0 {
 			prog = "  " + progressBar(ov.Done, ov.Total, 8) + prog
 		}
 	}
@@ -675,6 +728,10 @@ func (m *Model) goalLines() []string {
 }
 
 func (m *Model) status() string {
+	return m.statusWith(nil, false)
+}
+
+func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 	p := currentPalette
 	if s := m.editStatus(); s != "" {
 		return barLine(s, m.w, p.footerBG)
@@ -682,7 +739,7 @@ func (m *Model) status() string {
 	if s := m.reviewStatus(); s != "" {
 		return barLine(s, m.w, p.footerBG)
 	}
-	if s := m.threadStatus(); s != "" {
+	if s := m.threadStatus(curThread, hasThread); s != "" {
 		return barLine(s, m.w, p.footerBG)
 	}
 	if s := m.searchStatus(); s != "" {
@@ -729,36 +786,36 @@ func (m *Model) status() string {
 func (m *Model) themeOverview(t analysis.Theme, w int) []string {
 	p := currentPalette
 	w = max(20, w)
-	rail := lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render("┃")
+	rail := cyanBoldSty.Render("┃")
 	textW := max(16, w-4)
 	var out []string
-	out = append(out, fillSurface(rail+" "+lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render("THEME")+"  "+bold.Render(t.Title), p.cardBG, w))
+	out = append(out, fillSurface(rail+" "+cyanBoldSty.Render("THEME")+"  "+bold.Render(t.Title), p.cardBG, w))
 	summary := app.ThemeSummary(m.review, m.nav.theme)
-	for _, l := range strings.Split(ansi.Wrap(summary, textW, ""), "\n") {
+	for l := range strings.SplitSeq(ansi.Wrap(summary, textW, ""), "\n") {
 		out = append(out, fillSurface(rail+"  "+bold.Render(l), p.cardBG, w))
 	}
 	if t.Why != "" {
 		out = append(out, fillSurface(rail, p.cardBG, w))
-		for _, l := range strings.Split(ansi.Wrap("⚑ "+t.Why, textW, ""), "\n") {
+		for l := range strings.SplitSeq(ansi.Wrap("⚑ "+t.Why, textW, ""), "\n") {
 			out = append(out, fillSurface(rail+"  "+warn.Render(l), p.cardBG, w))
 		}
 	}
 	inLinks, outLinks := app.RelatedThemeLinks(m.review, m.nav.theme)
 	if len(inLinks) > 0 || len(outLinks) > 0 {
-		var rel []string
+		rel := make([]string, 0, len(inLinks)+len(outLinks))
 		for _, l := range inLinks {
 			rel = append(rel, fmt.Sprintf("← %s (%s)", l.Title, l.Label))
 		}
 		for _, l := range outLinks {
 			rel = append(rel, fmt.Sprintf("→ %s (%s)", l.Title, l.Label))
 		}
-		out = append(out, fillSurface(rail+"  "+lipgloss.NewStyle().Foreground(p.cyanColor).Render(ansi.Truncate(strings.Join(rel, "   "), textW, "…")), p.cardBG, w))
+		out = append(out, fillSurface(rail+"  "+cyanSty.Render(ansi.Truncate(strings.Join(rel, "   "), textW, "…")), p.cardBG, w))
 	}
 	out = append(out, "", dim.Render(strings.Repeat("─", w)))
 	if t.Noise {
 		return append(out, m.noiseFiles(t)...)
 	}
-	out = append(out, lipgloss.NewStyle().Foreground(p.accentColor).Bold(true).Render(fmt.Sprintf("CHANGES (%d)", len(t.ChangeIDs)))+dim.Render("  j/k to read each one"), "")
+	out = append(out, accent.Render(fmt.Sprintf("CHANGES (%d)", len(t.ChangeIDs)))+dim.Render("  j/k to read each one"), "")
 	for _, id := range t.ChangeIDs {
 		c := m.review.Changes[id]
 		add, del := c.Stat()
@@ -766,7 +823,7 @@ func (m *Model) themeOverview(t analysis.Theme, w int) []string {
 		out = append(out, bold.Render(c.Symbol)+"  "+stat+riskMark(c.Risk != "", "")+overBadge(c, w)+m.reviewedTag(c.ID),
 			"    "+dim.Render(c.File+" · "+c.Kind))
 		if c.Role != "" {
-			for _, wl := range strings.Split(ansi.Wrap(c.Role, max(16, w-4), ""), "\n") {
+			for wl := range strings.SplitSeq(ansi.Wrap(c.Role, max(16, w-4), ""), "\n") {
 				out = append(out, "    "+dim.Render(wl))
 			}
 		}
@@ -785,7 +842,7 @@ func (m *Model) codeHeader(c *analysis.Change, w int) []string {
 		out = append(out, title)
 	}
 	if c.Role != "" {
-		for _, wl := range strings.Split(ansi.Wrap(c.Role, max(16, w), ""), "\n") {
+		for wl := range strings.SplitSeq(ansi.Wrap(c.Role, max(16, w), ""), "\n") {
 			out = append(out, dim.Render(wl))
 		}
 	}
@@ -801,22 +858,31 @@ func (m *Model) codeHeader(c *analysis.Change, w int) []string {
 
 // codeRows renders the code pane of c.
 func (m *Model) codeRows(c *analysis.Change) codeView {
-	var owner []*github.Thread
-	var drafts, rowOf []int
-	pl := m.place(c)
-	paneW := panelInnerW(m.rightW())
-	out := m.codeHeader(c, paneW)
 	if c.Noise != "" && !m.full[c.ID] {
+		paneW := panelInnerW(m.rightW())
+		out := m.codeHeader(c, paneW)
 		return codeView{rows: append(out, noiseSummary(c), "", dim.Render("press d for the full diff"))}
 	}
 	if m.side && m.w >= sideMinWidth {
 		return m.sideRows(c)
 	}
+	paneW := panelInnerW(m.rightW())
+	header := m.codeHeader(c, paneW)
+	out := make([]string, len(header), len(header)+len(c.Lines))
+	copy(out, header)
+	rowOf := make([]int, len(c.Lines))
+	pl := m.place(c)
+	hasDrafts := m.hasDraftsFor(c.File)
+	var owner []*github.Thread
+	var drafts []int
 	lo, hi := m.posOf(c.ID).line, m.posOf(c.ID).line
 	if m.rv.phase == selecting {
 		lo, hi = min(m.rv.anchor, lo), max(m.rv.anchor, hi)
 	}
-	fill := m.context(c)
+	var fill [][]analysis.Line
+	if m.expand[c.ID] > 0 {
+		fill = m.context(c)
+	}
 	// Gutter is: 1-cell cursor slot + 4 old + 1 space + 4 new + 4 marker = 14 cells.
 	const gutterW = 14
 	codeW := max(16, paneW-gutterW)
@@ -826,20 +892,26 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 		}
 		return fmt.Sprintf("%4d", n)
 	}
+	addMarker := addSty.Render(" ▌+ ")
+	delMarker := delSty.Render(" ▌- ")
+	contGutter := " " + dim.Render("         ") + dim.Render(" ┆  ")
 	prev := 0 // the last head-side line shown
 	for i, l := range c.Lines {
-		for _, f := range fill[i] {
-			out = append(out, m.ctxRow(c, f, len(out)))
+		if len(fill) > 0 {
+			for _, f := range fill[i] {
+				out = append(out, m.ctxRow(c, f, len(out)))
+			}
 		}
 		if l.New > 0 {
-			if len(fill[i]) == 0 && prev > 0 && l.New > prev+1 {
+			if (len(fill) == 0 || len(fill[i]) == 0) && prev > 0 && l.New > prev+1 {
 				label := fmt.Sprintf(" ⋯ %d lines ", l.New-prev-1)
-				ruleW := max(2, (paneW-ansi.StringWidth(label))/2)
-				out = append(out, dim.Render(strings.Repeat("─", ruleW)+label+strings.Repeat("─", max(0, paneW-ruleW-ansi.StringWidth(label)))))
+				lw := ansi.StringWidth(label)
+				ruleW := max(2, (paneW-lw)/2)
+				out = append(out, dim.Render(strings.Repeat("─", ruleW)+label+strings.Repeat("─", max(0, paneW-ruleW-lw))))
 			}
 			prev = l.New
 		}
-		rowOf = append(rowOf, len(out))
+		rowOf[i] = len(out)
 		// Only rows in the visible window are built; off-screen lines reserve their wrapped row count cheaply.
 		rc := wrappedRowCount(l.Text, codeW)
 		if len(out)+rc <= m.vis[0] || len(out) > m.vis[1] {
@@ -856,13 +928,12 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 			var marker, lineBG string
 			switch l.Kind {
 			case '+':
-				marker, lineBG = addSty.Render(" ▌+ "), currentPalette.addBG
+				marker, lineBG = addMarker, currentPalette.addBG
 			case '-':
-				marker, lineBG = delSty.Render(" ▌- "), currentPalette.delBG
+				marker, lineBG = delMarker, currentPalette.delBG
 			default:
 				marker = "    "
 			}
-			contGutter := " " + dim.Render("         ") + dim.Render(" ┆  ")
 			for idx, part := range wrapped {
 				if idx == 0 {
 					out = append(out, tintLine(" "+nums+marker+part, lineBG, paneW))
@@ -871,15 +942,22 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 				}
 			}
 		}
-		out, owner = m.threadRows(out, owner, pl.At[i])
-		rows, ks := m.draftRows(c, i)
-		for len(drafts) < len(out) {
-			drafts = append(drafts, -1)
+		if ts := pl.At[i]; len(ts) > 0 {
+			out, owner = m.threadRows(out, owner, ts)
 		}
-		out, drafts = append(out, rows...), append(drafts, ks...)
+		if hasDrafts {
+			if rows, ks := m.draftRows(c, i); len(rows) > 0 {
+				for len(drafts) < len(out) {
+					drafts = append(drafts, -1)
+				}
+				out, drafts = append(out, rows...), append(drafts, ks...)
+			}
+		}
 	}
-	for _, f := range fill[len(c.Lines)] {
-		out = append(out, m.ctxRow(c, f, len(out)))
+	if len(fill) > len(c.Lines) {
+		for _, f := range fill[len(c.Lines)] {
+			out = append(out, m.ctxRow(c, f, len(out)))
+		}
 	}
 	if len(pl.Elsewhere) > 0 {
 		out = append(out, "", dim.Render("    elsewhere in "+c.File))
@@ -892,6 +970,8 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 // ponytail: drop-all, not LRU; a scroll past it re-highlights one screen.
 const maxHighlighted = 20000
 
+var term16mFormatter = formatters.Get("terminal16m")
+
 // highlight colours one line of code. Tabs become spaces so that every cell
 // is counted and boxes keep their exact width.
 func (m *Model) highlight(file, text string) string {
@@ -903,18 +983,28 @@ func (m *Model) highlight(file, text string) string {
 	if len(m.hl) >= maxHighlighted {
 		clear(m.hl)
 	}
-	lx := lexers.Match(file)
-	if lx == nil {
-		lx = lexers.Fallback
+	lx, ok := m.lexers[file]
+	if !ok {
+		lx = lexers.Match(file)
+		if lx == nil {
+			lx = lexers.Fallback
+		}
+		if m.lexers == nil {
+			m.lexers = map[string]chroma.Lexer{}
+		}
+		m.lexers[file] = lx
 	}
 	s := text
 	if it, err := lx.Tokenise(text); err == nil {
 		var b strings.Builder
-		st := styles.Get(currentPalette.chromaStyle)
+		st := cachedChromaStyle
 		if st == nil {
-			st = styles.Get("monokai")
+			st = styles.Get(currentPalette.chromaStyle)
+			if st == nil {
+				st = styles.Get("monokai")
+			}
 		}
-		if formatters.Get("terminal16m").Format(&b, st, it) == nil {
+		if term16mFormatter.Format(&b, st, it) == nil {
 			s = strings.TrimRight(b.String(), "\n")
 		}
 	}

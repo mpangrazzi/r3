@@ -114,6 +114,10 @@ func (m *Model) applySettings() tea.Cmd {
 	saved.GoalPrompt, saved.ThemesPrompt = p.s.GoalPrompt, p.s.ThemesPrompt
 	if err := app.SaveSettings(saved); err != nil {
 		m.note = "settings not saved: " + err.Error()
+		if m.llm.opts.NoLLM {
+			return nil
+		}
+		return m.startOverview()
 	}
 	if m.llm.opts.NoLLM {
 		m.note = "settings saved; they apply without --no-llm"
@@ -156,7 +160,7 @@ func (m *Model) settingsLines(w int) []string {
 				lines = append(lines, "    "+dim.Render("(default)"))
 			}
 		}
-		for _, l := range strings.Split(ansi.Wrap(text, tw, ""), "\n") {
+		for l := range strings.SplitSeq(ansi.Wrap(text, tw, ""), "\n") {
 			if l != "" {
 				lines = append(lines, "    "+dim.Render(l))
 			}

@@ -173,7 +173,7 @@ func (m *Model) renderOverviewList(iw int) (lines []string, hits []int, curStart
 		}
 
 		summary := app.ThemeSummary(m.review, ti)
-		for _, wl := range strings.Split(ansi.Wrap(summary, textW, ""), "\n") {
+		for wl := range strings.SplitSeq(ansi.Wrap(summary, textW, ""), "\n") {
 			if isSel {
 				appendRow("     "+lipgloss.NewStyle().Foreground(p.textPrimary).Render(wl), ti)
 			} else {
@@ -185,7 +185,7 @@ func (m *Model) renderOverviewList(iw int) (lines []string, hits []int, curStart
 			if isSel {
 				sty = warn
 			}
-			for _, wl := range strings.Split(ansi.Wrap("⚑ "+t.Why, textW, ""), "\n") {
+			for wl := range strings.SplitSeq(ansi.Wrap("⚑ "+t.Why, textW, ""), "\n") {
 				appendRow("     "+sty.Render(wl), ti)
 			}
 		}
@@ -205,7 +205,7 @@ func (m *Model) renderOverviewList(iw int) (lines []string, hits []int, curStart
 			}
 			touches := e.From == m.mp.theme || e.To == m.mp.theme
 			text := fmt.Sprintf("%d. %s  →  %d. %s  (%s)", e.From+1, m.review.Themes[e.From].Title, e.To+1, m.review.Themes[e.To].Title, e.Label)
-			for _, wl := range strings.Split(ansi.Wrap(text, edgeW, ""), "\n") {
+			for wl := range strings.SplitSeq(ansi.Wrap(text, edgeW, ""), "\n") {
 				if touches {
 					appendRow("    "+lipgloss.NewStyle().Foreground(p.textPrimary).Render(wl), -1)
 				} else {

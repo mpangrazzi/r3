@@ -3,7 +3,6 @@
 package github
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -88,43 +87,38 @@ pullRequests(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){no
 // FetchPR reads pull request metadata, the Reviewer's push access and the
 // PR's stack in one GraphQL query.
 func FetchPR(owner, repo string, number int) (PR, error) {
-	out, err := graphql(prQuery, "-F", "number="+strconv.Itoa(number), "-f", "owner="+owner, "-f", "repo="+repo)
-	if err != nil {
-		return PR{}, err
-	}
 	type branchPR struct {
 		Number                   int
 		Title                    string
 		BaseRefName, HeadRefName string
 		IsCrossRepository        bool
 	}
-	var raw struct {
-		Data struct {
-			Repository struct {
-				ViewerPermission string
-				PullRequest      *struct {
-					branchPR
-					Body                 string
-					Author               struct{ Login string }
-					Additions, Deletions int
-					ChangedFiles         int
-					HeadRefOid           string
-					MaintainerCanModify  bool
-					HeadRepository       *struct {
-						NameWithOwner string
-						Owner         struct {
-							Typename string `json:"__typename"`
-						}
+	var data struct {
+		Repository struct {
+			ViewerPermission string
+			PullRequest      *struct {
+				branchPR
+				Body                 string
+				Author               struct{ Login string }
+				Additions, Deletions int
+				ChangedFiles         int
+				HeadRefOid           string
+				MaintainerCanModify  bool
+				HeadRepository       *struct {
+					NameWithOwner string
+					Owner         struct {
+						Typename string `json:"__typename"`
 					}
 				}
-				PullRequests struct{ Nodes []branchPR }
 			}
+			PullRequests struct{ Nodes []branchPR }
 		}
 	}
-	if err := json.Unmarshal(out, &raw); err != nil {
-		return PR{}, fmt.Errorf("parsing PR %d: %w", number, err)
+	if err := graphqlInto(prQuery, &data, fmt.Sprintf("parsing PR %d", number),
+		"-F", "number="+strconv.Itoa(number), "-f", "owner="+owner, "-f", "repo="+repo); err != nil {
+		return PR{}, err
 	}
-	rp := raw.Data.Repository
+	rp := data.Repository
 	p := rp.PullRequest
 	if p == nil {
 		return PR{}, fmt.Errorf("PR %d not found in %s/%s", number, owner, repo)

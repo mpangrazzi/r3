@@ -214,6 +214,7 @@ func (m *Model) takeOut(e *edit) {
 		return
 	}
 	e.step, m.note = discarded, fmt.Sprintf("Edit %d discarded", e.n)
+	clear(m.fileLines)
 }
 
 // deliver sends the Suggestions to the pending Review, taking them out of
@@ -252,6 +253,7 @@ func (m *Model) deliver(es []*edit) tea.Cmd {
 		sugs++
 	}
 	if sugs > 0 {
+		clear(m.fileLines)
 		m.saveDraft()
 		m.note = fmt.Sprintf("%d %s added to the pending review (P)", sugs, plural(sugs, "Suggestion"))
 	}
@@ -327,7 +329,7 @@ func (m *Model) deliverPane() []string {
 		default:
 			why = "tab switches to " + viaNames[1-e.via]
 		}
-		for _, wl := range strings.Split(ansi.Wrap(why, max(16, iw-6), ""), "\n") {
+		for wl := range strings.SplitSeq(ansi.Wrap(why, max(16, iw-6), ""), "\n") {
 			out = append(out, "      "+dim.Render(wl))
 		}
 	}
@@ -338,7 +340,7 @@ func (m *Model) deliverPane() []string {
 	case d.msg.on:
 		out = append(out, accent.Render("Commit message ")+d.msg.viewWidth(max(12, iw-15)), dim.Render("enter commit and push · esc cancel"))
 	default:
-		for _, wl := range strings.Split(ansi.Wrap("enter deliver: Suggestions to the pending review, the rest as one pushed Commit · tab switch · X discard · esc back", iw, ""), "\n") {
+		for wl := range strings.SplitSeq(ansi.Wrap("enter deliver: Suggestions to the pending review, the rest as one pushed Commit · tab switch · X discard · esc back", iw, ""), "\n") {
 			out = append(out, dim.Render(wl))
 		}
 	}
@@ -347,7 +349,7 @@ func (m *Model) deliverPane() []string {
 		for _, c := range d.moved {
 			out = append(out, "  "+c)
 		}
-		for _, wl := range strings.Split(ansi.Wrap("Your Edits stay accepted in the PR worktree. Reopen the PR to build on the new head.", iw, ""), "\n") {
+		for wl := range strings.SplitSeq(ansi.Wrap("Your Edits stay accepted in the PR worktree. Reopen the PR to build on the new head.", iw, ""), "\n") {
 			out = append(out, dim.Render(wl))
 		}
 	}

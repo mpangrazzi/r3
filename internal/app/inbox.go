@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mpangrazzi/r3/internal/github"
 	"github.com/mpangrazzi/r3/internal/repo"
@@ -31,9 +32,15 @@ func FetchInbox(r *repo.Repo) InboxData {
 	if err != nil {
 		return InboxData{Err: cmp.Or(github.Check(), err)}
 	}
-	var nums []int
-	for _, it := range slices.Concat(in.Direct, in.TeamOrDirect, in.Mine, in.All) {
-		nums = append(nums, it.Number)
+	seen := make(map[int]struct{}, len(in.All))
+	nums := make([]int, 0, len(in.All))
+	for _, list := range [][]github.InboxItem{in.Direct, in.TeamOrDirect, in.Mine, in.All} {
+		for _, it := range list {
+			if _, ok := seen[it.Number]; !ok {
+				seen[it.Number] = struct{}{}
+				nums = append(nums, it.Number)
+			}
+		}
 	}
 	return InboxData{
 		Inbox:    in,
@@ -101,10 +108,14 @@ func MatchInboxItem(filter string, it github.InboxItem) bool {
 
 // FilterInbox applies filter to the Inbox sections, dropping empty sections while filtering.
 func FilterInbox(in github.Inbox, filter string) []InboxSection {
+	sections := InboxSections(in)
+	if filter == "" {
+		return sections
+	}
 	var out []InboxSection
-	for _, sec := range InboxSections(in) {
-		sec.Items = slices.DeleteFunc(slices.Clone(sec.Items), func(it github.InboxItem) bool { return !MatchInboxItem(filter, it) })
-		if len(sec.Items) > 0 || filter == "" {
+	for _, sec := range sections {
+		sec.Items = slices.DeleteFunc(sec.Items, func(it github.InboxItem) bool { return !MatchInboxItem(filter, it) })
+		if len(sec.Items) > 0 {
 			out = append(out, sec)
 		}
 	}
@@ -160,13 +171,16 @@ func OpenCommitTarget(r *repo.Repo, sha string) (github.PR, repo.Worktree, error
 
 // Fuzzy reports whether all runes of q appear in order in s (case-insensitive).
 func Fuzzy(q, s string) bool {
+	if q == "" {
+		return true
+	}
 	s = strings.ToLower(s)
 	for _, r := range strings.ToLower(q) {
 		i := strings.IndexRune(s, r)
 		if i < 0 {
 			return false
 		}
-		s = s[i+len(string(r)):]
+		s = s[i+utf8.RuneLen(r):]
 	}
 	return true
 }

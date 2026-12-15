@@ -2,7 +2,9 @@ package app
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strconv"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
 	"github.com/mpangrazzi/r3/internal/github"
@@ -33,8 +35,10 @@ func ReviewedPathFor(owner, name string, pr github.PR) (string, error) {
 
 func SaveReviewedFile(path string, set map[string]bool, prog Progress) error {
 	f := ReviewedFile{IDs: make([]string, 0, len(set)), Progress: prog}
-	for id := range set {
-		f.IDs = append(f.IDs, id)
+	for id, v := range set {
+		if v {
+			f.IDs = append(f.IDs, id)
+		}
 	}
 	slices.Sort(f.IDs)
 	return store.WriteJSON(path, f)
@@ -43,9 +47,16 @@ func SaveReviewedFile(path string, set map[string]bool, prog Progress) error {
 // SavedProgress reads, for each PR r3 has opened, its progress as last saved.
 func SavedProgress(owner, name string, nums []int) map[int]Progress {
 	out := map[int]Progress{}
+	dir, err := store.State("reviewed", owner, name)
+	if err != nil {
+		return out
+	}
 	for _, n := range nums {
+		if _, seen := out[n]; seen {
+			continue
+		}
 		var f ReviewedFile
-		if p, err := ReviewedPath(owner, name, n); err == nil && store.ReadJSON(p, &f) == nil {
+		if store.ReadJSON(filepath.Join(dir, strconv.Itoa(n)+".json"), &f) == nil {
 			out[n] = f.Progress
 		}
 	}

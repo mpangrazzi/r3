@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -51,22 +53,24 @@ func runCodex(ctx context.Context, model string, j Job, out any) error {
 		args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", codexEffort(j.Effort)))
 	}
 	cmd := exec.CommandContext(ctx, "codex", append(args, prompt)...)
-	cmd.Dir = cwd // stdin stays nil: the null device
-	_, runErr := cmd.Output()
+	cmd.Dir = cwd // stdin and stdout stay nil: the null device
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	setProcessGroup(cmd)
+	runErr := cmd.Run()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	data, readErr := os.ReadFile(last)
-	if runErr != nil || readErr != nil || len(strings.TrimSpace(string(data))) == 0 {
+	if runErr != nil || readErr != nil || len(bytes.TrimSpace(data)) == 0 {
 		detail := fmt.Sprint(firstErr(runErr, readErr))
-		var ee *exec.ExitError
-		if errors.As(runErr, &ee) {
-			detail = codexError(string(ee.Stderr))
+		if stderr.Len() > 0 {
+			detail = codexError(stderr.String())
 		}
-		return &Error{Subtype: "no_result", Detail: detail}
+		return &Error{Subtype: "no_result", Detail: detail, Err: firstErr(runErr, readErr)}
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return &Error{Subtype: "invalid_output", Detail: err.Error()}
+		return &Error{Subtype: "invalid_output", Detail: err.Error(), Err: err}
 	}
 	return nil
 }
@@ -83,8 +87,8 @@ func codexEffort(e string) string {
 // codexError is the last ERROR line codex printed, or its last line.
 func codexError(stderr string) string {
 	lines := strings.Split(strings.TrimSpace(stderr), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if s, ok := strings.CutPrefix(strings.TrimSpace(lines[i]), "ERROR: "); ok {
+	for _, line := range slices.Backward(lines) {
+		if s, ok := strings.CutPrefix(strings.TrimSpace(line), "ERROR: "); ok {
 			return truncateRunes(s, 200)
 		}
 	}

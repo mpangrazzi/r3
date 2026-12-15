@@ -40,11 +40,16 @@ func (r *Repo) AddScratch(path string, w Worktree, patches []string) (Scratch, e
 	}
 	for _, p := range patches {
 		if _, err := gitIn(path, p, "apply", "--binary", "-"); err != nil {
+			_ = r.RemoveScratch(path)
 			return Scratch{}, err
 		}
 	}
 	base, err := stageAll(path)
-	return Scratch{Path: path, Base: base}, err
+	if err != nil {
+		_ = r.RemoveScratch(path)
+		return Scratch{}, err
+	}
+	return Scratch{Path: path, Base: base}, nil
 }
 
 // ScratchDiff is everything changed in s since it was added, new files

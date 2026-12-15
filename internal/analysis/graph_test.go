@@ -73,3 +73,28 @@ func TestRebuildThemeEdgesMergesSemanticConnections(t *testing.T) {
 		t.Errorf("unexpected merged edge: %+v", e)
 	}
 }
+
+func TestBuildGraphUpgradesReferencesToCallsAndSkipsDeletedQuota(t *testing.T) {
+	lines := make([]Line, 0, 90)
+	for range 85 {
+		lines = append(lines, Line{Kind: '-', Old: 1, Text: "old line"})
+	}
+	lines = append(lines,
+		Line{Kind: '+', New: 1, Text: "// mentions Helper first"},
+		Line{Kind: '+', New: 2, Text: "Helper()"},
+	)
+	r := &Review{
+		Themes: []Theme{
+			{Title: "a", ChangeIDs: []string{"c1"}},
+			{Title: "b", ChangeIDs: []string{"c2"}},
+		},
+		Changes: map[string]*Change{
+			"c1": {ID: "c1", Symbol: "Caller", File: "a/a.go", Lines: lines},
+			"c2": {ID: "c2", Symbol: "Helper", File: "b/b.go", Lines: []Line{{Kind: '+', New: 1, Text: "func Helper() {}"}}},
+		},
+	}
+	BuildGraph(r)
+	if len(r.ChangeEdges) != 1 || r.ChangeEdges[0].Kind != "calls" {
+		t.Fatalf("expected 1 upgraded calls edge past 85 deleted lines, got %+v", r.ChangeEdges)
+	}
+}

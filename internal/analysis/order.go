@@ -37,11 +37,16 @@ var docExts = map[string]bool{
 
 func isTest(file string) bool {
 	b := path.Base(file)
-	return strings.Contains(b, "_test.") || strings.HasPrefix(b, "test_") ||
-		strings.Contains(b, ".test.") || strings.Contains(b, ".spec.") ||
-		slices.ContainsFunc(strings.Split(path.Dir(file), "/"), func(d string) bool {
-			return d == "test" || d == "tests" || d == "__tests__"
-		})
+	if strings.Contains(b, "_test.") || strings.HasPrefix(b, "test_") ||
+		strings.Contains(b, ".test.") || strings.Contains(b, ".spec.") {
+		return true
+	}
+	for d := range strings.SplitSeq(path.Dir(file), "/") {
+		if d == "test" || d == "tests" || d == "__tests__" {
+			return true
+		}
+	}
+	return false
 }
 
 // RankOf is the deterministic rank of c. It is pure, so the LLM overlay can
@@ -72,7 +77,11 @@ func RankOf(c *Change) Rank {
 func (r *Review) ThemeRank(t Theme) Rank {
 	best := Rank{Class: ClassNoise + 1}
 	for _, id := range t.ChangeIDs {
-		if k := RankOf(r.Changes[id]); k.Less(best) {
+		c := r.Changes[id]
+		if c == nil {
+			continue
+		}
+		if k := RankOf(c); k.Less(best) {
 			best = k
 		}
 	}
@@ -81,16 +90,40 @@ func (r *Review) ThemeRank(t Theme) Rank {
 
 // Risky reports whether any Change of t carries a risk marker.
 func (r *Review) Risky(t Theme) bool {
-	return slices.ContainsFunc(t.ChangeIDs, func(id string) bool { return r.Changes[id].Risk != "" })
+	return slices.ContainsFunc(t.ChangeIDs, func(id string) bool {
+		c := r.Changes[id]
+		return c != nil && c.Risk != ""
+	})
 }
 
 // Order sorts the Changes in each Theme, then the Themes, by rank. Ties keep
 // their order. Risk does not matter here.
 func Order(r *Review) {
-	for _, t := range r.Themes {
-		slices.SortStableFunc(t.ChangeIDs, func(a, b string) int { return CompareRank(RankOf(r.Changes[a]), RankOf(r.Changes[b])) })
+	if r == nil {
+		return
 	}
-	slices.SortStableFunc(r.Themes, func(a, b Theme) int { return CompareRank(r.ThemeRank(a), r.ThemeRank(b)) })
+	ranks := make(map[string]Rank, len(r.Changes))
+	for id, c := range r.Changes {
+		if c != nil {
+			ranks[id] = RankOf(c)
+		}
+	}
+	rankOf := func(id string) Rank {
+		if rk, ok := ranks[id]; ok {
+			return rk
+		}
+		return Rank{Class: ClassNoise + 1}
+	}
+	for _, t := range r.Themes {
+		slices.SortStableFunc(t.ChangeIDs, func(a, b string) int { return CompareRank(rankOf(a), rankOf(b)) })
+	}
+	themeRank := func(t Theme) Rank {
+		if len(t.ChangeIDs) == 0 {
+			return Rank{Class: ClassNoise + 1}
+		}
+		return rankOf(t.ChangeIDs[0])
+	}
+	slices.SortStableFunc(r.Themes, func(a, b Theme) int { return CompareRank(themeRank(a), themeRank(b)) })
 }
 
 // GroupSimilarThemes coalesces multiple purely-test Code Areas into a single
@@ -106,7 +139,8 @@ func GroupSimilarThemes(r *Review) map[string]int {
 			return false
 		}
 		for _, id := range t.ChangeIDs {
-			if RankOf(r.Changes[id]).Class != ClassTest {
+			c := r.Changes[id]
+			if c == nil || RankOf(c).Class != ClassTest {
 				return false
 			}
 		}
@@ -153,8 +187,15 @@ func GroupSimilarThemes(r *Review) map[string]int {
 		out[testsIdx].Why = appendUnique(out[testsIdx].Why, t.Why, "; ")
 	}
 	if testsIdx >= 0 {
-		slices.SortStableFunc(out[testsIdx].ChangeIDs, func(a, b string) int {
-			return CompareRank(RankOf(r.Changes[a]), RankOf(r.Changes[b]))
+		ids := out[testsIdx].ChangeIDs
+		ranks := make(map[string]Rank, len(ids))
+		for _, id := range ids {
+			if c := r.Changes[id]; c != nil {
+				ranks[id] = RankOf(c)
+			}
+		}
+		slices.SortStableFunc(ids, func(a, b string) int {
+			return CompareRank(ranks[a], ranks[b])
 		})
 	}
 	r.Themes = out
@@ -209,16 +250,48 @@ func quoted(words ...string) (out []string) {
 }
 
 func riskOf(c *Change) string {
-	segs := strings.Split(strings.ToLower(c.File), "/")
+	lowFile := strings.ToLower(c.File)
 	sym := strings.ToLower(c.Symbol)
-	for _, r := range riskRules {
-		if r.glob != "" && slices.ContainsFunc(segs, func(s string) bool { ok, _ := path.Match(r.glob, s); return ok }) ||
-			r.symbol != "" && strings.Contains(sym, r.symbol) ||
-			len(r.content) > 0 && slices.ContainsFunc(c.Lines, func(l Line) bool {
-				return l.Kind == '+' && slices.ContainsFunc(r.content, func(s string) bool { return strings.Contains(l.Text, s) })
-			}) {
+	firstContentRule := -1
+	for i, r := range riskRules {
+		if len(r.content) > 0 {
+			firstContentRule = i
+			break
+		}
+		if r.symbol != "" && strings.Contains(sym, r.symbol) {
 			return r.label
 		}
+		if r.glob != "" {
+			for seg := range strings.SplitSeq(lowFile, "/") {
+				if ok, _ := path.Match(r.glob, seg); ok {
+					return r.label
+				}
+			}
+		}
+	}
+	if firstContentRule < 0 {
+		return ""
+	}
+	contentRules := riskRules[firstContentRule:]
+	best := len(contentRules)
+	for _, l := range c.Lines {
+		if l.Kind != '+' {
+			continue
+		}
+		for ri := range best {
+			for _, sub := range contentRules[ri].content {
+				if strings.Contains(l.Text, sub) {
+					best = ri
+					if best == 0 {
+						return contentRules[0].label
+					}
+					break
+				}
+			}
+		}
+	}
+	if best < len(contentRules) {
+		return contentRules[best].label
 	}
 	return ""
 }

@@ -11,8 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
 )
@@ -32,29 +30,53 @@ var (
 	pyScope = regexp.MustCompile(`(?m)^\s*(def|class) `)
 )
 
+// symRegex compiles one alternation regex matching any bare symbol name in syms.
+func symRegex(syms []string) *regexp.Regexp {
+	parts := make([]string, len(syms))
+	for i, s := range syms {
+		parts[i] = regexp.QuoteMeta(s)
+	}
+	return regexp.MustCompile(`\b(?:` + strings.Join(parts, "|") + `)\b`)
+}
+
 // FindTests finds the tests in dir that mention a changed symbol: Go test
 // functions in the same package, Python tests in the same directory or a
 // tests/ one beside it. Matching is by name in the test body, not by
 // coverage.
 func FindTests(dir string, cs []*analysis.Change) []TestCmd {
-	goNames := map[string][]string{} // package dir -> test names
-	var pyNames, pyFiles []string
+	goSyms := map[string][]string{}
+	pySyms := map[string][]string{}
+	var pyDirs []string
 	for _, c := range cs {
 		if c.Kind == "deleted" || c.Symbol == "" {
 			continue
 		}
-		sym := regexp.MustCompile(`\b` + regexp.QuoteMeta(c.Symbol[strings.LastIndex(c.Symbol, ".")+1:]) + `\b`)
+		name := c.Symbol[strings.LastIndex(c.Symbol, ".")+1:]
 		d := filepath.Dir(c.File)
 		switch filepath.Ext(c.File) {
 		case ".go":
-			for _, f := range siblings(dir, d, "*_test.go") {
-				goNames[d] = appendNew(goNames[d], mentions(f, goTest, goFunc, sym)...)
-			}
+			goSyms[d] = appendNew(goSyms[d], name)
 		case ".py":
-			for _, f := range append(siblings(dir, d, "test_*.py"), append(siblings(dir, d, "*_test.py"), siblings(dir, filepath.Join(d, "tests"), "test_*.py")...)...) {
-				if ns := mentions(f, pyTest, pyScope, sym); len(ns) > 0 {
-					pyNames, pyFiles = appendNew(pyNames, ns...), appendNew(pyFiles, rel(dir, f))
-				}
+			if _, ok := pySyms[d]; !ok {
+				pyDirs = append(pyDirs, d)
+			}
+			pySyms[d] = appendNew(pySyms[d], name)
+		}
+	}
+	goNames := map[string][]string{} // package dir -> test names
+	for d, syms := range goSyms {
+		sym := symRegex(syms)
+		for _, f := range siblings(dir, d, "*_test.go") {
+			goNames[d] = appendNew(goNames[d], mentions(f, goTest, goFunc, sym)...)
+		}
+	}
+	var pyNames, pyFiles []string
+	for _, d := range pyDirs {
+		sym := symRegex(pySyms[d])
+		files := append(siblings(dir, d, "test_*.py"), append(siblings(dir, d, "*_test.py"), siblings(dir, filepath.Join(d, "tests"), "test_*.py")...)...)
+		for _, f := range files {
+			if ns := mentions(f, pyTest, pyScope, sym); len(ns) > 0 {
+				pyNames, pyFiles = appendNew(pyNames, ns...), appendNew(pyFiles, rel(dir, f))
 			}
 		}
 	}
@@ -126,6 +148,9 @@ func RunTests(ctx context.Context, dir string, cmds []TestCmd) <-chan string {
 			}
 		}
 		for _, t := range cmds {
+			if ctx.Err() != nil {
+				return
+			}
 			send("$ " + t.String())
 			if _, err := exec.LookPath(t.Tool); err != nil {
 				send(t.Tool + " not installed")
@@ -133,9 +158,7 @@ func RunTests(ctx context.Context, dir string, cmds []TestCmd) <-chan string {
 			}
 			cmd := exec.CommandContext(ctx, t.Tool, t.Args...)
 			cmd.Dir = dir
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-			cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-			cmd.WaitDelay = time.Second
+			setProcessGroup(cmd)
 			pr, pw := io.Pipe()
 			cmd.Stdout, cmd.Stderr = pw, pw
 			go func() { pw.CloseWithError(cmd.Run()) }()
@@ -144,6 +167,7 @@ func RunTests(ctx context.Context, dir string, cmds []TestCmd) <-chan string {
 			for sc.Scan() {
 				send(sc.Text())
 			}
+			pr.Close()
 			if err := sc.Err(); err != nil && ctx.Err() == nil {
 				send(fmt.Sprintf("-- FAILED: %v", err))
 			} else if ctx.Err() == nil {

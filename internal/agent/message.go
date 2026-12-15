@@ -16,7 +16,7 @@ const maxMessageDiff = 4 * MaxDigestTokens
 // a Reviewer is about to push to the PR, in c.Dir.
 func MessageJob(diff string, c Context) Job {
 	if len(diff) > maxMessageDiff {
-		diff = diff[:maxMessageDiff] + "\n[diff cut]"
+		diff = truncateRunes(diff, maxMessageDiff) + "\n[diff cut]"
 	}
 	p := fmt.Sprintf(`You are writing a git commit message for changes a code reviewer is pushing to someone else's pull request, in r3, a terminal review tool.
 Answer with one line in the imperative mood, under 72 characters, that says what the diff below changes. No prefix, no trailing period.

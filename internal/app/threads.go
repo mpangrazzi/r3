@@ -56,16 +56,22 @@ func threadHome(r *analysis.Review, t *github.Thread) (id string, at int, ok boo
 
 // PlaceThreads anchors threads belonging to c onto c's diff lines or Elsewhere.
 func PlaceThreads(r *analysis.Review, threads []github.Thread, c *analysis.Change) ThreadPlacement {
-	p := ThreadPlacement{At: map[int][]*github.Thread{}}
-	if r == nil || c == nil {
-		return p
+	if r == nil || c == nil || len(threads) == 0 {
+		return ThreadPlacement{}
 	}
+	var p ThreadPlacement
 	for i := range threads {
 		t := &threads[i]
+		if t.Path != c.File {
+			continue
+		}
 		if id, at, ok := threadHome(r, t); ok && id == c.ID {
 			if at < 0 {
 				p.Elsewhere = append(p.Elsewhere, t)
 			} else {
+				if p.At == nil {
+					p.At = map[int][]*github.Thread{}
+				}
 				p.At[at] = append(p.At[at], t)
 			}
 		}
@@ -77,6 +83,9 @@ func PlaceThreads(r *analysis.Review, threads []github.Thread, c *analysis.Chang
 // Change and the line index under which the thread shows, or Line -1 when
 // it shows below the Change's diff.
 func UnresolvedSpots(r *analysis.Review, threads []github.Thread) []SearchHit {
+	if r == nil || len(threads) == 0 {
+		return nil
+	}
 	at := map[string][]int{}
 	for i := range threads {
 		if t := &threads[i]; !t.Resolved {

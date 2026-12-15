@@ -3,16 +3,19 @@
 package analysis
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"path"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/bluekeyes/go-gitdiff/gitdiff"
+	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
 // Line is one diff line of a Change.
@@ -106,6 +109,7 @@ type Input struct {
 	Heads map[string]string
 	// Blob returns a file's content on one side, or nil if it is unavailable.
 	// A nil Blob makes every hunk a Change, without parsing anything.
+	// Blob is called concurrently from Analyze's worker goroutines and must be safe for concurrent use.
 	Blob func(side Side, path string) []byte
 }
 
@@ -118,8 +122,8 @@ func Analyze(diff string, in Input) (*Review, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parsing diff: %w", err)
 	}
-	r := &Review{Changes: map[string]*Change{}}
-	byDir := map[string]*Theme{}
+	r := &Review{Changes: make(map[string]*Change, len(files))}
+	byDir := make(map[string]*Theme)
 	add := func(c *Change) {
 		// Identical content elsewhere in the same file gets a numeric suffix,
 		// so that both Changes stay listed.
@@ -139,25 +143,38 @@ func Analyze(diff string, in Input) (*Review, error) {
 		t.ChangeIDs = append(t.ChangeIDs, c.ID)
 	}
 	perFile := make([][]*Change, len(files))
-	var wg sync.WaitGroup
-	workers := make(chan struct{}, runtime.GOMAXPROCS(0))
-	for i, f := range files {
-		wg.Go(func() {
-			workers <- struct{}{}
-			perFile[i] = fileChanges(f, in.Blob)
-			<-workers
-		})
+	if nWorkers := min(len(files), runtime.GOMAXPROCS(0)); nWorkers > 0 {
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		for range nWorkers {
+			wg.Go(func() {
+				var p *sitter.Parser
+				defer func() {
+					if p != nil {
+						p.Close()
+					}
+				}()
+				for {
+					i := int(next.Add(1) - 1)
+					if i >= len(files) {
+						return
+					}
+					perFile[i] = fileChanges(files[i], in.Blob, &p)
+				}
+			})
+		}
+		wg.Wait()
 	}
-	wg.Wait()
 	for _, cs := range perFile {
 		for _, c := range cs {
 			add(c)
 		}
 	}
+	r.Themes = make([]Theme, 0, len(byDir))
 	for _, t := range byDir {
 		r.Themes = append(r.Themes, *t)
 	}
-	sort.Slice(r.Themes, func(i, j int) bool { return r.Themes[i].Title < r.Themes[j].Title })
+	slices.SortFunc(r.Themes, func(a, b Theme) int { return cmp.Compare(a.Title, b.Title) })
 	applyNoise(r, in)
 	applyRisk(r)
 	GroupSimilarThemes(r)
@@ -166,7 +183,7 @@ func Analyze(diff string, in Input) (*Review, error) {
 	return r, nil
 }
 
-func lines(frag *gitdiff.TextFragment) []Line {
+func rawLines(frag *gitdiff.TextFragment) []Line {
 	out := make([]Line, 0, len(frag.Lines))
 	o, n := int(frag.OldPosition), int(frag.NewPosition)
 	for _, l := range frag.Lines {
@@ -183,6 +200,11 @@ func lines(frag *gitdiff.TextFragment) []Line {
 			o, n = o+1, n+1
 		}
 	}
+	return out
+}
+
+func lines(frag *gitdiff.TextFragment) []Line {
+	out := rawLines(frag)
 	markWords(out)
 	return out
 }
@@ -191,11 +213,23 @@ func lines(frag *gitdiff.TextFragment) []Line {
 // and edited lines of c. Line numbers are left out, so the ID survives moves.
 func contentID(c *Change, identity string) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00%s\x00", c.File, c.Kind, identity)
+	var buf []byte
+	buf = append(buf, c.File...)
+	buf = append(buf, 0)
+	buf = append(buf, c.Kind...)
+	buf = append(buf, 0)
+	buf = append(buf, identity...)
+	buf = append(buf, 0)
+	h.Write(buf)
 	for _, l := range c.Lines {
 		if l.Kind != ' ' {
-			fmt.Fprintf(h, "%c%s\n", l.Kind, l.Text)
+			buf = append(buf[:0], l.Kind)
+			buf = append(buf, l.Text...)
+			buf = append(buf, '\n')
+			h.Write(buf)
 		}
 	}
-	return hex.EncodeToString(h.Sum(nil))[:16]
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return hex.EncodeToString(sum[:8])
 }

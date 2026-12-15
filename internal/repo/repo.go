@@ -5,6 +5,7 @@ package repo
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -169,9 +170,11 @@ func (r *Repo) Blobs() (*Blobs, error) {
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
+		in.Close()
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
+		in.Close()
 		return nil, fmt.Errorf("git cat-file: %w", err)
 	}
 	return &Blobs{cmd: cmd, in: in, out: bufio.NewReader(out)}, nil
@@ -201,6 +204,9 @@ func (b *Blobs) read(spec string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if strings.HasSuffix(hdr, " missing\n") {
+		return nil, nil
+	}
 	f := strings.Fields(hdr)
 	if len(f) != 3 {
 		return nil, nil
@@ -226,11 +232,15 @@ func (b *Blobs) Close() error {
 	if b.cmd == nil {
 		return nil
 	}
+	broken := b.out == nil
 	b.out = nil
 	closeErr := b.in.Close()
+	if broken && b.cmd.Process != nil {
+		_ = b.cmd.Process.Kill()
+	}
 	waitErr := b.cmd.Wait()
 	b.cmd = nil
-	if waitErr != nil {
+	if waitErr != nil && !broken {
 		return waitErr
 	}
 	return closeErr
@@ -246,16 +256,29 @@ func (r *Repo) NoiseInput(w Worktree, b *Blobs) (analysis.Input, error) {
 	if err != nil {
 		return in, err
 	}
-	for _, f := range strings.Split(names, "\x00") {
+	for f := range strings.SplitSeq(names, "\x00") {
 		if f == "" {
 			continue
 		}
 		if body := b.Get(w.Head, f); body != nil {
-			lines := strings.SplitN(string(body), "\n", 6)
-			in.Heads[f] = strings.Join(lines[:min(5, len(lines))], "\n")
+			in.Heads[f] = firstNLines(body, 5)
 		}
 	}
 	return in, nil
+}
+
+// firstNLines returns the first n newline-delimited lines of b without
+// converting the entire blob to a string.
+func firstNLines(b []byte, n int) string {
+	end := 0
+	for range n {
+		idx := bytes.IndexByte(b[end:], '\n')
+		if idx < 0 {
+			return string(b)
+		}
+		end += idx + 1
+	}
+	return string(b[:end-1])
 }
 
 func git(dir string, args ...string) (string, error) {

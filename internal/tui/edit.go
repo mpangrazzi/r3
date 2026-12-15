@@ -230,6 +230,10 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		}, true
 	case editDoneMsg:
 		e := msg.e
+		if e.cancel != nil {
+			e.cancel()
+			e.cancel = nil
+		}
 		switch {
 		case e.step != editing: // discarded meanwhile, worktree and all
 		case msg.err != nil:
@@ -243,7 +247,7 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 	case tea.PasteMsg:
 		if m.ed.in.on {
-			m.ed.in.text += msg.Content
+			m.ed.in.insert(msg.Content)
 			return nil, true
 		}
 	case tea.KeyPressMsg:
@@ -363,6 +367,7 @@ func (m *Model) acceptEdit() tea.Cmd {
 		return nil
 	default:
 		e.step, m.ed.show = accepted, nil
+		clear(m.fileLines)
 		m.choose(e)
 		m.note = fmt.Sprintf("Edit %d accepted into the PR worktree · D delivers it", e.n)
 	}
@@ -439,31 +444,41 @@ func (m *Model) findingComment() tea.Cmd {
 
 // editTag is the header's Edit queue indicator.
 func (m *Model) editTag() string {
-	n := map[string]int{}
+	if len(m.ed.list) == 0 {
+		return ""
+	}
+	var runningN, readyN, conflictN, deliverN int
 	for _, e := range m.ed.list {
 		switch e.step {
 		case queued, editing:
-			n["running"]++
+			runningN++
 		case ready:
-			n["ready"]++
+			readyN++
 		case conflict:
-			n["in conflict"]++
+			conflictN++
 		case accepted:
-			n["to deliver"]++
+			deliverN++
 		}
 	}
+	if runningN == 0 && readyN == 0 && conflictN == 0 && deliverN == 0 {
+		return ""
+	}
 	var parts []string
-	for _, k := range []string{"running", "ready", "in conflict"} {
-		if n[k] > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s %s", n[k], plural(n[k], "Edit"), k))
-		}
+	if runningN > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s running", runningN, plural(runningN, "Edit")))
+	}
+	if readyN > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s ready", readyN, plural(readyN, "Edit")))
+	}
+	if conflictN > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s in conflict", conflictN, plural(conflictN, "Edit")))
 	}
 	tag := ""
 	if len(parts) > 0 {
 		tag = " · " + strings.Join(parts, ", ") + " (E)"
 	}
-	if k := n["to deliver"]; k > 0 {
-		tag += fmt.Sprintf(" · %d %s to deliver (D)", k, plural(k, "Edit"))
+	if deliverN > 0 {
+		tag += fmt.Sprintf(" · %d %s to deliver (D)", deliverN, plural(deliverN, "Edit"))
 	}
 	return warn.Render(tag)
 }

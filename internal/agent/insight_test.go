@@ -39,4 +39,13 @@ func TestAnchorKeepsOnlyFilesAndLinesThatExistInTheWorktree(t *testing.T) {
 			t.Errorf("Anchor(%q, %d) = %+v, want %q:%d", tc.file, tc.line, got, tc.wantFile, tc.wantLine)
 		}
 	}
+
+	in := []agent.Finding{{File: "./examples/table/main.go:2", Line: 0, Text: "t"}}
+	got := agent.Anchor(dir, in)
+	if in[0].File != "./examples/table/main.go:2" || in[0].Line != 0 {
+		t.Errorf("Anchor mutated caller slice: %+v", in[0])
+	}
+	if got[0].File != "examples/table/main.go" || got[0].Line != 2 {
+		t.Errorf("Anchor returned %+v", got[0])
+	}
 }

@@ -180,15 +180,3 @@ func (m *Model) overall() app.Progress {
 	}
 	return app.OverallProgress(m.rd.set, m.review)
 }
-
-func (m *Model) headerProgress() string {
-	if m.parsing || m.review == nil {
-		return ""
-	}
-	p := m.overall()
-	s := fmt.Sprintf(" · %d/%d reviewed", p.Done, p.Total)
-	if m.rd.only {
-		s += " · new only"
-	}
-	return dim.Render(s)
-}

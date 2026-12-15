@@ -70,7 +70,7 @@ func NumOn(l analysis.Line, side string) int {
 
 // TargetFor builds the comment target for lines lo..hi of c.
 func TargetFor(c *analysis.Change, lo, hi int) (DraftComment, bool) {
-	if c == nil || hi < 0 || hi >= len(c.Lines) {
+	if c == nil || lo < 0 || hi < lo || hi >= len(c.Lines) {
 		return DraftComment{}, false
 	}
 	side, end := LineSide(c.Lines[hi])
@@ -96,7 +96,7 @@ func SuggestionTarget(c *analysis.Change, lo, hi int) (DraftComment, string, str
 	if c == nil || lo < 0 || hi < lo || hi >= len(c.Lines) {
 		return DraftComment{}, "", "no line to suggest a change on here"
 	}
-	var code []string
+	code := make([]string, 0, hi-lo+1)
 	var start, end int
 	for i := lo; i <= hi; i++ {
 		l := c.Lines[i]
@@ -118,6 +118,9 @@ func SuggestionTarget(c *analysis.Change, lo, hi int) (DraftComment, string, str
 
 // DraftsAt lists the indices into d.Comments anchored to line i of c.
 func DraftsAt(d Draft, c *analysis.Change, i int) (idx []int) {
+	if c == nil || i < 0 || i >= len(c.Lines) {
+		return nil
+	}
 	for k, dc := range d.Comments {
 		if dc.Path == c.File && NumOn(c.Lines[i], dc.Side) == dc.Line {
 			idx = append(idx, k)
@@ -128,7 +131,7 @@ func DraftsAt(d Draft, c *analysis.Change, i int) (idx []int) {
 
 // ToReview converts a Draft into GitHub ReviewComments.
 func (d Draft) ToReview() []github.ReviewComment {
-	var cs []github.ReviewComment
+	cs := make([]github.ReviewComment, 0, len(d.Comments))
 	for _, c := range d.Comments {
 		r := github.ReviewComment{Path: c.Path, Body: c.Body + SuggestionBlock(c), Line: c.Line, Side: c.Side}
 		if c.Start != 0 {

@@ -1,14 +1,23 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"time"
 
 	"github.com/mpangrazzi/r3/internal/store"
 )
 
+type consentRecord struct {
+	Fork bool   `json:"fork"`
+	At   string `json:"at"`
+}
+
 // ConsentPath is the record that the Reviewer allowed this head SHA to run PR code.
 func ConsentPath(owner, name, headSHA string) (string, error) {
+	if headSHA == "" {
+		return "", errors.New("empty head SHA")
+	}
 	return store.State("consent", owner, name, headSHA+".json")
 }
 
@@ -28,5 +37,5 @@ func GrantConsent(owner, name, headSHA string, fork bool) error {
 	if err != nil {
 		return err
 	}
-	return store.WriteJSON(p, map[string]any{"fork": fork, "at": time.Now().UTC().Format(time.RFC3339)})
+	return store.WriteJSON(p, consentRecord{Fork: fork, At: time.Now().UTC().Format(time.RFC3339)})
 }

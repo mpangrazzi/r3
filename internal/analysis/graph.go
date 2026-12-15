@@ -2,7 +2,6 @@ package analysis
 
 import (
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 )
@@ -33,17 +32,23 @@ func BuildGraph(r *Review) {
 	// Map Change ID -> Theme index.
 	themeOf := changeThemeIndex(r)
 
-	// Index candidate target symbols by their clean identifier name.
-	bySym := map[string][]*Change{}
-	for _, c := range r.Changes {
-		if c.Noise != "" {
+	// Index candidate target symbols deterministically in Theme/Change order.
+	bySym := make(map[string][]*Change, len(r.Changes))
+	for _, t := range r.Themes {
+		if t.Noise {
 			continue
 		}
-		sym := cleanSymbol(c.Symbol)
-		if len(sym) < 3 {
-			continue
+		for _, id := range t.ChangeIDs {
+			c := r.Changes[id]
+			if c == nil || c.Noise != "" {
+				continue
+			}
+			sym := cleanSymbol(c.Symbol)
+			if len(sym) < 3 {
+				continue
+			}
+			bySym[sym] = append(bySym[sym], c)
 		}
-		bySym[sym] = append(bySym[sym], c)
 	}
 	if len(bySym) == 0 {
 		r.ChangeEdges, r.ThemeEdges = nil, nil
@@ -51,11 +56,11 @@ func BuildGraph(r *Review) {
 	}
 
 	type edgeKey struct{ from, to string }
-	seen := map[edgeKey]bool{}
+	edgeIdx := make(map[edgeKey]int)
 	var cEdges []ChangeEdge
 
 	// Scan each non-Noise Change's lines for references to other modified symbols.
-	// Cap lines per Change so giant 50k-line PRs stay fast.
+	// Cap scanned non-deleted lines per Change so giant 50k-line PRs stay fast.
 	const maxScanLines = 80
 	for _, t := range r.Themes {
 		if t.Noise {
@@ -67,12 +72,16 @@ func BuildGraph(r *Review) {
 				continue
 			}
 			srcSym := cleanSymbol(src.Symbol)
-			isTest := isTestChange(src)
-			limit := min(len(src.Lines), maxScanLines)
-			for _, l := range src.Lines[:limit] {
+			srcIsTest := isTest(src.File)
+			scanned := 0
+			for _, l := range src.Lines {
 				if l.Kind == '-' {
 					continue
 				}
+				if scanned >= maxScanLines {
+					break
+				}
+				scanned++
 				scanTokens(l.Text, func(tok string, isCall bool) {
 					if tok == srcSym || len(tok) < 3 {
 						return
@@ -82,17 +91,20 @@ func BuildGraph(r *Review) {
 						if dst.ID == src.ID {
 							continue
 						}
-						k := edgeKey{src.ID, dst.ID}
-						if seen[k] {
-							continue
-						}
-						seen[k] = true
 						kind := "references"
-						if isTest {
+						if srcIsTest {
 							kind = "tests"
 						} else if isCall {
 							kind = "calls"
 						}
+						k := edgeKey{src.ID, dst.ID}
+						if idx, exists := edgeIdx[k]; exists {
+							if kind == "calls" && cEdges[idx].Kind == "references" {
+								cEdges[idx].Kind = "calls"
+							}
+							continue
+						}
+						edgeIdx[k] = len(cEdges)
 						cEdges = append(cEdges, ChangeEdge{
 							From:   src.ID,
 							To:     dst.ID,
@@ -256,15 +268,6 @@ func cleanSymbol(sym string) string {
 		sym = sym[i+1:]
 	}
 	return sym
-}
-
-func isTestChange(c *Change) bool {
-	base := path.Base(c.File)
-	return strings.HasSuffix(base, "_test.go") ||
-		strings.HasPrefix(base, "test_") ||
-		strings.Contains(base, ".test.") ||
-		strings.Contains(base, ".spec.") ||
-		strings.HasPrefix(cleanSymbol(c.Symbol), "Test")
 }
 
 // scanTokens yields each identifier in text and whether '(' immediately follows it.

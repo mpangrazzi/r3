@@ -86,7 +86,7 @@ func (m *Model) startBench(d agent.InsightDef, sc agent.Scope) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	rp, wt, num := m.repo, m.wt, m.pr.Number
-	ask := &consentAsk{fork: m.pr.Fork, info: "Bench: " + r.out[0], ok: m.consented()}
+	ask := &consentAsk{run: r, fork: m.pr.Fork, info: "Bench: " + r.out[0], ok: m.consented()}
 	ask.then = func() tea.Cmd {
 		return func() tea.Msg {
 			dir, err := rp.ScratchDir(num) // a new scratch worktree, at the merge-base, removed when done
@@ -111,6 +111,10 @@ func (m *Model) startBench(d agent.InsightDef, sc agent.Scope) tea.Cmd {
 
 func (m *Model) benchDone(msg benchMsg) {
 	r := msg.r
+	if r.cancel != nil {
+		r.cancel()
+		r.cancel = nil
+	}
 	switch {
 	case errors.Is(msg.err, context.Canceled):
 		r.state, r.note = done, "cancelled"
@@ -127,12 +131,10 @@ func (m *Model) benchDone(msg benchMsg) {
 // cancelInsights stops every run still going.
 func (m *Model) cancelInsights() {
 	m.stopInsights()
-	waiting := m.ins.consent != nil // nothing started: no message will come back
+	c := m.ins.consent
 	m.ins.consent = nil
-	for _, r := range m.ins.runs {
-		if waiting && r.state == running && r.kind == agent.Bench {
-			r.state, r.note = done, "cancelled"
-		}
+	if c != nil && c.run != nil && c.run.state == running {
+		c.run.state, c.run.note = done, "cancelled"
 	}
 }
 

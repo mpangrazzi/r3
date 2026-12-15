@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"slices"
+
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/github"
@@ -55,7 +57,11 @@ func (m *Model) posOf(id string) *pos {
 
 func (m *Model) cursorAt() cursorAt {
 	c := m.change()
-	return m.cursorIn(m.codeRows(c), m.posOf(c.ID))
+	saved := m.vis
+	m.vis = [2]int{-1, -1}
+	v := m.codeRows(c)
+	m.vis = saved
+	return m.cursorIn(v, m.posOf(c.ID))
 }
 
 func (m *Model) cursorIn(v codeView, p *pos) cursorAt {
@@ -75,16 +81,24 @@ func (m *Model) cursorIn(v codeView, p *pos) cursorAt {
 // and the last row.
 func (m *Model) moveCursor(d int) {
 	c := m.change()
-	v, p := m.codeRows(c), m.posOf(c.ID)
+	saved := m.vis
+	m.vis = [2]int{-1, -1}
+	v := m.codeRows(c)
+	m.vis = saved
+	p := m.posOf(c.ID)
 	if len(v.rowOf) == 0 {
 		return
 	}
 	row := clamp(m.cursorIn(v, p).row+d, v.rowOf[0], len(v.rows)-1)
-	for i, r := range v.rowOf {
-		if r <= row {
-			p.line, p.sub = i, row-r
-		}
+	idx, exact := slices.BinarySearch(v.rowOf, row)
+	if !exact && idx > 0 {
+		idx--
 	}
+	// When multiple lines share a rowOf (side-by-side pairings), keep the last matching entry.
+	for idx+1 < len(v.rowOf) && v.rowOf[idx+1] <= row {
+		idx++
+	}
+	p.line, p.sub = idx, row-v.rowOf[idx]
 }
 
 // follow scrolls so the cursor is inside a pane of h rows, and reports
@@ -93,22 +107,32 @@ func (m *Model) follow(v codeView, p *pos, h int) bool {
 	old := p.top
 	row := m.cursorIn(v, p).row
 	p.top = clamp(p.top, row-h+1, row)
-	m.vis = [2]int{p.top, p.top + h + 2}
+	m.vis = [2]int{max(0, p.top-4), p.top + h + 4}
 	return p.top != old
 }
 
-// markCursor puts ▶ on the cursor row and ▎ on the other rows of the thread
-// or draft it is in.
-func (m *Model) markCursor(v codeView, at cursorAt) []string {
-	out := append([]string(nil), v.rows...)
-	for i := range out {
+// markCursor returns the visible slice of v.rows starting at top, putting ▶ on
+// the cursor row and ▎ on the other rows of the thread or draft it is in.
+func (m *Model) markCursor(v codeView, at cursorAt, top, height int) []string {
+	if top < 0 {
+		top = 0
+	}
+	if top >= len(v.rows) {
+		return nil
+	}
+	end := min(len(v.rows), top+height)
+	out := make([]string, end-top)
+	for j := range out {
+		i := top + j
+		s := v.rows[i]
 		switch {
 		case i == at.row:
-			out[i] = accent.Render("▶") + ansi.TruncateLeft(out[i], 1, "")
+			s = accent.Render("▶") + ansi.TruncateLeft(s, 1, "")
 		case at.thread != nil && v.threadAt(i) == at.thread,
 			at.draft >= 0 && v.draftAt(i) == at.draft:
-			out[i] = accent.Render("▎") + ansi.TruncateLeft(out[i], 1, "")
+			s = accent.Render("▎") + ansi.TruncateLeft(s, 1, "")
 		}
+		out[j] = s
 	}
 	return out
 }

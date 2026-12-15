@@ -84,7 +84,7 @@ func TestSelectingAFindingJumpsToItsLine(t *testing.T) {
 
 	s.Keys("]")
 
-	for _, l := range strings.Split(s.Frame(), "\n") {
+	for l := range strings.SplitSeq(s.Frame(), "\n") {
 		if strings.Contains(l, "▶") && strings.Contains(l, "return 99") {
 			return
 		}
@@ -174,7 +174,7 @@ func TestFindingsComeBackFromTheCacheEvenAfterAForcePushMovedTheChange(t *testin
 		t.Errorf("returning to the Change ran claude %d more times", n-1)
 	}
 	s.Keys("]")
-	for _, l := range strings.Split(s.Frame(), "\n") {
+	for l := range strings.SplitSeq(s.Frame(), "\n") {
 		if strings.Contains(l, "▶") && strings.Contains(l, "return 99") {
 			return
 		}

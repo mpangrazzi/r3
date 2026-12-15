@@ -13,6 +13,10 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	var o tui.Options
 	flag.StringVar(&o.Provider, "provider", "", "LLM provider: claude, codex, agy, anthropic, openai, deepseek, openrouter, ollama, openai-compat (default $R3_PROVIDER, then claude)")
 	flag.StringVar(&o.Model, "model", "", "LLM model or provider:model (e.g. deepseek:deepseek-chat, openai:gpt-4o, sonnet; default $R3_MODEL)")
@@ -26,18 +30,20 @@ func main() {
 	flag.Parse()
 	args := flag.Args()
 	if len(args) > 1 {
-		flag.CommandLine.Parse(args[1:]) // flags may also follow the PR
+		if err := flag.CommandLine.Parse(args[1:]); err != nil {
+			return 2
+		}
 		args = append(args[:1], flag.Args()...)
 	}
 	if len(args) > 1 {
 		flag.Usage()
-		os.Exit(2)
+		return 2
 	}
 	o = tui.WithSettings(o)
 	dir, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "r3:", err)
-		os.Exit(1)
+		return 1
 	}
 	open := func() (*tui.Model, error) { return tui.OpenInbox(dir, o) }
 	if len(args) == 1 {
@@ -46,12 +52,12 @@ func main() {
 	m, err := open()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "r3:", err)
-		os.Exit(1)
+		return 1
 	}
-	_, err = tea.NewProgram(m).Run()
-	m.Close()
-	if err != nil {
+	defer m.Close()
+	if _, err := tea.NewProgram(m).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "r3:", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }

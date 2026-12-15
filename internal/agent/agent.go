@@ -5,6 +5,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,8 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // Kind is what a job is for. It fixes the tools the agent may use.
@@ -62,6 +65,7 @@ var ErrNoClaude = errors.New("claude is not installed")
 type Error struct {
 	Subtype string // claude's result subtype, e.g. error_max_turns
 	Detail  string
+	Err     error
 }
 
 func (e *Error) Error() string {
@@ -71,15 +75,25 @@ func (e *Error) Error() string {
 	return "claude: " + e.Subtype + ": " + e.Detail
 }
 
+func (e *Error) Unwrap() error { return e.Err }
+
+// setProcessGroup puts cmd in its own process group so ctx cancellation kills
+// the command and every child process it spawned.
+func setProcessGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
+}
+
 // Run runs j and decodes its structured output into out. Cancelling ctx
 // kills the run. Dispatches to the claude CLI or HTTP API providers based on j.Model.
 func Run(ctx context.Context, j Job, out any) error {
+	if j.Kind < 0 || int(j.Kind) >= len(kinds) {
+		return &Error{Subtype: "config", Detail: fmt.Sprintf("unknown job kind: %d", j.Kind)}
+	}
 	prov, model := SplitProviderModel(j.Model)
 	if prov != "claude" {
-		spec, ok := lookupProvider(prov)
-		if !ok {
-			return &Error{Subtype: "config", Detail: "unknown provider: " + prov}
-		}
+		spec, _ := lookupProvider(prov)
 		switch spec.Wire {
 		case "agy-cli":
 			return runAgy(ctx, model, j, out)
@@ -100,6 +114,7 @@ func Run(ctx context.Context, j Job, out any) error {
 	}
 	cmd := exec.CommandContext(ctx, "claude", append(args, "--json-schema", j.Schema)...)
 	cmd.Dir = j.Dir // stdin stays nil: the null device
+	setProcessGroup(cmd)
 	stdout, runErr := cmd.Output()
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -111,12 +126,17 @@ func Run(ctx context.Context, j Job, out any) error {
 		StructuredOutput json.RawMessage `json:"structured_output"`
 	}
 	if err := json.Unmarshal(stdout, &res); err != nil || res.Subtype == "" {
-		detail := fmt.Sprint(runErr)
-		var ee *exec.ExitError
-		if errors.As(runErr, &ee) && len(ee.Stderr) > 0 {
+		detail := ""
+		if runErr != nil {
+			detail = runErr.Error()
+		}
+		if ee, ok := errors.AsType[*exec.ExitError](runErr); ok && len(ee.Stderr) > 0 {
 			detail = firstLine(string(ee.Stderr))
 		}
-		return &Error{Subtype: "no_result", Detail: detail}
+		if detail == "" {
+			detail = cmp.Or(firstLine(string(stdout)), "empty or non-JSON output")
+		}
+		return &Error{Subtype: "no_result", Detail: detail, Err: runErr}
 	}
 	if res.Subtype != "success" {
 		return &Error{Subtype: res.Subtype, Detail: firstLine(strings.Join(res.Errors, "; "))}
@@ -125,7 +145,7 @@ func Run(ctx context.Context, j Job, out any) error {
 		return &Error{Subtype: "no_structured_output", Detail: firstLine(res.Result)}
 	}
 	if err := json.Unmarshal(res.StructuredOutput, out); err != nil {
-		return &Error{Subtype: "invalid_output", Detail: err.Error()}
+		return &Error{Subtype: "invalid_output", Detail: err.Error(), Err: err}
 	}
 	return nil
 }

@@ -47,5 +47,9 @@ func (r *Repo) Push(w Worktree, number int, fullName, branch, msg string) (strin
 	if err != nil {
 		return "", err
 	}
-	return "", &MovedError{Commits: strings.Split(log, "\n")}
+	var commits []string
+	if log != "" {
+		commits = strings.Split(log, "\n")
+	}
+	return "", &MovedError{Commits: commits}
 }

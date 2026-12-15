@@ -232,6 +232,7 @@ func TestPythonMetrics(t *testing.T) {
 		{"pylint 9 args", "def stupid_function(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9):\n    pass\n", "stupid_function", "params", 9, "pylint too_many_arguments.py"},
 		{"pylint star args not counted", "def name1(param1, param2, param3, /, param4, param5, *args, param6=\"apple\", **kwargs):\n    pass\n", "name1", "params", 6, "pylint too_many_arguments.py name1: 6 > 5"},
 		{"pylint self not counted", "class A:\n    def m(self, a, b: int, c=1, *, d):\n        pass\n", "A.m", "params", 4, "research 1b: self excluded"},
+		{"pylint self after comment", "class A:\n    def m(\n        # leading comment\n        self, a):\n        pass\n", "A.m", "params", 1, "comment before self must not shift self into params"},
 		{"pylint ignored names", "def f(a, _b, unused_c, ignored_d):\n    pass\n", "f", "params", 1, "research 1b: ignored-argument-names"},
 		// pylint too_many_statements.py stupid_function: if + 10 elif + 13
 		// prints/assigns + for + 30 prints + 1.

@@ -188,7 +188,7 @@ func New(t testing.TB, pr PR) *Harness {
 	h.Git(h.Clone, "config", "url."+root+"/.insteadOf", "https://github.com/")
 
 	var adds, dels, files int
-	for _, l := range strings.Split(h.Git(src, "diff", "--numstat", baseSHA, headSHA), "\n") {
+	for l := range strings.SplitSeq(h.Git(src, "diff", "--numstat", baseSHA, headSHA), "\n") {
 		var a, d int
 		if _, err := fmt.Sscanf(l, "%d\t%d", &a, &d); err == nil {
 			adds, dels, files = adds+a, dels+d, files+1
@@ -358,7 +358,7 @@ func (h *Harness) Calls(tool string) []Call {
 	}
 	must(h.t, err)
 	var calls []Call
-	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+	for l := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
 		var c Call
 		must(h.t, json.Unmarshal([]byte(l), &c))
 		calls = append(calls, c)

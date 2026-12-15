@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
 )
@@ -55,26 +55,29 @@ var goBench = regexp.MustCompile(`(?m)^func (Benchmark\w+)\(`)
 // FindBenches finds the Go benchmarks in dir, in the package of a changed
 // Go file, whose body mentions a changed symbol.
 func FindBenches(dir string, cs []*analysis.Change) []BenchCmd {
-	byPkg := map[string][]string{}
-	var pkgs []string
+	symsByPkg := map[string][]string{}
+	var pkgOrder []string
 	for _, c := range cs {
 		if c.Kind == "deleted" || c.Symbol == "" || filepath.Ext(c.File) != ".go" {
 			continue
 		}
-		sym := regexp.MustCompile(`\b` + regexp.QuoteMeta(c.Symbol[strings.LastIndex(c.Symbol, ".")+1:]) + `\b`)
+		name := c.Symbol[strings.LastIndex(c.Symbol, ".")+1:]
 		d := filepath.Dir(c.File)
-		for _, f := range siblings(dir, d, "*_test.go") {
-			if ns := mentions(f, goBench, goFunc, sym); len(ns) > 0 {
-				if byPkg[d] == nil {
-					pkgs = append(pkgs, d)
-				}
-				byPkg[d] = appendNew(byPkg[d], ns...)
-			}
+		if _, ok := symsByPkg[d]; !ok {
+			pkgOrder = append(pkgOrder, d)
 		}
+		symsByPkg[d] = appendNew(symsByPkg[d], name)
 	}
 	var out []BenchCmd
-	for _, p := range pkgs {
-		out = append(out, BenchCmd{p, byPkg[p]})
+	for _, d := range pkgOrder {
+		sym := symRegex(symsByPkg[d])
+		var names []string
+		for _, f := range siblings(dir, d, "*_test.go") {
+			names = appendNew(names, mentions(f, goBench, goFunc, sym)...)
+		}
+		if len(names) > 0 {
+			out = append(out, BenchCmd{d, names})
+		}
 	}
 	return out
 }
@@ -142,16 +145,18 @@ func runGroup(ctx context.Context, dir string, stdout *bytes.Buffer, name string
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, stdout, &stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = time.Second
+	setProcessGroup(cmd)
 	err := cmd.Run()
 	if err != nil && ctx.Err() == nil {
 		tail := strings.TrimSpace(stderr.String())
 		if len(tail) > 300 {
-			tail = tail[len(tail)-300:]
+			start := len(tail) - 300
+			for start < len(tail) && !utf8.RuneStart(tail[start]) {
+				start++
+			}
+			tail = tail[start:]
 		}
-		return stderr.String(), fmt.Errorf("%s: %v: %s", name, err, tail)
+		return stderr.String(), fmt.Errorf("%s: %w: %s", name, err, tail)
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
@@ -175,7 +180,7 @@ func ParseBenchstat(out string) (rs []BenchResult, warns []string) {
 			unit = rec[1]
 		case len(rec) >= 7 && rec[0] != "" && unit != "" && rec[0] != "geomean":
 			res := BenchResult{Name: rec[0], Unit: unit, Base: rec[1], Head: rec[3], Delta: rec[5], Significant: rec[5] != "~"}
-			for _, f := range strings.Fields(rec[6]) {
+			for f := range strings.FieldsSeq(rec[6]) {
 				switch k, v, _ := strings.Cut(f, "="); k {
 				case "p":
 					res.P, _ = strconv.ParseFloat(v, 64)
