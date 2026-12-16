@@ -14,7 +14,7 @@ func (m *Model) reviewView() string {
 	rv := &m.rv
 	p := currentPalette
 	iw := panelInnerW(m.w)
-	lines := []string{bold.Render(fmt.Sprintf("Pending review · %d Draft Comments", len(rv.draft.Comments))), ""}
+	lines := []string{bold.Render(fmt.Sprintf("Pending review · %d %s", len(rv.draft.Comments), plural(len(rv.draft.Comments), "Draft Comment"))), ""}
 	if len(rv.draft.Comments) == 0 {
 		lines = append(lines, dim.Render("No Draft Comments yet. Press c to comment or S to suggest a change in Diff."))
 	}
@@ -106,6 +106,6 @@ func (m *Model) reviewView() string {
 		top = cur - ih + 1
 	}
 	vis := lines[min(top, len(lines)):]
-	mainPanel := panel("Pending Review", fmt.Sprintf("%d drafts", len(rv.draft.Comments)), vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: top, visible: ih, total: len(lines)})
+	mainPanel := panel("Pending Review", fmt.Sprintf("%d %s", len(rv.draft.Comments), plural(len(rv.draft.Comments), "draft")), vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: top, visible: ih, total: len(lines)})
 	return lipgloss.JoinVertical(lipgloss.Left, m.header(), mainPanel, barLine(footer, m.w, p.footerBG))
 }

@@ -17,7 +17,8 @@ import (
 // session's model and effort and the prompts in effect, and applies it on close.
 type settingsPanel struct {
 	s, was app.Settings
-	sel    int   // row: model, effort, goal, themes
+	sel    int // row: model, effort, goal, themes
+	manual bool
 	edit   input // on while the selected row's text is typed
 }
 
@@ -51,6 +52,16 @@ func (p *settingsPanel) field(row int) *string {
 
 func (m *Model) settingsKey(msg tea.KeyPressMsg) tea.Cmd {
 	p := &m.set
+	p.manual = false
+	if k := msg.String(); k == "pgup" || k == "pgdown" {
+		p.manual = true
+		page := max(1, m.overlayRows()-1)
+		if k == "pgup" {
+			page = -page
+		}
+		m.ovTop = clamp(m.ovTop+page, 0, max(0, len(m.overlayLines())-m.overlayRows()))
+		return nil
+	}
 	if p.edit.on {
 		if submit, cancel := p.edit.key(msg); submit {
 			*p.field(p.sel) = strings.TrimSpace(p.edit.text)
@@ -138,10 +149,14 @@ func (m *Model) settingsLines(w int) []string {
 		{"Model", p.s.Model, "←/→ claude, codex, agy · enter types any provider:model"},
 		{"Effort", effort, "←/→ low to max"},
 		{"Goal prompt", "", "enter edits · ctrl+j new line · ctrl+u clears · r resets"},
-		{"Code Areas prompt", "", "what the Code Areas, their links and Change roles say · enter edits · r resets"},
+		{"Code Areas prompt", "", "enter edits · ctrl+j new line · r resets"},
 	}
 	lines := []string{dim.Render(" Applies to the Goal, Code Areas, Insights and Edits. j/k move · esc applies"), ""}
+	focus := 0
 	for i, r := range rows {
+		if i == p.sel {
+			focus = len(lines)
+		}
 		head := cursor(i == p.sel, bold.Render(fmt.Sprintf("%-7s", r.label)))
 		if r.value != "" && !(p.edit.on && i == p.sel) {
 			head += "  " + accent.Render(r.value)
@@ -157,15 +172,25 @@ func (m *Model) settingsLines(w int) []string {
 		case i >= goalRow:
 			text = *p.field(i)
 			if text == []string{agent.DefaultGoalPrompt, agent.DefaultThemesPrompt}[i-goalRow] {
-				lines = append(lines, "    "+dim.Render("(default)"))
+				label := "(default)"
+				if i == themesRow {
+					label = "(default) In this prompt, \"Themes\" means Code Areas."
+				}
+				lines = append(lines, "    "+dim.Render(label))
 			}
 		}
 		for l := range strings.SplitSeq(ansi.Wrap(text, tw, ""), "\n") {
 			if l != "" {
+				if i == p.sel && p.edit.on && strings.Contains(l, "▏") {
+					focus = len(lines)
+				}
 				lines = append(lines, "    "+dim.Render(l))
 			}
 		}
 		lines = append(lines, "")
+	}
+	if !p.manual {
+		m.ovTop = clamp(m.ovTop, max(0, focus-m.overlayRows()+2), focus)
 	}
 	return lines
 }

@@ -190,7 +190,7 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	if m.repo == nil {
 		return nil, false
 	}
-	if m.isCommit() {
+	if m.IsCommit() {
 		if k, ok := msg.(tea.KeyPressMsg); ok {
 			switch k.String() {
 			case "c", "S", "v", "P":

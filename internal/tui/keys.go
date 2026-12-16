@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/mpangrazzi/r3/internal/analysis"
 	"github.com/mpangrazzi/r3/internal/app"
 )
 
@@ -133,6 +134,17 @@ func (m *Model) viewKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		}
 		return nil, false
 	}
+	if p := &m.ins.page; m.ins.open && p.limit > 0 {
+		step := max(1, m.drawerH()-3)
+		switch k {
+		case "pgdown":
+			p.offset = min(p.limit, p.offset+step)
+			return nil, true
+		case "pgup":
+			p.offset = max(0, p.offset-step)
+			return nil, true
+		}
+	}
 	if m.sr.kept {
 		switch k {
 		case "n", "N":
@@ -192,6 +204,9 @@ func (m *Model) paletteKey(msg tea.KeyPressMsg) tea.Cmd {
 func (m *Model) paletteMatches() []keyDef {
 	var out []keyDef
 	for _, d := range keyTable() {
+		if (m.review == nil || len(m.review.Themes) == 0) && d.key != "?" && d.key != "T" {
+			continue
+		}
 		if d.do != nil && app.Fuzzy(m.q.text, d.name) {
 			out = append(out, d)
 		}
@@ -234,11 +249,32 @@ func (m *Model) searchKey(msg tea.KeyPressMsg) {
 		}
 		return
 	}
-	m.sr.hits, m.sr.at = app.FindHits(m.review, m.sr.q.text), 0
-	if len(m.sr.hits) > 0 {
-		m.jump(m.sr.hits[0])
-	} else {
-		m.nav = m.sr.prior
+	m.refreshSearch(nil)
+}
+
+func (m *Model) refreshSearch(prev *analysis.Review) {
+	s := &m.sr
+	hits := app.FindHits(m.review, s.q.text)
+	at := 0
+	if prev != nil && len(s.hits) > 0 {
+		old := s.hits[s.at]
+		id := prev.Themes[old.Theme].ChangeIDs[old.Change]
+		for i, hit := range hits {
+			if hit.Line == old.Line && m.review.Themes[hit.Theme].ChangeIDs[hit.Change] == id {
+				at = i
+				break
+			}
+		}
+	}
+	s.hits, s.at = hits, at
+	if len(hits) > 0 {
+		m.jump(hits[at])
+		return
+	}
+	m.nav = s.prior
+	m.nav.open = maps.Clone(s.prior.open)
+	if s.kept {
+		m.sr = search{}
 	}
 }
 
@@ -249,7 +285,7 @@ func (m *Model) stepSearch(d int) {
 
 // jump moves to a hit: line < 0 selects the Change, else its diff line.
 func (m *Model) jump(h app.SearchHit) {
-	m.tab = diffTab
+	m.nav.tab = diffTab
 	m.nav.open[h.Theme] = true
 	m.nav.theme, m.nav.change = h.Theme, h.Change
 	m.nav.focus = onChange
@@ -336,7 +372,11 @@ func (m *Model) overlayView(h int) string {
 		top = min(m.ovTop, len(lines)-rows)
 		lines = lines[top:]
 		if len(lines) > rows {
-			lines = append(lines[:rows-1:rows-1], dim.Render(fmt.Sprintf("↓ %d more below · j/k or PgUp/PgDn scroll", len(lines)-rows+1)))
+			keys := "j/k or PgUp/PgDn"
+			if m.ov == settingsOverlay {
+				keys = "PgUp/PgDn"
+			}
+			lines = append(lines[:rows-1:rows-1], dim.Render(fmt.Sprintf("↓ %d more below · %s scroll", len(lines)-rows+1, keys)))
 		}
 	}
 	title := "Help"
@@ -407,5 +447,4 @@ func (m *Model) searchStatus() string {
 	return ""
 }
 
-// Note is a line for the status bar, sent from outside the program.
-func Note(s string) tea.Msg { return noteMsg(s) }
+type UpdateAvailable string

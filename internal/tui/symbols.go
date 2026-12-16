@@ -20,9 +20,9 @@ func (m *Model) symbolsLoaded(msg symbolsMsg) tea.Cmd {
 	if m.review != msg.hunks || msg.review == nil {
 		return nil
 	}
-	m.review, m.parsing = msg.review, false
+	m.parsing = false
+	m.replaceReview(msg.review)
 	m.loadReviewed()
-	m.clampNav()
 	if len(m.review.Themes) == 0 {
 		return nil
 	}

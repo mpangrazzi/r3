@@ -134,7 +134,7 @@ func TestPendingScreenEditsAndDeletes(t *testing.T) {
 	expect(t, s.Frame(), []string{"one!"}, nil)
 	s.Keys("x")
 	f := s.Frame()
-	expect(t, f, []string{"1 Draft Comments", "range"}, []string{"one!"})
+	expect(t, f, []string{"1 Draft Comment", "range"}, []string{"1 Draft Comments", "1 drafts", "one!"})
 	b, _ := os.ReadFile(draftFile(h))
 	if strings.Contains(string(b), "one!") || !strings.Contains(string(b), "range") {
 		t.Errorf("file not updated: %s", b)

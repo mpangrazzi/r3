@@ -270,3 +270,39 @@ func TestGChangesModelEffortAndGoalPromptMidSessionAndReruns(t *testing.T) {
 	}
 	expect(t, s.Frame(), []string{"GOAL  Sizes, small and large"}, nil)
 }
+
+func TestSearchSurvivesOverviewReordering(t *testing.T) {
+	h := apptest.New(t, sizes)
+	ids := changeIDs(t, h)
+	h.Reply("claude", overviewReply("Sizes", theme("Serving", "API", ids["Serve"]), theme("Sizes", "Public", ids["Large"], ids["Small"])))
+	s, err := h.Start("7", 120, 34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for !strings.Contains(s.Frame(), "claude is writing") {
+		if !s.Step() {
+			t.Fatal("Overview never started")
+		}
+	}
+	s.Keys("/", "s", "m", "a", "l", "l", "enter")
+	expect(t, s.Frame(), []string{"Small  widget/size.go"}, nil)
+	s.Settle()
+	s.Keys("n")
+	expect(t, s.Frame(), []string{"Small  widget/size.go", "2/2"}, nil)
+	s.Keys("esc")
+	expect(t, s.Frame(), []string{"PR Map"}, nil)
+}
+
+func TestSettingsScrollsToThePromptAndItsCursor(t *testing.T) {
+	h := apptest.New(t, sizes)
+	if err := app.SaveSettings(app.Settings{ThemesPrompt: strings.Repeat("Check API behavior.\n", 24) + "Last instruction."}); err != nil {
+		t.Fatal(err)
+	}
+	s := h.Open("7", 80, 24)
+	s.Keys("G", "pgdown", "pgdown", "pgdown")
+	expect(t, s.Frame(), []string{"Last instruction."}, nil)
+	s.Keys("j", "j", "j", "enter")
+	expect(t, s.Frame(), []string{"Last instruction.▏"}, nil)
+	s.Keys("ctrl+u", "A")
+	expect(t, s.Frame(), []string{"Code Areas prompt", "A▏"}, nil)
+}

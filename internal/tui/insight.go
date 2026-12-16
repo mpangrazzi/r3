@@ -49,11 +49,17 @@ type insightState struct {
 	wide     int
 	runs     []*run
 	sel      int // selected Finding of the scope on show
+	page     findingPage
 	ask      input
 	tried    map[string]bool             // cache entries already looked for
 	consent  *consentAsk                 // set while the drawer asks to run the PR's code
 	benches  map[string][]agent.BenchCmd // matching benchmarks by scope
 	lookPath map[string]bool             // cached exec.LookPath hits keyed by name+"\x00"+PATH
+}
+
+type findingPage struct {
+	finding       agent.Finding
+	offset, limit int
 }
 
 type insightMsg struct {
@@ -79,11 +85,16 @@ func insightKeys() []keyDef {
 
 func (m *Model) toggleDrawer() tea.Cmd {
 	m.ins.open = !m.ins.open
+	m.ins.page = findingPage{}
 	return nil
 }
 
 func (m *Model) widen() tea.Cmd {
-	m.ins.wide = (m.ins.wide + 1) % 3
+	if m.nav.focus == onTheme && m.ins.wide == 0 {
+		m.ins.wide = int(agent.PRScope)
+	} else {
+		m.ins.wide = (m.ins.wide + 1) % 3
+	}
 	return nil
 }
 
@@ -130,23 +141,27 @@ func (m *Model) llmOffWith(d agent.InsightDef, off string) string {
 	return ""
 }
 
+func (m *Model) areaScope() agent.Scope {
+	t := m.review.Themes[m.nav.theme]
+	s := agent.Scope{Kind: agent.ThemeScope, Label: "Code Area: " + t.Title}
+	for _, id := range t.ChangeIDs {
+		s.Changes = append(s.Changes, m.review.Changes[id])
+	}
+	return s
+}
+
 // scope is the selection the drawer is about.
 func (m *Model) scope() agent.Scope {
 	kind := agent.ScopeKind(m.ins.wide)
 	if m.nav.focus == onTheme {
 		kind = max(kind, agent.ThemeScope)
 	}
-	t := m.review.Themes[m.nav.theme]
 	switch kind {
 	case agent.ChangeScope:
 		c := m.change()
 		return agent.Scope{Kind: kind, Label: "Change: " + c.Symbol, Changes: []*analysis.Change{c}}
 	case agent.ThemeScope:
-		s := agent.Scope{Kind: kind, Label: "Code Area: " + t.Title}
-		for _, id := range t.ChangeIDs {
-			s.Changes = append(s.Changes, m.review.Changes[id])
-		}
-		return s
+		return m.areaScope()
 	}
 	s := agent.Scope{Kind: kind, Label: "whole PR"}
 	for _, t := range m.review.Themes {
@@ -425,7 +440,7 @@ func (m *Model) drawerH() int {
 
 func (m *Model) drawerView() string {
 	h := m.drawerH()
-	iw := max(20, m.w-2)
+	iw := panelInnerW(m.w)
 	sc := m.scope()
 	lines := []string{bold.Render("Insights") + dim.Render("  ·  "+sc.Label+"  ·  w widens · [ ] Findings · space closes")}
 	off := m.insightOff()
@@ -474,40 +489,43 @@ func (m *Model) drawerView() string {
 			lines = append(lines, dim.Render("✓ "+name+": nothing to report"))
 		}
 	}
-	at := 0
+	ih := max(1, h-2)
+	top := 0
+	page := findingPage{}
 	sel := clamp(m.ins.sel, 0, max(0, len(fs)-1))
 	for i, f := range fs {
-		if i == sel {
-			at = len(lines)
-		}
+		start := len(lines)
 		where := f.File
 		if f.Line > 0 {
 			where += fmt.Sprintf(":%d", f.Line)
 		}
 		prefix := accent.Render(f.Insight) + " " + dim.Render(where) + " "
-		firstW := max(16, iw-2-ansi.StringWidth(prefix))
-		wrapped := strings.Split(ansi.Wrap(f.Text, firstW, ""), "\n")
-		for wi, wl := range wrapped {
-			if wi == 0 {
-				lines = append(lines, cursor(i == sel, prefix+wl))
-			} else {
-				lines = append(lines, "    "+wl)
-			}
+		wrapped := strings.Split(ansi.Wrap(prefix+f.Text, max(1, iw-2), ""), "\n")
+		lines = append(lines, cursor(i == sel, wrapped[0]))
+		for _, line := range wrapped[1:] {
+			lines = append(lines, "  "+line)
 		}
-		if i == sel {
-			at = len(lines) - 1
+		if i == sel && !m.ins.ask.on && m.ins.consent == nil {
+			top = clamp(len(lines)-ih, 0, start)
+			if len(wrapped) > ih {
+				page = findingPage{finding: f, limit: len(wrapped) - ih}
+				if f == m.ins.page.finding {
+					page.offset = min(m.ins.page.offset, page.limit)
+				}
+				top += page.offset
+			}
 		}
 	}
 	if len(rs) == 0 {
 		lines = append(lines, "", dim.Render("No Findings yet."))
 	}
 	drawerFocused := m.ins.ask.on || m.ins.consent != nil
-	ih := max(1, h-2)
-	top := 0
-	if at >= ih {
-		top = at - ih + 1
+	m.ins.page = page
+	title := "Insights"
+	if page.limit > 0 {
+		title += " · PgUp/PgDn scroll"
 	}
-	return panel("Insights", sc.Label, lines[min(top, len(lines)):], m.w, h, drawerFocused, currentPalette.cardBG, scrollInfo{top: top, visible: ih, total: len(lines)})
+	return panel(title, sc.Label, lines[min(top, len(lines)):], m.w, h, drawerFocused, currentPalette.cardBG, scrollInfo{top: top, visible: ih, total: len(lines)})
 }
 
 // stopInsights cancels every run still going.

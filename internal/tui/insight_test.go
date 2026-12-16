@@ -225,7 +225,7 @@ func TestAFailedInsightShowsWhyAndCanBeRetried(t *testing.T) {
 	}
 }
 
-const textualDarkMutedFG = "38;2;126;138;166m"
+const textualDarkMutedFG = "38;2;144;157;187m"
 
 func TestRepoReadingInsightsNeedClaude(t *testing.T) {
 	h := apptest.New(t, sizes)
@@ -260,4 +260,25 @@ func TestAskRunsTheReviewersSkillOnTheSelection(t *testing.T) {
 	if p := prompt(cs[0]); !strings.Contains(p, `skill "security-review"`) || !strings.Contains(p, "arguments from the reviewer: auth paths") {
 		t.Errorf("the prompt should run the skill with its arguments:\n%s", p)
 	}
+}
+
+func TestNarrowFindingShowsItsAnchorAndExplanation(t *testing.T) {
+	h := apptest.New(t, sizes)
+	s := h.Open("7", 80, 24)
+	h.Reply("claude", findings(finding("widget/size.go", 8, "Return the largest supported size when the caller requests a large widget. The small default is unchanged. This value now comes from a new public helper so callers can choose a size explicitly without repeating a numeric constant. Check whether the helper also needs to enforce a maximum size when a caller chooses a custom value close to the boundary.")))
+	s.Keys("j", "1")
+	expect(t, s.Frame(), []string{"▶ Explain widget/size.go:8", "Return the largest", "boundary."}, nil)
+}
+
+func TestPageThroughLongFindingWithoutLeavingChange(t *testing.T) {
+	h := apptest.New(t, sizes)
+	s := h.Open("7", 80, 24)
+	text := "First line. " + strings.Repeat("More detail about why the caller gets this size. ", 25) + "Final detail."
+	h.Reply("claude", findings(finding("widget/size.go", 8, text)))
+	s.Keys("j", "1")
+	expect(t, s.Frame(), []string{"First line.", "PgUp/PgDn"}, []string{"Final detail."})
+	s.Keys("pgdown", "pgdown", "pgdown", "pgdown")
+	expect(t, s.Frame(), []string{"Final detail.", "Large"}, []string{"First line."})
+	s.Keys("pgup", "pgup", "pgup", "pgup")
+	expect(t, s.Frame(), []string{"First line."}, []string{"Final detail."})
 }

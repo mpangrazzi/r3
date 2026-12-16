@@ -14,11 +14,15 @@
 
 ![Reviewing Haystack PR #14160 in r3, from the inbox and PR Map through a Change, its Signals, and an Insight turned into a Draft Comment](docs/images/haystack-review.gif)
 
+The [walkthrough](docs/usage.md) uses a real Haystack diff with a sample Goal, Code Areas, and Insight. Your model may group the Changes differently.
+
 GitHub shows a pull request as files in alphabetical order. In a 300-file PR, the one function that matters sits between a lockfile and some generated mocks. r3 shows the same PR by what it does:
 
-- **Goal**: one sentence that says what the PR is for. You read it first, so you know what to check the code against.
+- **Goal**: a short explanation of what the PR is for. You read it first, so you know what to check the code against.
 - **Code Areas**: about six groups of Changes that serve one purpose, across files. They're ranked by how much attention they need, and each says what to verify. Noise (lockfiles, generated code, renames) always comes last.
 - **Changes**: one per changed function, method, or type, with a highlighted diff and before/after complexity Signals.
+
+An LLM writes the Goal and groups Changes by purpose. With `--no-llm`, r3 uses the PR title and description and groups Changes by directory or file type. Diffs, Signals, and Reviewed marks still work.
 
 Work through the Code Areas top down, mark each Change as reviewed, and stop when what's left is Noise. Reviewed marks follow the code, so after a force-push you reread only what changed.
 
@@ -53,7 +57,7 @@ r3          # inbox: PRs waiting on you or your teams, and your own PRs
 r3 1234     # open PR #1234
 ```
 
-Press `j` and `k` to move, `enter` to open a Code Area, `x` to mark a Change as reviewed, `n` for the next unreviewed one, and `?` for every key.
+In the inbox, type to filter PRs, use the arrow keys to select one, and press `enter` to open it. On the Map, use `j` and `k` to select a Code Area. Press `enter` to open it, then `j` to select a Change. Press `x` to mark it as reviewed and `n` to jump to the next unreviewed Change. Press `?` for help.
 
 ## Documentation
 

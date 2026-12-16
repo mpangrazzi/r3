@@ -217,7 +217,7 @@ func (m *Model) nextThread() tea.Cmd {
 // openBrowser opens the PR on GitHub, for what r3 does not show (CI logs,
 // the conversation tab).
 func (m *Model) openBrowser() tea.Cmd {
-	if m.isCommit() {
+	if m.IsCommit() {
 		m.note = "a local commit has no GitHub page"
 		return nil
 	}

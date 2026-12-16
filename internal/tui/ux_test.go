@@ -1,10 +1,14 @@
 package tui_test
 
 import (
+	"image/color"
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/mpangrazzi/r3/internal/apptest"
+	"github.com/mpangrazzi/r3/internal/tui"
 )
 
 func TestLongDiffLineWrapsWithoutTruncationAndHasDiffTint(t *testing.T) {
@@ -124,4 +128,27 @@ func TestGoalHeroHasComfortableMargins(t *testing.T) {
 	frDiff := s.Frame()
 	checkSize(t, "diff-hero-margins", frDiff, 120, 32)
 	expect(t, frDiff, []string{"  ┃  GOAL  Add widget sizes"}, nil)
+}
+
+func TestPaletteSwitchesChangeTerminalDefaults(t *testing.T) {
+	h := apptest.New(t, widgets)
+	in, err := tui.OpenInbox(h.Clone, tui.Options{Theme: "textual-dark"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	in.Update(tea.WindowSizeMsg{Width: 100, Height: 25})
+	seen := map[color.RGBA]bool{}
+	for range 5 {
+		v := in.View()
+		if v.BackgroundColor == nil || v.ForegroundColor == nil {
+			t.Fatal("terminal colors missing")
+		}
+		bg := color.RGBAModel.Convert(v.BackgroundColor).(color.RGBA)
+		seen[bg] = true
+		in.Update(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
+	}
+	if len(seen) != 5 || !seen[color.RGBA{255, 255, 255, 255}] {
+		t.Errorf("expected five backgrounds including GitHub Light, got %v", seen)
+	}
 }

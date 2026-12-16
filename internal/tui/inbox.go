@@ -304,6 +304,8 @@ func (m *Model) inboxView() string {
 		rightHdr = lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render(fmt.Sprintf("%s Opening %s…", m.spinFrame(), s.openingLabel))
 	case m.note != "":
 		rightHdr = accent.Render(m.note)
+	case m.update != "":
+		rightHdr = accent.Render(m.update)
 	default:
 		rightHdr = dim.Render(currentPalette.label)
 	}

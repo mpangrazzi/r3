@@ -228,3 +228,15 @@ func TestAFindingBecomesADraftCommentOrAnEditPrefilled(t *testing.T) {
 		t.Errorf("want one Edit carrying the Finding, got %d", len(cs))
 	}
 }
+
+func TestFindingOutsideSelectionCannotDraftOnSameLineInAnotherFile(t *testing.T) {
+	h := apptest.New(t, apptest.PR{
+		Number: 7, Base: map[string]string{"a.go": "package a\n", "b.go": "package b\n"},
+		Head: map[string]string{"a.go": "package a\nfunc Alpha() {}\n", "b.go": "package b\nfunc Beta() {}\n"},
+	})
+	s := h.Open("7", 120, 35)
+	s.Keys("j", "l")
+	h.Reply("claude", findings(finding("b.go", 2, "Check the caller")))
+	s.Keys("1", "C")
+	expect(t, s.Frame(), []string{"cannot take a comment"}, []string{"Save comment"})
+}

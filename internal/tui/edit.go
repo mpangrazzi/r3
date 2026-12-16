@@ -96,7 +96,7 @@ func editKeys() []keyDef {
 
 // editOff is why Edits cannot run, or "".
 func (m *Model) editOff() string {
-	if m.isCommit() {
+	if m.IsCommit() {
 		return "Edits are off in a read-only commit view"
 	}
 	if s := m.insightOff(); s != "" {
@@ -130,13 +130,8 @@ func (m *Model) startEdit() tea.Cmd {
 // editScope is what e is about: the cursor line or v range in the code
 // pane, else the Change, else the Theme.
 func (m *Model) editScope() agent.Scope {
-	t := m.review.Themes[m.nav.theme]
 	if m.nav.focus == onTheme {
-		s := agent.Scope{Kind: agent.ThemeScope, Label: "Code Area: " + t.Title}
-		for _, id := range t.ChangeIDs {
-			s.Changes = append(s.Changes, m.review.Changes[id])
-		}
-		return s
+		return m.areaScope()
 	}
 	c := m.change()
 	s := agent.Scope{Kind: agent.ChangeScope, Label: "Change: " + c.Symbol, Changes: []*analysis.Change{c}}
@@ -433,8 +428,8 @@ func (m *Model) findingComment() tea.Cmd {
 	if m.nav.focus == inCode {
 		at = m.cursorAt().line
 	}
-	if at < 0 || m.change().Lines[at].New != f.Line {
-		m.note = fmt.Sprintf("%s:%d is not a line of the diff, so it cannot take a comment", f.File, f.Line)
+	if at < 0 || f.Line <= 0 || m.change().File != f.File || m.change().Lines[at].New != f.Line {
+		m.note = fmt.Sprintf("%s:%d is outside this diff selection and cannot take a comment", f.File, f.Line)
 		return nil
 	}
 	t, _ := m.targetFor(at, at)

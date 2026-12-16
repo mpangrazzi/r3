@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -62,9 +61,6 @@ func (m *Model) modelSpec() string {
 	return agent.ResolveModel(m.llm.opts.Provider, m.llm.opts.Model)
 }
 
-// overviewLoaded replaces the Themes in place, keeping the cursor on the
-// same Change. A Theme header has no counterpart in the new Themes, so a
-// cursor on one moves to the top.
 func (m *Model) overviewLoaded(msg overviewMsg) {
 	if m.review != msg.review {
 		return
@@ -85,23 +81,7 @@ func (m *Model) overviewLoaded(msg overviewMsg) {
 	if msg.out.Omitted > 0 {
 		m.llm.notice = fmt.Sprintf("Overview saw %d of %d Changes; the rest are grouped by directory", msg.out.Total-msg.out.Omitted, msg.out.Total)
 	}
-	id := ""
-	if m.nav.focus != onTheme {
-		id = m.review.Themes[m.nav.theme].ChangeIDs[m.nav.change]
-	}
-	m.review = msg.out.Result.Apply(m.review)
-	m.mp.theme = clamp(m.mp.theme, 0, max(0, len(m.review.Themes)-1))
-	m.mp.top = 0
-	m.nav.theme, m.nav.change, m.nav.open = 0, 0, map[int]bool{0: true}
-	if id == "" {
-		m.nav.focus = onTheme
-		return
-	}
-	for ti, t := range m.review.Themes {
-		if ci := slices.Index(t.ChangeIDs, id); ci >= 0 {
-			m.nav.theme, m.nav.change, m.nav.open = ti, ci, map[int]bool{ti: true}
-		}
-	}
+	m.replaceReview(msg.out.Result.Apply(m.review))
 }
 
 // Close stops any agent run still going.

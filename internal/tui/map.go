@@ -21,47 +21,44 @@ const (
 
 // mapState tracks navigation inside the high-level Map tab.
 type mapState struct {
-	theme   int // selected Theme index
+	manual  bool
+	page    int
 	top     int // vertical scroll offset
 	bodyY   int // top terminal Y of the Map panel content (for mouse clicks)
 	rowHits []int
 }
 
-// mapKey handles keyboard navigation on the Map tab.
-// enter or l opens the selected Theme in Diff.
-func (m *Model) mapKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
-	if m.tab != mapTab || m.review == nil || len(m.review.Themes) == 0 {
-		return nil, false
+func (m *Model) showMap() {
+	m.nav.tab, m.nav.focus, m.nav.change = mapTab, onTheme, 0
+	m.mp = mapState{}
+	if m.rv.phase == selecting {
+		m.rv.phase = reading
 	}
-	ts := m.review.Themes
-	m.mp.theme = clamp(m.mp.theme, 0, len(ts)-1)
+	m.sr = search{}
+}
 
+func (m *Model) mapKey(msg tea.KeyPressMsg) {
 	switch msg.String() {
-	case "tab", "enter":
-		m.enterDiffFromMap(m.mp.theme)
-		return nil, true
-	case "l", "right":
-		m.enterDiffFromMap(m.mp.theme)
-		return nil, true
+	case "tab", "enter", "l", "right":
+		m.enterDiffFromMap(m.nav.theme)
 	case "j", "down":
-		m.mp.theme = clamp(m.mp.theme+1, 0, len(ts)-1)
-		return nil, true
+		m.nav.theme = min(m.nav.theme+1, len(m.review.Themes)-1)
+		m.mp.manual = false
 	case "k", "up":
-		m.mp.theme = clamp(m.mp.theme-1, 0, len(ts)-1)
-		return nil, true
+		m.nav.theme = max(m.nav.theme-1, 0)
+		m.mp.manual = false
 	case "pgdown", "ctrl+d":
-		m.mp.theme = clamp(m.mp.theme+4, 0, len(ts)-1)
-		return nil, true
+		m.mp.top += m.mp.page
+		m.mp.manual = true
 	case "pgup", "ctrl+u":
-		m.mp.theme = clamp(m.mp.theme-4, 0, len(ts)-1)
-		return nil, true
+		m.mp.top = max(0, m.mp.top-m.mp.page)
+		m.mp.manual = true
 	}
-	return nil, false
 }
 
 // mapClick opens the clicked Theme in Diff.
 func (m *Model) mapClick(y int) bool {
-	if m.tab != mapTab || m.review == nil || len(m.review.Themes) == 0 {
+	if m.nav.tab != mapTab || m.review == nil || len(m.review.Themes) == 0 {
 		return false
 	}
 	rel := y - m.mp.bodyY
@@ -78,12 +75,11 @@ func (m *Model) mapClick(y int) bool {
 
 // enterDiffFromMap switches to Diff on Theme ti, expanded in the tree.
 func (m *Model) enterDiffFromMap(ti int) {
-	m.tab = diffTab
 	if m.review == nil || len(m.review.Themes) == 0 {
 		return
 	}
 	ti = clamp(ti, 0, len(m.review.Themes)-1)
-	m.nav.theme = ti
+	m.nav.tab, m.nav.theme = diffTab, ti
 	m.nav.open[ti] = true
 	m.nav.change = 0
 	m.nav.focus = onTheme
@@ -109,24 +105,30 @@ func (m *Model) renderMap(bodyH, topY int) string {
 		return panel("PR Map", "", []string{"", "  " + dim.Render("This PR changes nothing.")}, m.w, bodyH, true, p.mainBG, scrollInfo{})
 	}
 
-	m.mp.theme = clamp(m.mp.theme, 0, len(m.review.Themes)-1)
+	m.nav.theme = clamp(m.nav.theme, 0, len(m.review.Themes)-1)
 	iw := panelInnerW(m.w)
 	ih := max(1, bodyH-2)
 
 	lines, hits, curStart, curEnd := m.renderOverviewList(iw)
-	if curEnd >= m.mp.top+ih {
-		m.mp.top = curEnd - ih + 1
-	}
-	if curStart < m.mp.top {
-		m.mp.top = curStart
+	m.mp.page = max(1, ih-1)
+	if !m.mp.manual {
+		if curEnd >= m.mp.top+ih {
+			m.mp.top = curEnd - ih + 1
+		}
+		if curStart < m.mp.top {
+			m.mp.top = curStart
+		}
 	}
 	m.mp.top = clamp(m.mp.top, 0, max(0, len(lines)-ih))
 	vis := lines[min(m.mp.top, len(lines)):]
 	if m.mp.top < len(hits) {
-		m.mp.rowHits = hits[m.mp.top:]
+		m.mp.rowHits = hits[m.mp.top:min(len(hits), m.mp.top+ih)]
 	}
 	title := fmt.Sprintf("PR Map · %d %s", len(m.review.Themes), plural(len(m.review.Themes), "Code Area"))
 	sub := "enter opens a Code Area"
+	if m.mp.manual {
+		sub = fmt.Sprintf("enter opens area %d · j/k select", m.nav.theme+1)
+	}
 	if m.parsing {
 		sub = m.spinFrame() + " parsing symbols…"
 	}
@@ -146,7 +148,7 @@ func (m *Model) renderOverviewList(iw int) (lines []string, hits []int, curStart
 		if ti > 0 {
 			appendRow("", -1)
 		}
-		isSel := ti == m.mp.theme
+		isSel := ti == m.nav.theme
 		if isSel {
 			curStart = len(lines)
 		}
@@ -203,7 +205,7 @@ func (m *Model) renderOverviewList(iw int) (lines []string, hits []int, curStart
 			if e.From < 0 || e.From >= len(m.review.Themes) || e.To < 0 || e.To >= len(m.review.Themes) {
 				continue
 			}
-			touches := e.From == m.mp.theme || e.To == m.mp.theme
+			touches := e.From == m.nav.theme || e.To == m.nav.theme
 			text := fmt.Sprintf("%d. %s  →  %d. %s  (%s)", e.From+1, m.review.Themes[e.From].Title, e.To+1, m.review.Themes[e.To].Title, e.Label)
 			for wl := range strings.SplitSeq(ansi.Wrap(text, edgeW, ""), "\n") {
 				if touches {

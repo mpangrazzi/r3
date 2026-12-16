@@ -98,3 +98,33 @@ func TestBuildGraphUpgradesReferencesToCallsAndSkipsDeletedQuota(t *testing.T) {
 		t.Fatalf("expected 1 upgraded calls edge past 85 deleted lines, got %+v", r.ChangeEdges)
 	}
 }
+
+func TestGraphDistinguishesExamplesAndTestDoublesFromProductionCalls(t *testing.T) {
+	r := &Review{
+		Themes: []Theme{
+			{Title: "Pipeline", ChangeIDs: []string{"entry", "run"}},
+			{Title: "Tests", ChangeIDs: []string{"fake", "test"}},
+			{Title: "Docs", ChangeIDs: []string{"docs"}},
+		},
+		Changes: map[string]*Change{
+			"entry": {ID: "entry", Symbol: "Pipeline.stream", File: "pipeline.py", Lines: []Line{{Kind: '+', Text: "self.run()"}}},
+			"run":   {ID: "run", Symbol: "Pipeline.run", File: "pipeline.py"},
+			"fake":  {ID: "fake", Symbol: "AddOne.run", File: "test_pipeline.py"},
+			"test":  {ID: "test", Symbol: "test_progress", File: "test_pipeline.py", Lines: []Line{{Kind: '+', Text: "pipe.run()"}}},
+			"docs":  {ID: "docs", File: "progress.mdx", Lines: []Line{{Kind: '+', Text: "Use Pipeline.run() to start."}}},
+		},
+	}
+	BuildGraph(r)
+	_, calls := r.RelatedChanges("entry")
+	if len(calls) != 1 || calls[0].To != "run" || calls[0].Kind != "calls" {
+		t.Errorf("production calls = %+v", calls)
+	}
+	_, examples := r.RelatedChanges("docs")
+	if len(examples) != 1 || examples[0].To != "run" || examples[0].Kind != "references" {
+		t.Errorf("documentation references = %+v", examples)
+	}
+	in, _ := r.RelatedThemes(0)
+	if len(in) != 2 || in[0].Label != "tests run" || in[1].Label != "references run" {
+		t.Errorf("pipeline links = %+v", in)
+	}
+}

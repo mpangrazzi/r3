@@ -89,7 +89,7 @@ func (m *Model) progress(ids []string) (done, total int) {
 }
 
 func (m *Model) toggleReviewed() tea.Cmd {
-	if !m.marksReady() || m.tab == mapTab || m.nav.focus == onTheme {
+	if !m.marksReady() || m.nav.tab == mapTab || m.nav.focus == onTheme {
 		return nil
 	}
 	id := m.change().ID
@@ -142,7 +142,7 @@ func (m *Model) stepUnreviewed(d int) {
 		p := ps[((cur+i*d)%len(ps)+len(ps))%len(ps)]
 		id := m.review.Themes[p.theme].ChangeIDs[p.change]
 		if m.review.Changes[id].Noise == "" && !m.reviewed(id) {
-			m.tab = diffTab
+			m.nav.tab = diffTab
 			m.nav.open[p.theme] = true
 			m.nav.theme, m.nav.change = p.theme, p.change
 			if m.nav.focus != inCode {

@@ -242,3 +242,14 @@ func TestExpandFillsTheGapBetweenAChangesHunks(t *testing.T) {
 	s.Keys("+")
 	expect(t, s.Frame(), []string{"func Before", "x += 20", "func After", "whole file"}, []string{"⋯"})
 }
+
+func TestPaletteBeforeReviewLoadsCannotRunInsight(t *testing.T) {
+	h := apptest.New(t, sizes)
+	s, err := h.Start("7", 100, 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Keys(":", "e", "x", "p", "l", "a", "i", "n", "enter")
+	expect(t, s.Frame(), []string{"Fetching"}, nil)
+	s.Settle()
+}

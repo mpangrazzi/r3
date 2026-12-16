@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/mpangrazzi/r3/internal/apptest"
@@ -54,4 +55,38 @@ func TestMapEntersCodeAreasDirectlyWithHighlightedAreaGoal(t *testing.T) {
 	// l opens the selected Theme too, as everywhere else.
 	s.Keys("k", "l")
 	expect(t, s.Frame(), []string{"CODE AREA  api"}, []string{"PR Map ·"})
+}
+
+func TestMapActionsUseHighlightedCodeArea(t *testing.T) {
+	h := apptest.New(t, sizes)
+	s := h.OpenMap("7", 120, 34)
+	h.Reply("claude", findings())
+	s.Keys("j", "1")
+	expect(t, s.Frame(), []string{"Code Area: api"}, nil)
+	calls := insightCalls(h)
+	if len(calls) != 1 || !strings.Contains(prompt(calls[0]), "func Serve") || strings.Contains(prompt(calls[0]), "func Large") {
+		t.Errorf("Explain should only see the selected API area")
+	}
+	s.Keys("w")
+	expect(t, s.Frame(), []string{"whole PR"}, nil)
+	s.Keys("w", " ", "e")
+	expect(t, s.Frame(), []string{"Edit Code Area: api"}, nil)
+	s.Keys("esc", "n")
+	expect(t, s.Frame(), []string{"Serve  api/api.go"}, nil)
+	s.Keys("tab", "k", " ")
+	expect(t, s.Frame(), []string{"Code Area: widget"}, []string{"Change: Serve"})
+}
+
+func TestMapCanScrollPastLastAreaToConnections(t *testing.T) {
+	h := apptest.New(t, apptest.PR{
+		Number: 42, Title: "Wire API to scoring",
+		Base: map[string]string{"api/a.go": "package api\n", "core/c.go": "package core\n"},
+		Head: map[string]string{"api/a.go": "package api\nfunc Handle() int { return ComputeScore() }\n", "core/c.go": "package core\nfunc ComputeScore() int { return 99 }\n"},
+	})
+	s := h.OpenMap("42", 80, 12)
+	expect(t, s.Frame(), []string{"1. api"}, []string{"calls ComputeScore"})
+	s.Keys("pgdown", "pgdown")
+	expect(t, s.Frame(), []string{"calls ComputeScore"}, nil)
+	s.Keys("pgup", "pgup")
+	expect(t, s.Frame(), []string{"1. api"}, nil)
 }

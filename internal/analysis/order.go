@@ -31,7 +31,7 @@ func (a Rank) Less(b Rank) bool {
 }
 
 var docExts = map[string]bool{
-	".md": true, ".txt": true, ".rst": true, ".adoc": true, ".yml": true, ".yaml": true,
+	".md": true, ".mdx": true, ".txt": true, ".rst": true, ".adoc": true, ".yml": true, ".yaml": true,
 	".json": true, ".toml": true, ".ini": true, ".cfg": true, ".env": true, ".mod": true,
 }
 

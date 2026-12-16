@@ -44,6 +44,7 @@ const (
 // nav is all navigation state. change is meaningful only when focus is
 // onChange or inCode. The code-pane cursor lives in Model.pos: see cursor.go.
 type nav struct {
+	tab           tabMode
 	focus         focus
 	theme, change int
 	open          map[int]bool
@@ -75,10 +76,10 @@ type Model struct {
 	sr       search
 	side     bool
 	zoom     bool
-	tab      tabMode
 	mp       mapState
 	expand   map[string]int // Change ID -> 0 hunk, 1 context lines, 2 whole file
 	note     string         // one-off status message
+	update   string
 	wt       repo.Worktree
 	rd       reviewedState   // Reviewed marks: see reviewed.go
 	vis      [2]int          // code rows highlighted lazily: first, last
@@ -93,7 +94,7 @@ type Model struct {
 	treeRows []row // visible rows in the Theme tree (for mouse click)
 }
 
-func (m *Model) isCommit() bool { return app.IsCommit(m.pr) }
+func (m *Model) IsCommit() bool { return app.IsCommit(m.pr) }
 
 // Open checks the environment, finds the clone containing dir and reads the
 // metadata of the PR that arg (a number or a GitHub PR URL) names. The PR
@@ -138,7 +139,7 @@ func (m *Model) Init() tea.Cmd {
 	if m.screen == inboxScreen {
 		return tea.Batch(m.initInbox(), m.ensureSpinner())
 	}
-	if m.isCommit() {
+	if m.IsCommit() {
 		wt := m.wt
 		return tea.Batch(func() tea.Msg { return checkedOutMsg{wt: wt} }, m.ensureSpinner())
 	}
@@ -214,9 +215,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.head != m.wt.Head { // the head moved meanwhile: symbols only closes its blobs
 			return m, msg.symbols
 		}
-		m.review, m.err, m.parsing = msg.review, msg.err, msg.symbols != nil
+		m.err, m.parsing = msg.err, msg.symbols != nil
 		clear(m.fileLines)
-		m.clampNav()
+		m.replaceReview(msg.review)
 		return m, msg.symbols
 	case refreshedMsg:
 		return m, m.refreshed(msg)
@@ -226,6 +227,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.overviewLoaded(msg)
 	case stackSwitchMsg:
 		return m, m.applyStackSwitch(msg)
+	case UpdateAvailable:
+		m.update = "r3 " + string(msg) + " available"
 	case noteMsg:
 		m.note = string(msg)
 	case editorDoneMsg:
@@ -245,24 +248,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, tea.Quit
 		}
-		if m.tab == mapTab {
-			if cmd, ok := m.mapKey(msg); ok {
-				return m, cmd
-			}
-		}
 		if m.review == nil || len(m.review.Themes) == 0 {
+			return m, nil
+		}
+		if m.nav.tab == mapTab {
+			m.mapKey(msg)
 			return m, nil
 		}
 		switch msg.String() {
 		case "tab":
-			if m.tab == diffTab {
-				m.tab = mapTab
-				m.mp.theme = clamp(m.nav.theme, 0, len(m.review.Themes)-1)
-				m.mp.top = 0
-			} else {
-				m.enterDiffFromMap(m.mp.theme)
-			}
-			return m, nil
+			m.showMap()
 		case "j", "down":
 			m.move(1)
 		case "k", "up":
@@ -338,23 +333,60 @@ func (m *Model) rows() []row {
 	return rs
 }
 
-// clampNav keeps the cursor inside a Review that replaced the one it was in.
-func (m *Model) clampNav() {
-	if m.review == nil {
+func (m *Model) replaceReview(next *analysis.Review) {
+	prev := m.review
+	m.review, m.mp, m.treeRows = next, mapState{}, nil
+	if prev == nil {
 		return
 	}
-	ts := m.review.Themes
-	if len(ts) == 0 {
-		m.nav.focus, m.nav.theme = onTheme, 0
-		return
+	restore := func(n nav) nav {
+		if next == nil || len(next.Themes) == 0 {
+			return nav{tab: n.tab, open: map[int]bool{0: true}}
+		}
+		if n.focus != onTheme {
+			old := prev.Changes[prev.Themes[n.theme].ChangeIDs[n.change]]
+			for ti, t := range next.Themes {
+				for ci, id := range t.ChangeIDs {
+					if id != old.ID {
+						if next.Changes[old.ID] != nil || !sharesEdit(old, next.Changes[id]) {
+							continue
+						}
+						n.focus = onChange
+					}
+					n.theme, n.change, n.open = ti, ci, map[int]bool{ti: true}
+					return n
+				}
+			}
+		}
+		n.focus, n.change = onTheme, 0
+		if n.theme >= len(next.Themes) {
+			n.theme = 0
+		}
+		n.open = map[int]bool{n.theme: true}
+		return n
 	}
-	m.nav.theme = min(m.nav.theme, len(ts)-1)
-	n := len(ts[m.nav.theme].ChangeIDs)
-	if n == 0 {
-		m.nav.focus, m.nav.change = onTheme, 0
-		return
+	m.nav = restore(m.nav)
+	if m.nav.focus != inCode && m.rv.phase == selecting {
+		m.rv.phase = reading
 	}
-	m.nav.change = clamp(m.nav.change, 0, n-1)
+	if m.ov == searchOverlay || m.sr.kept {
+		m.sr.prior = restore(m.sr.prior)
+		m.refreshSearch(prev)
+	}
+}
+
+func sharesEdit(hunk, symbol *analysis.Change) bool {
+	if hunk.File != symbol.File {
+		return false
+	}
+	for _, line := range hunk.Lines {
+		if line.Kind != ' ' {
+			return slices.ContainsFunc(symbol.Lines, func(l analysis.Line) bool {
+				return l.Old == line.Old && l.New == line.New && l.Text == line.Text
+			})
+		}
+	}
+	return false
 }
 
 func (m *Model) cursorRow(rs []row) int {
@@ -380,7 +412,7 @@ func (m *Model) resetForPR(pr github.PR, wt repo.Worktree) tea.Cmd {
 	m.pos = map[string]*pos{}
 	m.sr, m.ov, m.ovTop, m.zoom = search{}, noOverlay, 0, false
 	m.nav = nav{open: map[int]bool{0: true}}
-	m.tab, m.mp = mapTab, mapState{}
+	m.mp = mapState{}
 	return m.Init()
 }
 
@@ -454,21 +486,18 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) {
 	}
 	// Clicking row 0 on the tab strip switches between Map and Diff.
 	if ev.Y == 0 && ev.X < 14 {
-		if ev.X < 6 {
-			m.tab = mapTab
-			if m.review != nil && len(m.review.Themes) > 0 {
-				m.mp.theme = clamp(m.nav.theme, 0, len(m.review.Themes)-1)
-			}
-		} else {
-			m.enterDiffFromMap(m.mp.theme)
+		if ev.X < 6 && m.nav.tab == diffTab {
+			m.showMap()
+		} else if ev.X >= 6 && m.nav.tab == mapTab {
+			m.enterDiffFromMap(m.nav.theme)
 		}
 		return
 	}
-	if m.tab == mapTab {
+	if m.nav.tab == mapTab {
 		m.mapClick(ev.Y)
 		return
 	}
-	if m.tab == diffTab && !m.zoom && m.review != nil && len(m.review.Themes) > 0 {
+	if m.nav.tab == diffTab && !m.zoom && m.review != nil && len(m.review.Themes) > 0 {
 		if ev.X < m.leftW() {
 			rel := ev.Y - m.treeY
 			if rel >= 0 && rel < len(m.treeRows) {
@@ -505,8 +534,9 @@ func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) {
 	default:
 		return
 	}
-	if m.tab == mapTab {
+	if m.nav.tab == mapTab {
 		m.mp.top = max(0, m.mp.top+delta)
+		m.mp.manual = true
 		return
 	}
 	if m.nav.focus == inCode {
@@ -542,7 +572,7 @@ func (m *Model) render() string {
 	if m.boxOverlay() {
 		return lipgloss.JoinVertical(lipgloss.Left, append(topChrome, m.overlayView(bodyH), m.status())...)
 	}
-	if m.tab == mapTab && m.ed.show == nil && !m.ed.dl.open {
+	if m.nav.tab == mapTab && m.ed.show == nil && !m.ed.dl.open {
 		parts := append(topChrome, m.renderMap(bodyH, len(topChrome)))
 		if m.drawerH() > 0 {
 			parts = append(parts, m.drawerView())
@@ -682,25 +712,37 @@ func (m *Model) changeLabel(c *analysis.Change, w int) string {
 
 func (m *Model) header() string {
 	p := currentPalette
-	tabs := tabBar(m.tab) + " "
-	var prog string
+	tabs := tabBar(m.nav.tab) + " "
+	var prog, counts string
 	if !m.parsing && m.review != nil {
 		ov := m.overall()
 		s := fmt.Sprintf(" · %d/%d reviewed", ov.Done, ov.Total)
 		if m.rd.only {
 			s += " · new only"
 		}
-		prog = dim.Render(s)
+		counts = dim.Render(s)
+		prog = counts
 		if ov.Total > 0 {
 			prog = "  " + progressBar(ov.Done, ov.Total, 8) + prog
 		}
 	}
-	suffix := dim.Render(fmt.Sprintf(" @%s · +%d -%d · %d files", m.pr.Author, m.pr.Additions, m.pr.Deletions, m.pr.Files)) + prog + m.editTag()
+	stats := fmt.Sprintf("+%d -%d", m.pr.Additions, m.pr.Deletions)
+	suffix := dim.Render(fmt.Sprintf(" @%s · %s · %d %s", m.pr.Author, stats, m.pr.Files, plural(m.pr.Files, "file"))) + prog + m.editTag()
 	prefix := fmt.Sprintf("#%d ", m.pr.Number)
-	if m.isCommit() {
+	if m.IsCommit() {
 		prefix = fmt.Sprintf("commit %s ", m.pr.HeadRef)
 	}
-	budget := max(4, m.w-ansi.StringWidth(tabs)-ansi.StringWidth(prefix)-ansi.StringWidth(suffix)-1)
+	if m.update != "" {
+		tabs += accent.Render(m.update) + " "
+	}
+	room := m.w - ansi.StringWidth(tabs) - ansi.StringWidth(prefix) - 1
+	if room-ansi.StringWidth(suffix) < 12 {
+		suffix = dim.Render(" "+stats) + prog + m.editTag()
+	}
+	if room-ansi.StringWidth(suffix) < 12 {
+		suffix = counts + m.editTag()
+	}
+	budget := max(4, room-ansi.StringWidth(suffix))
 	title := ansi.Truncate(m.pr.Title, budget, "…")
 	// The PR number is a terminal hyperlink: cmd/ctrl+click opens the PR.
 	return barLine(tabs+bold.Hyperlink(m.prURL()).Render(prefix)+bold.Render(title+" ")+suffix, m.w, p.headerBG)
@@ -708,7 +750,7 @@ func (m *Model) header() string {
 
 // prURL is the PR's GitHub page, or "" for a local commit.
 func (m *Model) prURL() string {
-	if m.isCommit() {
+	if m.IsCommit() {
 		return ""
 	}
 	return fmt.Sprintf("https://github.com/%s/%s/pull/%d", m.repo.Owner, m.repo.Name, m.pr.Number)
@@ -727,7 +769,7 @@ func (m *Model) goalLines() []string {
 	if m.llm.cancel != nil {
 		loading = m.spinFrame() + " " + agent.ProviderLabel(m.modelSpec()) + " analyzing…"
 	}
-	expanded := m.tab == mapTab && m.ov == noOverlay && m.h >= 24
+	expanded := m.nav.tab == mapTab && m.ov == noOverlay && m.h >= 24
 	return purposeHeroLines(goal, badge, loading, m.prURL(), m.w, expanded)
 }
 
@@ -754,7 +796,7 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 	}
 	var bar string
 	switch {
-	case m.tab == mapTab:
+	case m.nav.tab == mapTab:
 		bar = keycap("j/k", "Move") + keycap("enter", "Open") + keycap("n", "Next unreviewed") + keycap("tab", "Diff") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("?", "Help") + keycap("q", "Quit")
 	case m.nav.focus == inCode:
 		bar = keycap("c", "Comment") + keycap("S", "Suggest") + keycap("v", "Range") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("z", "Zoom") + keycap("?", "Help")
@@ -776,7 +818,7 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 		}
 	}
 	if n := m.runningCount(); n > 0 {
-		prefix += fmt.Sprintf(" %s %d Insights running ·", m.spinFrame(), n)
+		prefix += fmt.Sprintf(" %s %d %s running ·", m.spinFrame(), n, plural(n, "Insight"))
 	}
 	if m.parsing {
 		prefix += " " + m.spinFrame() + " parsing symbols… ·"

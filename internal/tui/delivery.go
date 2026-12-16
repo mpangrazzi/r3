@@ -101,7 +101,7 @@ func (m *Model) toDeliver() []*edit {
 }
 
 func (m *Model) openDeliver() tea.Cmd {
-	if m.isCommit() {
+	if m.IsCommit() {
 		m.note = "read-only commit view: cannot deliver Edits to a commit"
 		return nil
 	}

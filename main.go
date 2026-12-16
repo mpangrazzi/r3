@@ -25,7 +25,7 @@ func run() int {
 	var o tui.Options
 	flag.StringVar(&o.Provider, "provider", "", "LLM provider: claude, codex, agy, anthropic, openai, deepseek, openrouter, ollama, openai-compat (default $R3_PROVIDER, then claude)")
 	flag.StringVar(&o.Model, "model", "", "LLM model or provider:model (e.g. deepseek:deepseek-chat, openai:gpt-4o, sonnet; default $R3_MODEL)")
-	flag.StringVar(&o.Effort, "effort", "", "claude effort: low, medium, high, xhigh, max (G changes it mid-session)")
+	flag.StringVar(&o.Effort, "effort", "", "claude, codex or agy effort: low, medium, high, xhigh, max (G changes it mid-session)")
 	flag.StringVar(&o.Theme, "colors", "", "color palette: textual-dark, tokyo-night, catppuccin, gruvbox, github-light (T cycles it)")
 	flag.BoolVar(&o.NoLLM, "no-llm", false, "never run LLM; show the deterministic view")
 	flag.Usage = func() {
@@ -62,7 +62,9 @@ func run() int {
 	defer m.Close()
 	p := tea.NewProgram(m)
 	update := make(chan string, 1)
-	go checkUpdate(p, update)
+	if !m.IsCommit() {
+		go checkUpdate(p, update)
+	}
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "r3:", err)
 		return 1
@@ -89,10 +91,9 @@ func checkUpdate(p *tea.Program, update chan<- string) {
 	}
 	note := fmt.Sprintf("r3 %s is out (you have %s)", latest, bi.Main.Version)
 	update <- note + "; to update:\n  curl -fsSL https://mpangrazzi.github.io/r3/install.sh | bash"
-	p.Send(tui.Note(note))
+	p.Send(tui.UpdateAvailable(latest))
 }
 
-// release parses a plain vMAJOR.MINOR.PATCH; devel and pseudo-versions are not.
 func release(v string) ([]int, bool) {
 	parts := strings.Split(strings.TrimPrefix(v, "v"), ".")
 	if !strings.HasPrefix(v, "v") || len(parts) != 3 {
@@ -100,6 +101,9 @@ func release(v string) ([]int, bool) {
 	}
 	n := make([]int, 3)
 	for i, s := range parts {
+		if strings.Trim(s, "0123456789") != "" {
+			return nil, false
+		}
 		var err error
 		if n[i], err = strconv.Atoi(s); err != nil {
 			return nil, false

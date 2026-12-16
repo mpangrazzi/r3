@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 )
@@ -73,6 +74,7 @@ func BuildGraph(r *Review) {
 			}
 			srcSym := cleanSymbol(src.Symbol)
 			srcIsTest := isTest(src.File)
+			srcIsDoc := docExts[path.Ext(src.File)]
 			scanned := 0
 			for _, l := range src.Lines {
 				if l.Kind == '-' {
@@ -88,13 +90,13 @@ func BuildGraph(r *Review) {
 					}
 					targets := bySym[tok]
 					for _, dst := range targets {
-						if dst.ID == src.ID {
+						if dst.ID == src.ID || !srcIsTest && isTest(dst.File) {
 							continue
 						}
 						kind := "references"
 						if srcIsTest {
 							kind = "tests"
-						} else if isCall {
+						} else if isCall && !srcIsDoc {
 							kind = "calls"
 						}
 						k := edgeKey{src.ID, dst.ID}

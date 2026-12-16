@@ -46,7 +46,7 @@ go build -o r3 .
 
 ## Update r3
 
-Run the install command again. When a newer release is out, r3 says so in its header at launch and again when you quit. The check asks GitHub through `gh` and never delays the start. Development builds skip it, and so does `R3_NO_UPDATE_CHECK=1`.
+Run the install command again. When a newer release is out, r3 says so in its header at launch and again when you quit. The check asks GitHub through `gh` and never delays the start. Development builds and direct reviews of local commits skip it. Set `R3_NO_UPDATE_CHECK=1` to skip it for PRs and the inbox too.
 
 ## Check the requirements
 
