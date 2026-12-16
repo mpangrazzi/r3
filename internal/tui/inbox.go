@@ -184,25 +184,11 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 			return nil, true
 		}
 		return m.resetForPR(msg.pr, msg.wt), true
-	case tea.MouseClickMsg:
-		if m.screen != inboxScreen {
-			return nil, false
-		}
-		ev := msg.Mouse()
-		if ev.Button == tea.MouseLeft && ev.Y == 0 && ev.X >= 5 && ev.X < 34 {
-			if ev.X < 21 {
-				s.tab = prsInboxTab
-			} else {
-				s.tab = commitsInboxTab
-			}
-			s.cursor = 0
-			return nil, true
-		}
-		return nil, true
 	case tea.KeyPressMsg:
 		if m.screen != inboxScreen {
 			return nil, false
 		}
+		m.note = ""
 		items := s.flat()
 		commits := app.FilterCommits(s.commits, s.filter)
 		switch k := msg.String(); k {
@@ -392,7 +378,7 @@ func (m *Model) inboxView() string {
 		top = cur - ih + 1
 	}
 	vis := lines[min(top, len(lines)):]
-	mainPanel := panel(panelTitle, sub, vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: top, visible: ih, total: len(lines)})
+	mainPanel := m.renderPanel(paneInbox, 0, 2, panelTitle, sub, vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: top, visible: ih, total: len(lines)})
 
 	// Docked Design System Keycap Footer matching the PR view.
 	tabLabel := "Commits"

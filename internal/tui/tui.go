@@ -69,29 +69,32 @@ type Model struct {
 	// parsing is true while review holds hunks and symbols are being parsed.
 	parsing bool
 	// view extras: see keys.go and view.go.
-	ov       overlay
-	ovTop    int   // first row shown of the help or Signals overlay
-	q        input // the palette's query
-	sel      int   // palette selection
-	sr       search
-	side     bool
-	zoom     bool
-	mp       mapState
-	expand   map[string]int // Change ID -> 0 hunk, 1 context lines, 2 whole file
-	note     string         // one-off status message
-	update   string
-	wt       repo.Worktree
-	rd       reviewedState   // Reviewed marks: see reviewed.go
-	vis      [2]int          // code rows highlighted lazily: first, last
-	pos      map[string]*pos // code-pane cursor per Change ID
-	llm      llmState        // the Goal and Themes overlay: see overview.go
-	set      settingsPanel   // G's analysis settings: see settings.go
-	ins      insightState
-	ed       editState
-	spinIdx  int
-	spinning bool
-	treeY    int   // top terminal Y of the Theme tree content
-	treeRows []row // visible rows in the Theme tree (for mouse click)
+	ov           overlay
+	ovTop        int   // first row shown of the help or Signals overlay
+	q            input // the palette's query
+	sel          int   // palette selection
+	sr           search
+	side         bool
+	zoom         bool
+	mp           mapState
+	expand       map[string]int // Change ID -> 0 hunk, 1 context lines, 2 whole file
+	note         string         // one-off status message
+	update       string
+	wt           repo.Worktree
+	rd           reviewedState   // Reviewed marks: see reviewed.go
+	vis          [2]int          // code rows highlighted lazily: first, last
+	pos          map[string]*pos // code-pane cursor per Change ID
+	llm          llmState        // the Goal and Themes overlay: see overview.go
+	set          settingsPanel   // G's analysis settings: see settings.go
+	ins          insightState
+	ed           editState
+	spinIdx      int
+	spinning     bool
+	treeY        int   // top terminal Y of the Theme tree content
+	treeRows     []row // visible rows in the Theme tree (for mouse click)
+	leftWidth    int
+	drawerHeight int
+	mouse        mouseState
 }
 
 func (m *Model) IsCommit() bool { return app.IsCommit(m.pr) }
@@ -174,6 +177,20 @@ func (m *Model) load(wt repo.Worktree) tea.Cmd {
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		m.clearSelection()
+	case tea.MouseClickMsg:
+		return m, m.handleMouseClick(msg)
+	case tea.MouseMotionMsg:
+		m.handleMouseMotion(msg)
+		return m, nil
+	case tea.MouseReleaseMsg:
+		return m, m.handleMouseRelease(msg)
+	case tea.MouseWheelMsg:
+		m.handleMouseWheel(msg)
+		return m, nil
+	}
 	if m.inbox != nil {
 		if cmd, ok := m.updateInbox(msg); ok {
 			return m, cmd
@@ -199,14 +216,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+		m.clearSelection()
 	case tea.BackgroundColorMsg:
 		applyTheme(msg.IsDark())
 	case spinTickMsg:
 		return m, m.handleSpinTick()
-	case tea.MouseClickMsg:
-		m.handleMouseClick(msg)
-	case tea.MouseWheelMsg:
-		m.handleMouseWheel(msg)
 	case checkedOutMsg:
 		if m.wt, m.err, m.note = msg.wt, msg.err, cmp.Or(msg.wt.Note, m.note); m.err == nil {
 			return m, tea.Batch(m.load(msg.wt), m.leftovers(msg.wt))
@@ -413,6 +427,7 @@ func (m *Model) resetForPR(pr github.PR, wt repo.Worktree) tea.Cmd {
 	m.sr, m.ov, m.ovTop, m.zoom = search{}, noOverlay, 0, false
 	m.nav = nav{open: map[int]bool{0: true}}
 	m.mp = mapState{}
+	m.clearSelection()
 	return m.Init()
 }
 
@@ -476,84 +491,19 @@ func (m *Model) View() tea.View {
 	return v
 }
 
-func (m *Model) handleMouseClick(msg tea.MouseClickMsg) {
-	if m.screen != reviewScreen || m.ov != noOverlay {
-		return
-	}
-	ev := msg.Mouse()
-	if ev.Button != tea.MouseLeft {
-		return
-	}
-	// Clicking row 0 on the tab strip switches between Map and Diff.
-	if ev.Y == 0 && ev.X < 14 {
-		if ev.X < 6 && m.nav.tab == diffTab {
-			m.showMap()
-		} else if ev.X >= 6 && m.nav.tab == mapTab {
-			m.enterDiffFromMap(m.nav.theme)
-		}
-		return
-	}
-	if m.nav.tab == mapTab {
-		m.mapClick(ev.Y)
-		return
-	}
-	if m.nav.tab == diffTab && !m.zoom && m.review != nil && len(m.review.Themes) > 0 {
-		if ev.X < m.leftW() {
-			rel := ev.Y - m.treeY
-			if rel >= 0 && rel < len(m.treeRows) {
-				r := m.treeRows[rel]
-				m.nav.theme = r.theme
-				if r.change < 0 {
-					m.nav.focus = onTheme
-					m.nav.open[r.theme] = !m.nav.open[r.theme]
-				} else {
-					m.nav.focus, m.nav.change = onChange, r.change
-				}
-				return
-			}
-			if m.nav.focus == inCode {
-				m.nav.focus = onChange
-			}
-		} else if m.nav.focus == onChange {
-			m.nav.focus = inCode
-		}
-	}
-}
-
-func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) {
-	if m.screen != reviewScreen || m.ov != noOverlay || m.review == nil || len(m.review.Themes) == 0 {
-		return
-	}
-	ev := msg.Mouse()
-	delta := 0
-	switch ev.Button {
-	case tea.MouseWheelUp:
-		delta = -3
-	case tea.MouseWheelDown:
-		delta = 3
-	default:
-		return
-	}
-	if m.nav.tab == mapTab {
-		m.mp.top = max(0, m.mp.top+delta)
-		m.mp.manual = true
-		return
-	}
-	if m.nav.focus == inCode {
-		m.moveCursor(delta)
-	} else {
-		m.move(delta)
-	}
+func (m *Model) inReviewView() bool {
+	return m.rv.phase >= reviewing || (m.rv.fromReview && (m.rv.phase == composing || m.rv.phase == suggesting))
 }
 
 func (m *Model) render() string {
 	if m.w == 0 {
 		return ""
 	}
+	m.mouse.beginFrame()
 	if m.screen == inboxScreen {
 		return m.inboxView()
 	}
-	if m.rv.phase >= reviewing || (m.rv.fromReview && (m.rv.phase == composing || m.rv.phase == suggesting)) {
+	if m.inReviewView() {
 		return m.reviewView()
 	}
 	lw := m.leftW()
@@ -564,18 +514,21 @@ func (m *Model) render() string {
 	if stackBar != "" {
 		extraH++
 	}
-	bodyH := max(3, m.h-2-extraH-m.drawerH())
 	topChrome := append([]string{m.header()}, goal...)
 	if stackBar != "" {
 		topChrome = append(topChrome, stackBar)
 	}
+	topY := len(topChrome)
+	m.mouse.topChromeH = topY
+	bodyH := max(3, m.h-2-extraH-m.drawerH())
 	if m.boxOverlay() {
-		return lipgloss.JoinVertical(lipgloss.Left, append(topChrome, m.overlayView(bodyH), m.status())...)
+		return lipgloss.JoinVertical(lipgloss.Left, append(topChrome, m.overlayView(bodyH, topY), m.status())...)
 	}
 	if m.nav.tab == mapTab && m.ed.show == nil && !m.ed.dl.open {
-		parts := append(topChrome, m.renderMap(bodyH, len(topChrome)))
+		parts := append(topChrome, m.renderMap(bodyH, topY))
 		if m.drawerH() > 0 {
-			parts = append(parts, m.drawerView())
+			m.mouse.drawerY = topY + bodyH
+			parts = append(parts, m.drawerView(topY+bodyH))
 		}
 		return lipgloss.JoinVertical(lipgloss.Left, append(parts, m.status())...)
 	}
@@ -674,15 +627,18 @@ func (m *Model) render() string {
 	rightFocused := m.nav.focus == inCode || m.ed.show != nil || m.ed.dl.open || m.zoom
 	var mainPane string
 	if m.zoom && m.review != nil && len(m.review.Themes) > 0 {
-		mainPane = panel(rightTitle, rightSub, right, m.w, bodyH, true, p.mainBG, rightScroll)
+		mainPane = m.renderPanel(paneRight, 0, topY, rightTitle, rightSub, right, m.w, bodyH, true, p.mainBG, rightScroll)
 	} else {
+		m.mouse.splitX, m.mouse.splitY0, m.mouse.splitY1 = lw, topY, topY+bodyH
+		draggingSplit := m.mouse.drag == dragLeftW
 		mainPane = lipgloss.JoinHorizontal(lipgloss.Top,
-			panel(leftTitle, leftSub, left, lw, bodyH, !rightFocused, p.sidebarBG, leftScroll),
-			panel(rightTitle, rightSub, right, rw, bodyH, rightFocused, p.mainBG, rightScroll))
+			m.renderPanel(paneLeft, 0, topY, leftTitle, leftSub, left, lw, bodyH, !rightFocused || draggingSplit, p.sidebarBG, leftScroll),
+			m.renderPanel(paneRight, lw, topY, rightTitle, rightSub, right, rw, bodyH, rightFocused || draggingSplit, p.mainBG, rightScroll))
 	}
 	parts := append(topChrome, mainPane)
 	if m.drawerH() > 0 {
-		parts = append(parts, m.drawerView())
+		m.mouse.drawerY = topY + bodyH
+		parts = append(parts, m.drawerView(topY+bodyH))
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, append(parts, m.statusWith(codeThread, hasCodeThread))...)
 }

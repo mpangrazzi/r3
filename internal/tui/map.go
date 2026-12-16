@@ -92,17 +92,17 @@ func (m *Model) renderMap(bodyH, topY int) string {
 	m.mp.rowHits = nil
 
 	if m.err != nil {
-		return panel("Error", "", wrap("Could not open the PR: "+m.err.Error(), max(20, m.w-4)), m.w, bodyH, true, p.mainBG, scrollInfo{})
+		return m.renderPanel(paneMap, 0, topY, "Error", "", wrap("Could not open the PR: "+m.err.Error(), max(20, m.w-4)), m.w, bodyH, true, p.mainBG, scrollInfo{})
 	}
 	if m.review == nil {
 		msg := fmt.Sprintf("%s Fetching pull/%d/head…", m.spinFrame(), m.pr.Number)
 		if m.wt.Path != "" {
 			msg = m.spinFrame() + " Reading the diff…"
 		}
-		return panel("PR Map", "", []string{"", "  " + dim.Render(msg)}, m.w, bodyH, true, p.mainBG, scrollInfo{})
+		return m.renderPanel(paneMap, 0, topY, "PR Map", "", []string{"", "  " + dim.Render(msg)}, m.w, bodyH, true, p.mainBG, scrollInfo{})
 	}
 	if len(m.review.Themes) == 0 {
-		return panel("PR Map", "", []string{"", "  " + dim.Render("This PR changes nothing.")}, m.w, bodyH, true, p.mainBG, scrollInfo{})
+		return m.renderPanel(paneMap, 0, topY, "PR Map", "", []string{"", "  " + dim.Render("This PR changes nothing.")}, m.w, bodyH, true, p.mainBG, scrollInfo{})
 	}
 
 	m.nav.theme = clamp(m.nav.theme, 0, len(m.review.Themes)-1)
@@ -132,7 +132,7 @@ func (m *Model) renderMap(bodyH, topY int) string {
 	if m.parsing {
 		sub = m.spinFrame() + " parsing symbols…"
 	}
-	return panel(title, sub, vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: m.mp.top, visible: ih, total: len(lines)})
+	return m.renderPanel(paneMap, 0, topY, title, sub, vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: m.mp.top, visible: ih, total: len(lines)})
 }
 
 // renderOverviewList renders the Themes with their summaries and whys.

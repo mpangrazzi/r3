@@ -435,10 +435,14 @@ func (m *Model) drawerH() int {
 	if !m.ins.open || m.boxOverlay() || m.review == nil || len(m.review.Themes) == 0 {
 		return 0
 	}
+	if m.drawerHeight > 0 {
+		lo, hi := m.drawerBounds()
+		return clamp(m.drawerHeight, lo, hi)
+	}
 	return min(10, m.h/3)
 }
 
-func (m *Model) drawerView() string {
+func (m *Model) drawerView(y int) string {
 	h := m.drawerH()
 	iw := panelInnerW(m.w)
 	sc := m.scope()
@@ -519,13 +523,13 @@ func (m *Model) drawerView() string {
 	if len(rs) == 0 {
 		lines = append(lines, "", dim.Render("No Findings yet."))
 	}
-	drawerFocused := m.ins.ask.on || m.ins.consent != nil
+	drawerFocused := m.ins.ask.on || m.ins.consent != nil || m.mouse.drag == dragDrawerH
 	m.ins.page = page
 	title := "Insights"
 	if page.limit > 0 {
 		title += " · PgUp/PgDn scroll"
 	}
-	return panel(title, sc.Label, lines[min(top, len(lines)):], m.w, h, drawerFocused, currentPalette.cardBG, scrollInfo{top: top, visible: ih, total: len(lines)})
+	return m.renderPanel(paneDrawer, 0, y, title, sc.Label, lines[min(top, len(lines)):], m.w, h, drawerFocused, currentPalette.cardBG, scrollInfo{top: top, visible: ih, total: len(lines)})
 }
 
 // stopInsights cancels every run still going.

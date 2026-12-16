@@ -78,6 +78,7 @@ var (
 	progressEmptySty  lipgloss.Style
 	tabActiveSty      lipgloss.Style
 	tabIdleSty        lipgloss.Style
+	selectionSty      lipgloss.Style
 	mainBGColor       color.Color
 	scrollTrackStr    string
 	scrollThumbStr    string
@@ -316,6 +317,7 @@ func applyPalette(p palette) {
 	progressEmptySty = lipgloss.NewStyle().Foreground(p.borderMuted)
 	tabActiveSty = lipgloss.NewStyle().Background(p.tabActiveBG).Foreground(p.tabActiveFG).Bold(true)
 	tabIdleSty = lipgloss.NewStyle().Background(p.headerBG).Foreground(p.tabIdleFG)
+	selectionSty = lipgloss.NewStyle().Background(p.tabActiveBG).Foreground(p.tabActiveFG)
 	scrollTrackStr = lipgloss.NewStyle().Foreground(p.scrollTrack).Render("│")
 	scrollThumbStr = lipgloss.NewStyle().Foreground(p.scrollThumb).Render("┃")
 	activePillStr = accent.Render("▎")
@@ -385,7 +387,7 @@ type scrollInfo struct {
 // panel renders a Design System rounded panel of exact w×h cells with an
 // embedded title, right-aligned metadata, layered surface background, and an
 // automatic vertical scrollbar when total > visible.
-func panel(title, rightTitle string, lines []string, w, h int, focused bool, surfaceBG string, sc scrollInfo) string {
+func panel(title, rightTitle string, lines []string, w, h int, focused bool, surfaceBG string, sc scrollInfo, sel panelSelection) string {
 	iw, ih := w-2, h-2
 	if iw < 1 || ih < 1 {
 		return ""
@@ -422,11 +424,7 @@ func panel(title, rightTitle string, lines []string, w, h int, focused bool, sur
 		topBorder = bSty.Render("╭"+strings.Repeat("─", leftDash)) + topLabel + bSty.Render(strings.Repeat("─", midDash+(w-got))) + rightLabel + bSty.Render("╮")
 	}
 
-	hasScroll := sc.total > sc.visible && sc.visible > 0 && iw >= 6
-	contentW := iw
-	if hasScroll {
-		contentW = iw - 1
-	}
+	contentW, hasScroll := panelContentW(iw, sc)
 	thumbStart, thumbLen := 0, 0
 	if hasScroll {
 		thumbLen = max(1, (ih*sc.visible)/sc.total)
@@ -448,6 +446,10 @@ func panel(title, rightTitle string, lines []string, w, h int, focused bool, sur
 			content = fillSurface(content, surfaceBG, contentW)
 		} else if pad := contentW - ansi.StringWidth(content); pad > 0 {
 			content += strings.Repeat(" ", pad)
+		}
+		if sel.active && i >= sel.r0 && i <= sel.r1 {
+			c0, c1 := sel.cols(i, contentW)
+			content = highlightSpan(content, c0, c1, contentW)
 		}
 		scrollCol := ""
 		if hasScroll {

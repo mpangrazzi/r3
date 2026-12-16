@@ -356,7 +356,7 @@ func (m *Model) boxOverlay() bool { return m.ov != noOverlay && m.ov != searchOv
 
 // overlayView is the box that replaces the panes while an overlay is open.
 // Help and Signals scroll from ovTop, with a marker while more is below.
-func (m *Model) overlayView(h int) string {
+func (m *Model) overlayView(h, y int) string {
 	lines := m.overlayLines()
 	total := len(lines)
 	rows := max(1, h-2)
@@ -388,7 +388,7 @@ func (m *Model) overlayView(h int) string {
 	case settingsOverlay:
 		title = "Analysis settings"
 	}
-	return panel(title, "esc closes", lines, m.w, h, true, currentPalette.cardBG, scrollInfo{top: top, visible: rows, total: total})
+	return m.renderPanel(paneOverlay, 0, y, title, "esc closes", lines, m.w, h, true, currentPalette.cardBG, scrollInfo{top: top, visible: rows, total: total})
 }
 
 // overlayRows is how many rows the overlay box shows: total height minus header,

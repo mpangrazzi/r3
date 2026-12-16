@@ -446,9 +446,10 @@ func (h *Harness) Open(arg string, w, ht int) *Screen {
 
 // Screen is a running r3 model driven synchronously.
 type Screen struct {
-	t       testing.TB
-	m       tea.Model
-	pending []tea.Cmd
+	t         testing.TB
+	m         tea.Model
+	pending   []tea.Cmd
+	clipboard string
 }
 
 func (s *Screen) send(msg tea.Msg) {
@@ -478,6 +479,10 @@ func (s *Screen) Step() bool {
 		case tea.BatchMsg:
 			s.pending = append(s.pending, msg...)
 		default:
+			if clip, ok := clipboardOf(msg); ok {
+				s.clipboard = clip
+				continue
+			}
 			if e, ok := runExec(msg); ok {
 				s.send(e)
 				continue
@@ -487,6 +492,14 @@ func (s *Screen) Step() bool {
 		}
 	}
 	return false
+}
+
+func clipboardOf(msg tea.Msg) (string, bool) {
+	v := reflect.ValueOf(msg)
+	if v.Kind() == reflect.String && v.Type().Name() == "setClipboardMsg" {
+		return v.String(), true
+	}
+	return "", false
 }
 
 // runExec runs what tea.Exec scheduled (Bubble Tea keeps its message type
@@ -565,6 +578,18 @@ func (s *Screen) Keys(keys ...string) {
 		s.pending = before
 	}
 }
+
+// Send delivers msg and settles the commands it schedules.
+func (s *Screen) Send(msg tea.Msg) {
+	before := s.pending
+	s.pending = nil
+	s.send(msg)
+	s.Settle()
+	s.pending = before
+}
+
+// Clipboard returns the last string written via tea.SetClipboard.
+func (s *Screen) Clipboard() string { return s.clipboard }
 
 // Close shuts r3 down as main does when the program exits.
 func (s *Screen) Close() {

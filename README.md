@@ -62,7 +62,7 @@ In the inbox, type to filter PRs, use the arrow keys to select one, and press `e
 ## Documentation
 
 - [Install r3](docs/install.md): every install method and the optional tools.
-- [Use r3](docs/usage.md): what r3 shows, arguments, flags, and keys.
+- [Use r3](docs/usage.md): what r3 shows, arguments, flags, keys, and mouse.
 - [Configure r3](docs/configuration.md): environment variables, LLM providers, and files on disk.
 - [How r3 works](docs/how-it-works.md): the design decisions, with links to the [ADRs](docs/adr) and the [spec](docs/spec.md).
 - [Develop r3](docs/development.md): build, test, and contribute.

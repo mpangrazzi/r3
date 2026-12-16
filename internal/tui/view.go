@@ -15,7 +15,13 @@ import (
 
 const sideMinWidth = 160
 
-func (m *Model) leftW() int { return clamp(m.w*36/100, 30, 56) }
+func (m *Model) leftW() int {
+	if m.leftWidth > 0 {
+		lo, hi := m.leftBounds()
+		return clamp(m.leftWidth, lo, hi)
+	}
+	return clamp(m.w*36/100, 30, 56)
+}
 
 // context returns the file lines an expanded Change shows around and between
 // c's own lines, read from the PR worktree (head side): fill[i] goes before

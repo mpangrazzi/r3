@@ -98,6 +98,8 @@ func (m *Model) reviewView() string {
 	}
 	if rv.err != nil {
 		footer = delSty.Render(" " + rv.err.Error())
+	} else if m.note != "" {
+		footer = dim.Render(" " + m.note)
 	}
 	bodyH := max(4, m.h-2)
 	ih := max(1, bodyH-2)
@@ -106,6 +108,6 @@ func (m *Model) reviewView() string {
 		top = cur - ih + 1
 	}
 	vis := lines[min(top, len(lines)):]
-	mainPanel := panel("Pending Review", fmt.Sprintf("%d %s", len(rv.draft.Comments), plural(len(rv.draft.Comments), "draft")), vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: top, visible: ih, total: len(lines)})
+	mainPanel := m.renderPanel(paneReview, 0, 1, "Pending Review", fmt.Sprintf("%d %s", len(rv.draft.Comments), plural(len(rv.draft.Comments), "draft")), vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: top, visible: ih, total: len(lines)})
 	return lipgloss.JoinVertical(lipgloss.Left, m.header(), mainPanel, barLine(footer, m.w, p.footerBG))
 }

@@ -1,6 +1,6 @@
 # Use r3
 
-This page covers what r3 shows you, how to open a review, and the keys.
+This page covers what r3 shows you, how to open a review, and the keyboard and mouse controls.
 
 ## What r3 shows
 
@@ -84,3 +84,13 @@ r3 uses vim-like keys. Press `?` to list every key, or `:` to search them. The m
 | `o`, `O` | Open the line in `$EDITOR`, open the PR on GitHub |
 | `G`, `T` | Analysis settings, next colors |
 | `q` | Quit, or go back to the inbox |
+
+## Mouse
+
+You can use the mouse alongside the keyboard:
+
+- Click a tab, a Code Area on the Map, or a row in the Code Areas tree to open or select it.
+- Scroll the wheel to move the active pane.
+- Drag the border between the Code Areas tree and the Diff pane to resize them horizontally.
+- Drag the top border of the Insight drawer to resize it vertically.
+- Drag inside any panel to select text inside that panel only. Releasing the mouse copies the plain text to your clipboard through OSC 52 and the local clipboard tool (`pbcopy`, `wl-copy`, `xclip`, or `xsel`).

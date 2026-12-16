@@ -217,3 +217,4 @@ Plus:
 - Side-by-side view places a thread after the paired block of lines it belongs to, not under its exact row. It ignores `+` expansion, highlights every line of the Change rather than only the visible ones, and has no `v` range selection.
 - Reviewed marks are keyed by symbol-level content hashes, so `x`, `n`/`N` and `u` wait for the symbol pass: about 450 ms after first paint on the 1,000-file fixture (measured 440 to 475 ms).
 - The highlight cache is per line of text, not per blob SHA. It is emptied when another PR opens from the Inbox and dropped whole when it passes 20,000 lines; the large-PR heap test (64 MiB ceiling) checks it.
+- Mouse panel sizes stay in memory for the session and reset on restart. Multi-line mouse selection in the diff pane copies the visible gutter along with the code.
