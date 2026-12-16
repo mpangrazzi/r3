@@ -1,11 +1,14 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -321,32 +324,143 @@ func (m *Model) expandChange() tea.Cmd {
 	return nil
 }
 
-func (m *Model) openEditor() tea.Cmd {
-	if m.nav.focus == onTheme || m.wt.Path == "" {
-		return nil
+type editorKind int
+
+const (
+	edPlusLine editorKind = iota
+	edGoto
+	edColon
+	edLineFlag
+)
+
+type editorSpec struct {
+	kind editorKind
+	gui  bool
+}
+
+var editorSpecs = map[string]editorSpec{
+	"code":          {edGoto, true},
+	"code-insiders": {edGoto, true},
+	"cursor":        {edGoto, true},
+	"codium":        {edGoto, true},
+	"windsurf":      {edGoto, true},
+	"agy":           {edGoto, true},
+	"antigravity":   {edGoto, true},
+	"zed":           {edColon, true},
+	"subl":          {edColon, true},
+	"sublime":       {edColon, true},
+	"sublime_text":  {edColon, true},
+	"mate":          {edColon, true},
+	"hx":            {edColon, false},
+	"helix":         {edColon, false},
+	"goland":        {edLineFlag, true},
+	"idea":          {edLineFlag, true},
+	"pycharm":       {edLineFlag, true},
+	"webstorm":      {edLineFlag, true},
+	"rubymine":      {edLineFlag, true},
+	"clion":         {edLineFlag, true},
+	"phpstorm":      {edLineFlag, true},
+	"rider":         {edLineFlag, true},
+	"fleet":         {edLineFlag, true},
+}
+
+func editorLineArgs(spec editorSpec, extra []string, target string, line int) []string {
+	switch spec.kind {
+	case edGoto:
+		return append(slices.Clone(extra), "--goto", fmt.Sprintf("%s:%d", target, line))
+	case edColon:
+		return append(slices.Clone(extra), fmt.Sprintf("%s:%d", target, line))
+	case edLineFlag:
+		return append(slices.Clone(extra), "--line", strconv.Itoa(line), target)
+	default:
+		return append(slices.Clone(extra), fmt.Sprintf("+%d", line), target)
 	}
-	c := m.change()
-	line, from := 0, 0
-	if m.nav.focus == inCode {
-		from = max(0, m.cursorAt().line)
+}
+
+func (m *Model) editorTarget() (file string, line int, note string) {
+	if m.wt.Path == "" {
+		return "", 0, "worktree is not ready yet"
 	}
-	for _, l := range slices.Concat(c.Lines[from:], c.Lines[:from]) {
-		if l.New > 0 {
-			line = l.New
-			break
+	if m.rv.phase == reviewing {
+		if len(m.rv.draft.Comments) == 0 {
+			return "", 0, ""
+		}
+		d := m.rv.draft.Comments[clamp(m.rv.sel, 0, len(m.rv.draft.Comments)-1)]
+		if _, err := os.Stat(filepath.Join(m.wt.Path, d.Path)); err != nil {
+			return "", 0, d.Path + " does not exist in the PR head"
+		}
+		return d.Path, max(1, d.Line), ""
+	}
+	if m.review == nil || len(m.review.Themes) == 0 {
+		return "", 0, ""
+	}
+	var c *analysis.Change
+	if m.nav.focus == onTheme {
+		t := m.review.Themes[m.nav.theme]
+		if len(t.ChangeIDs) == 0 {
+			return "", 0, ""
+		}
+		c = m.review.Changes[t.ChangeIDs[0]]
+	} else {
+		c = m.change()
+	}
+	line = m.editorLine(c)
+	if line == 0 {
+		return "", 0, c.File + " does not exist in the PR head"
+	}
+	return c.File, line, ""
+}
+
+func (m *Model) editorLine(c *analysis.Change) int {
+	if m.nav.focus == inCode || (m.nav.focus == onChange && m.posOf(c.ID).line > 0) {
+		from := max(0, m.cursorAt().line)
+		for _, l := range slices.Concat(c.Lines[from:], c.Lines[:from]) {
+			if l.New > 0 {
+				return l.New
+			}
+		}
+		return 0
+	}
+	for _, l := range c.Lines {
+		if l.Kind != ' ' && l.New > 0 {
+			return l.New
 		}
 	}
-	if line == 0 {
-		m.note = c.File + " does not exist in the PR head"
+	for _, l := range c.Lines {
+		if l.New > 0 {
+			return l.New
+		}
+	}
+	return 0
+}
+
+func (m *Model) openEditor() tea.Cmd {
+	file, line, note := m.editorTarget()
+	if note != "" {
+		m.note = note
 		return nil
 	}
-	ed := strings.Fields(os.Getenv("EDITOR"))
+	if file == "" {
+		return nil
+	}
+	ed := strings.Fields(cmp.Or(os.Getenv("EDITOR"), os.Getenv("VISUAL")))
 	if len(ed) == 0 {
 		m.note = "set $EDITOR to open files"
 		return nil
 	}
-	cmd := exec.Command(ed[0], append(ed[1:], fmt.Sprintf("+%d", line), c.File)...)
+	base := strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(filepath.Base(ed[0])), ".exe"), ".cmd")
+	spec := editorSpecs[base]
+	target := file
+	if spec.gui {
+		target = filepath.Join(m.wt.Path, file)
+	}
+	cmd := exec.Command(ed[0], editorLineArgs(spec, ed[1:], target, line)...)
 	cmd.Dir = m.wt.Path
+	wantsWait := slices.Contains(ed[1:], "-w") || slices.Contains(ed[1:], "--wait")
+	if spec.gui && !wantsWait {
+		m.note = fmt.Sprintf("Opened %s:%d in %s", file, line, filepath.Base(ed[0]))
+		return func() tea.Msg { return editorDoneMsg{cmd.Run()} }
+	}
 	return tea.ExecProcess(cmd, func(err error) tea.Msg { return editorDoneMsg{err} })
 }
 

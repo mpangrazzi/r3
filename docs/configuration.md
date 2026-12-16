@@ -12,7 +12,7 @@ r3 has no config file. It reads flags, environment variables, and the settings y
 | `R3_API_KEY` | API key for any HTTP provider. Wins over the provider's own variable. |
 | `R3_NO_UPDATE_CHECK` | Set to any value to skip the update check. |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY` | Keys for those providers. `ollama` needs none. |
-| `EDITOR` | Editor that `o` opens |
+| `EDITOR`, `VISUAL` | Editor that `o` opens at the current diff line (`EDITOR` wins over `VISUAL`). Supports `+LINE` editors (`vim`, `nvim`, `nano`, `emacs`), `--goto FILE:LINE` (`code`, `cursor`, `windsurf`, `agy`), `FILE:LINE` (`zed`, `subl`, `hx`), and `--line LINE FILE` (JetBrains IDEs). |
 
 `G` edits the model, the effort, and the prompts that write the Goal and the Code Areas. Changes apply at once and are saved for every PR. A flag or an environment variable wins over the saved model.
 

@@ -77,7 +77,7 @@ func (m *Model) reviewView() string {
 	var footer string
 	switch rv.phase {
 	case reviewing:
-		footer = keycap("j/k", "Move") + keycap("e", "Edit") + keycap("S", "Suggestion") + keycap("x", "Delete") + keycap("s", "Submit") + keycap("esc", "Back")
+		footer = keycap("j/k", "Move") + keycap("e", "Edit") + keycap("S", "Suggestion") + keycap("o", "Editor") + keycap("x", "Delete") + keycap("s", "Submit") + keycap("esc", "Back")
 	case composing:
 		footer = keycap("enter", "Save") + keycap("esc", "Cancel")
 	case suggesting:

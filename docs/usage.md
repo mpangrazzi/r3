@@ -75,13 +75,13 @@ r3 uses vim-like keys. Press `?` to list every key, or `:` to search them. The m
 | `+`, `s`, `z` | Show more context, side-by-side diff, full-width code |
 | `c`, `S`, `v` | Draft Comment, suggested change, select lines |
 | `r` `R`, `>` | Reply to or resolve a thread, go to the next open thread |
-| `P` | Pending Review: edit, delete, or submit with a verdict |
+| `P` | Pending Review: edit, delete, open in `$EDITOR` (`o`), or submit with a verdict |
 | `space`, `1`-`8`, `w` | Open the Insight drawer, run an Insight, widen its scope |
 | `[` `]`, `f`, `C` | Step through Findings, turn one into an Edit or a Draft Comment |
 | `e`, `E`, `a`, `X`, `t` | Start an Edit, show the next one, accept, discard, retry |
 | `D` | Send accepted Edits as suggestions or as one pushed commit |
 | `{` `}` | Previous or next PR in a stack |
-| `o`, `O` | Open the line in `$EDITOR`, open the PR on GitHub |
+| `o`, `O` | Open the current diff file and line in `$EDITOR` (or `$VISUAL`), open the PR on GitHub |
 | `G`, `T` | Analysis settings, next colors |
 | `q` | Quit, or go back to the inbox |
 

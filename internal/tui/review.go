@@ -374,6 +374,7 @@ func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 
 func (m *Model) reviewingKey(k string) (tea.Cmd, bool) {
 	rv := &m.rv
+	m.note = ""
 	n := len(rv.draft.Comments)
 	switch k {
 	case "esc", "q", "h":
@@ -410,6 +411,8 @@ func (m *Model) reviewingKey(k string) (tea.Cmd, bool) {
 			rv.sel = clamp(rv.sel, 0, max(0, len(rv.draft.Comments)-1))
 			m.saveDraft()
 		}
+	case "o":
+		return m.openEditor(), true
 	case "s":
 		rv.phase, rv.err = choosing, nil
 	}

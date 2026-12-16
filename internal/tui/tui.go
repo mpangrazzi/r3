@@ -755,9 +755,9 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 	case m.nav.tab == mapTab:
 		bar = keycap("j/k", "Move") + keycap("enter", "Open") + keycap("n", "Next unreviewed") + keycap("tab", "Diff") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("?", "Help") + keycap("q", "Quit")
 	case m.nav.focus == inCode:
-		bar = keycap("c", "Comment") + keycap("S", "Suggest") + keycap("v", "Range") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("z", "Zoom") + keycap("?", "Help")
+		bar = keycap("c", "Comment") + keycap("S", "Suggest") + keycap("v", "Range") + keycap("o", "Editor") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("z", "Zoom") + keycap("?", "Help")
 	default:
-		bar = keycap("j/k", "Move") + keycap("l", "In") + keycap("x", "Reviewed") + keycap("n", "Next") + keycap("space", "Insights") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("?", "Help") + keycap("q", "Quit")
+		bar = keycap("j/k", "Move") + keycap("l", "In") + keycap("x", "Reviewed") + keycap("n", "Next") + keycap("o", "Editor") + keycap("space", "Insights") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("?", "Help") + keycap("q", "Quit")
 	}
 	var prefix string
 	if m.rd.only {

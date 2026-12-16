@@ -94,16 +94,27 @@ func TestSearchNStepsThroughMatches(t *testing.T) {
 	expect(t, s.Frame(), []string{"1/2", "widget/size.go · added"}, nil)
 }
 
-func fakeEditor(t *testing.T) (log string) {
+func fakeEditorCmd(t *testing.T, name, envVar, flags string) (log string) {
+	t.Helper()
 	dir := t.TempDir()
 	log = filepath.Join(dir, "log")
 	script := fmt.Sprintf("#!/bin/sh\necho \"$PWD $@\" > %s\n", log)
-	if err := os.WriteFile(filepath.Join(dir, "fakeed"), []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
-	t.Setenv("EDITOR", "fakeed -w")
+	val := name
+	if flags != "" {
+		val += " " + flags
+	}
+	t.Setenv("EDITOR", "")
+	t.Setenv("VISUAL", "")
+	t.Setenv(envVar, val)
 	return log
+}
+
+func fakeEditor(t *testing.T) (log string) {
+	return fakeEditorCmd(t, "fakeed", "EDITOR", "-w")
 }
 
 func TestOOpensEditorAtWorktreeFileAndLineAndTUIResumes(t *testing.T) {
@@ -132,9 +143,70 @@ func TestOOpensEditorAtWorktreeFileAndLineAndTUIResumes(t *testing.T) {
 func TestOWithoutEditorSaysSo(t *testing.T) {
 	h := apptest.New(t, widgets)
 	t.Setenv("EDITOR", "")
+	t.Setenv("VISUAL", "")
 	s := inLarge(h, 120)
 	s.Keys("o")
 	expect(t, s.Frame(), []string{"set $EDITOR"}, nil)
+}
+
+func TestOFormatsArgsPerEditorAndWorksFromTreeAndReview(t *testing.T) {
+	pr := apptest.PR{
+		Number: 7,
+		Title:  "Edit line 6",
+		Author: "octocat",
+		Base: map[string]string{
+			"a.go": "package a\n\nfunc F() int {\n\tx := 1\n\ty := 2\n\tz := 3\n\treturn x + y + z\n}\n",
+		},
+		Head: map[string]string{
+			"a.go": "package a\n\nfunc F() int {\n\tx := 1\n\ty := 2\n\tz := 42\n\treturn x + y + z\n}\n",
+		},
+	}
+
+	h := apptest.New(t, pr)
+	cache, _ := os.UserCacheDir()
+	wt := filepath.Join(cache, "r3", "worktrees", "acme", "widgets", "7")
+	absFile := filepath.Join(wt, "a.go")
+
+	cases := []struct {
+		name   string
+		envVar string
+		bin    string
+		want   string
+		note   string
+	}{
+		{"cursor-gui", "EDITOR", "cursor", wt + " --goto " + absFile + ":6\n", "Opened a.go:6 in cursor"},
+		{"zed-gui", "EDITOR", "zed", wt + " " + absFile + ":6\n", "Opened a.go:6 in zed"},
+		{"goland-gui", "EDITOR", "goland", wt + " --line 6 " + absFile + "\n", "Opened a.go:6 in goland"},
+		{"hx-terminal", "VISUAL", "hx", wt + " a.go:6\n", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			log := fakeEditorCmd(t, tc.bin, tc.envVar, "")
+			s := h.Open("7", 120, 30)
+			s.Keys("o")
+			got, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal("editor did not run:", err)
+			}
+			if string(got) != tc.want {
+				t.Errorf("editor ran as %q, want %q", got, tc.want)
+			}
+			if tc.note != "" {
+				expect(t, s.Frame(), []string{tc.note}, nil)
+			}
+		})
+	}
+
+	log := fakeEditorCmd(t, "cursor", "EDITOR", "")
+	s := h.Open("7", 120, 30)
+	s.Keys("l", "l", "j", "c", "n", "o", "t", "e", "enter", "P", "o")
+	got, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal("editor did not run from Pending Review:", err)
+	}
+	if !strings.Contains(string(got), "--goto "+absFile+":") {
+		t.Errorf("Pending Review o ran as %q, want --goto %s:<line>", got, absFile)
+	}
 }
 
 func TestExpandReadsWorktreeFileAndIsFastOnBigFiles(t *testing.T) {
