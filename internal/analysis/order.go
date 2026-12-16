@@ -73,21 +73,6 @@ func RankOf(c *Change) Rank {
 	return r
 }
 
-// ThemeRank is the rank of t's best Change.
-func (r *Review) ThemeRank(t Theme) Rank {
-	best := Rank{Class: ClassNoise + 1}
-	for _, id := range t.ChangeIDs {
-		c := r.Changes[id]
-		if c == nil {
-			continue
-		}
-		if k := RankOf(c); k.Less(best) {
-			best = k
-		}
-	}
-	return best
-}
-
 // Risky reports whether any Change of t carries a risk marker.
 func (r *Review) Risky(t Theme) bool {
 	return slices.ContainsFunc(t.ChangeIDs, func(id string) bool {

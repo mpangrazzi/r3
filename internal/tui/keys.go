@@ -327,7 +327,7 @@ func (m *Model) expandChange() tea.Cmd {
 type editorKind int
 
 const (
-	edPlusLine editorKind = iota
+	_ editorKind = iota
 	edGoto
 	edColon
 	edLineFlag
