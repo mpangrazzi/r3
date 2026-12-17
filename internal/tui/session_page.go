@@ -203,7 +203,9 @@ func (m *Model) pageKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "e":
 		p.text = input{on: true, text: rv.Findings[i].Text, multi: true}
 	case "d":
-		p.diff = !p.diff
+		if _, ok := app.FixFor(m.ag.fixes[s.ID], i+1); ok {
+			p.diff = !p.diff
+		}
 	case "enter":
 		return m.showFinding(rv.Findings[i])
 	case "F":
@@ -387,7 +389,7 @@ func (m *Model) pageLines(s app.AgentSession, w int) []string {
 		default:
 			lines = append(lines, dim.Render("   No Findings read."))
 		}
-		return append(lines, "", pageKeys(false, s), "")
+		return append(lines, "", pageKeys(false, ""), "")
 	}
 	if n == 0 {
 		lines = append(lines, dim.Render("   The session found nothing to report."))
@@ -424,7 +426,11 @@ func (m *Model) pageLines(s app.AgentSession, w int) []string {
 	if rv.Summary != "" && !rv.SummarySent {
 		lines = append(lines, "", dim.Render("   Also, for the review summary: ")+ansi.Truncate(rv.Summary, max(10, w-36), "…"))
 	}
-	lines = append(lines, "", pageKeys(true, s), " "+m.nextStep(s, rv, decided, ready))
+	d := "" // what d does on the selected Finding: nothing until it has a Fix
+	if _, ok := app.FixFor(m.ag.fixes[s.ID], m.ag.p.fsel+1); ok {
+		d = map[bool]string{false: "shows its Fix", true: "shows the code"}[m.ag.p.diff]
+	}
+	lines = append(lines, "", pageKeys(true, d), " "+m.nextStep(s, rv, decided, ready))
 	return lines
 }
 
@@ -512,13 +518,18 @@ func (m *Model) codeAround(f agent.Finding) []string {
 	return out
 }
 
-func pageKeys(read bool, s app.AgentSession) string {
+// pageKeys is the session page's key bar; d is what d does on the selected
+// Finding, "" when it has no Fix to show.
+func pageKeys(read bool, d string) string {
 	k := func(key, label string) string { return bold.Render(key) + " " + dim.Render(label) + "   " }
 	if !read {
 		return " " + k("a", "attach (← then esc comes back)") + k("esc", "back")
 	}
-	return " " + k("c", "comment") + k("f", "fix") + k("s", "skip") + k("e", "edit text") + k("d", "the fix") +
-		k("enter", "in the diff") + k("a", "attach") + k("esc", "back")
+	keys := " " + k("c", "comment") + k("f", "fix") + k("s", "skip") + k("e", "edit text")
+	if d != "" {
+		keys += k("d", d)
+	}
+	return keys + k("enter", "in the diff") + k("a", "attach") + k("esc", "back")
 }
 
 // nextStep says what to do next on the page, with its key.

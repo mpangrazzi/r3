@@ -78,7 +78,7 @@ The page takes a session from review to delivery in four steps, shown along the 
 
 1. **Review.** The session runs. Its task list shows how far it has got. Before it ends, it tries to disprove each Finding and drops what it cannot confirm. When it is done, r3 reads its Findings once, each worded as a comment in your comment style: by default it follows `/bro` and `/technical-writing` and opens with one sentence when a Finding matters.
 2. **Decide.** For each Finding, `c` comments on it, `f` has it fixed, `s` skips it. The selected Finding shows its comment and the code around its line; `e` edits the comment, `enter` shows it in the diff.
-3. **Fix.** `F` asks the session to fix the Findings marked fix. It continues in the background with your fix instructions: by default a failing test first for bugs (`/mattpocock-skills:tdd`), a prototype when the fix is unclear, `/mattpocock-skills:implement` for bigger fixes, and one commit per Finding. Each fixed Finding shows `fixed`; `d` shows its diff.
+3. **Fix.** `F` asks the session to fix the Findings marked fix. It continues in the background with your fix instructions: by default a failing test first for bugs (`/mattpocock-skills:tdd`), a prototype when the fix is unclear, `/mattpocock-skills:implement` for bigger fixes, and one commit per Finding. Each fixed Finding shows `fixed`, and `d` switches between its Fix and its code.
 4. **Send.** `S` sends what is ready. Comments go to your pending review, and the session's summary to its summary: `P` reads them before you submit. Fixes go to the Deliver pane, as one Commit pushed to the PR's branch when you can push, else as Suggestions: `tab` switches each, `enter` sends them.
 
 The `NEXT` line at the bottom of the page always says which key moves you on.

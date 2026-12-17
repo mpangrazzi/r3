@@ -264,7 +264,7 @@ func TestFindingsMarkedFixGoBackToTheSessionThenToDeliver(t *testing.T) {
 	s, dir := sessionFindings(t, h)
 	h.Reply("claude", apptest.Reply{Args: []string{"stop"}})
 	s.Keys("enter", "f", "s")
-	expect(t, s.Frame(), []string{"NEXT F asks the session to fix 1 Finding"}, nil)
+	expect(t, s.Frame(), []string{"NEXT F asks the session to fix 1 Finding"}, []string{"the fix", "shows its Fix"}) // no Fix yet: no d
 	s.Keys("F")
 	cs := bgCalls(h)
 	if len(cs) != 2 {
@@ -300,8 +300,10 @@ func TestFindingsMarkedFixGoBackToTheSessionThenToDeliver(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.Git(dir, "commit", "-qam", "Fix 1: Name the large size")
-	s.Keys("esc", "enter", "d")
-	expect(t, s.Frame(), []string{"fixed: Name the large size", "3 FIX ✓", "+const large = 99", "NEXT S sends 1"}, nil)
+	s.Keys("esc", "enter")
+	expect(t, s.Frame(), []string{"d shows its Fix"}, nil)
+	s.Keys("d")
+	expect(t, s.Frame(), []string{"fixed: Name the large size", "3 FIX ✓", "+const large = 99", "NEXT S sends 1", "d shows the code"}, nil)
 	s.Keys("S")
 	expect(t, s.Frame(), []string{"1 fix ready to deliver", "Deliver 1 accepted Edit", "Fix 1: Name the large size"}, nil)
 	if f := prFile(t); !strings.Contains(f, "return large") {
