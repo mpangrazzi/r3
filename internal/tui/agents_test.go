@@ -209,12 +209,13 @@ func TestFindingsMarkedCommentBecomeDraftComments(t *testing.T) {
 	typeText(s, " Please.")
 	s.Keys("enter", "c", "c")
 	expect(t, s.Frame(), []string{"2 DECIDE ✓", "NEXT S sends 2"}, nil)
-	s.Keys("S")
-	expect(t, s.Frame(), []string{"1 Draft Comment added to your pending review", "✓ comment sent to your review"}, nil)
+	s.Keys("S") // opens the pending Review: s is the one key left to post
+	expect(t, s.Frame(), []string{"Pending review · 1 Draft Comment", "widget/size.go:8", "Name it. Please.", "Overall the change is small.",
+		"widget/size.go:1: Package doc is missing.", "s submits"}, []string{"Pending review · 2"})
+	s.Keys("esc", "A", "enter")
+	expect(t, s.Frame(), []string{"✓ comment in your pending Review"}, nil)
 	s.Keys("S") // sent once: a second S adds nothing
 	expect(t, s.Frame(), []string{"Nothing to send yet"}, nil)
-	s.Keys("esc", "esc", "P")
-	expect(t, s.Frame(), []string{"widget/size.go:8", "Name it. Please.", "Overall the change is small.", "widget/size.go:1: Package doc is missing."}, []string{"Pending review · 2"})
 }
 
 // A later Agent Session on the PR starts from the Review History: what the
@@ -223,11 +224,11 @@ func TestASecondSessionStartsFromTheReviewHistory(t *testing.T) {
 	h := apptest.New(t, widgets)
 	s, _ := sessionFindings(t, h)
 	s.Keys("enter", "c", "s", "S")
-	expect(t, s.Frame(), []string{"✓ comment sent to your review"}, nil)
+	expect(t, s.Frame(), []string{"Pending review · 1 Draft Comment"}, nil)
 
 	h.Reply("claude", apptest.Reply{Args: []string{"stop"}})
 	h.Reply("claude", apptest.Reply{Args: []string{"rm"}})
-	s.Keys("esc", "esc", "A", "x")
+	s.Keys("esc", "A", "x")
 	h.Reply("claude", apptest.Reply{Args: []string{"agents"}, Stdout: "[]"})
 	s.Keys("x")
 	expect(t, s.Frame(), []string{"Session abc12345 removed"}, nil)

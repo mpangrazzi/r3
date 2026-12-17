@@ -272,7 +272,14 @@ func (m *Model) send(s app.AgentSession, rv app.SessionReview) tea.Cmd {
 	if ds := sent.Comments; len(ds) > 0 || sent.Summary != "" {
 		m.rv.draft.Add(ds, sent.Summary)
 		m.saveDraft()
-		notes = append(notes, fmt.Sprintf("%d Draft %s added to your pending review · P reads them before you submit", len(ds), plural(len(ds), "Comment")))
+		how := "s submits it"
+		if len(sent.Fixes) == 0 {
+			m.ov = noOverlay
+			m.openReview()
+		} else {
+			how = "P submits it" // the Deliver pane opens for the Fixes instead
+		}
+		notes = append(notes, fmt.Sprintf("%d Draft %s added to your pending Review · %s", len(ds), plural(len(ds), "Comment"), how))
 	}
 	if fs := sent.Fixes; len(fs) > 0 {
 		for _, f := range fs {
@@ -303,7 +310,7 @@ func (m *Model) findingState(s app.AgentSession, rv app.SessionReview, i int) (s
 	case rv.Sent[i] && d == "fix":
 		return "fix sent to Deliver", true
 	case rv.Sent[i]:
-		return "comment sent to your review", true
+		return "comment in your pending Review", true
 	case d == "fix" && fixed:
 		return "fixed: " + strings.TrimPrefix(fx.Subject, fmt.Sprintf("Fix %d: ", i+1)), false
 	case d == "fix" && rv.Asked[i] && sessionState(s.Session) == "running":
@@ -548,7 +555,7 @@ func (m *Model) nextStep(s app.AgentSession, rv app.SessionReview, decided, read
 	case sessionState(s.Session) == "running":
 		return dim.Render("The session is fixing. The page updates as fixes arrive.")
 	}
-	return accent.Render("DONE ") + dim.Render("P reads your pending review · D delivers fixes")
+	return accent.Render("DONE ") + dim.Render("P submits your pending Review · D delivers fixes")
 }
 
 // cachedReviews loads the SessionReviews saved for the open PR, once.

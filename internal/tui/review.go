@@ -289,13 +289,18 @@ func (m *Model) afterCompose() phase {
 	return reading
 }
 
+// openReview shows the pending Review, where s submits it.
+func (m *Model) openReview() {
+	m.rv.phase, m.rv.sel, m.rv.err, m.rv.fromReview = reviewing, 0, nil, false
+}
+
 func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 	rv := &m.rv
 	if m.review == nil || len(m.review.Themes) == 0 {
 		return nil, false
 	}
 	if k == "P" {
-		rv.phase, rv.sel, rv.err, rv.fromReview = reviewing, 0, nil, false
+		m.openReview()
 		return nil, true
 	}
 	// Pressing c or S while focused on a Change in the sidebar enters code and acts immediately.
