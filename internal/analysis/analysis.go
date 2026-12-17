@@ -233,3 +233,27 @@ func contentID(c *Change, identity string) string {
 	h.Sum(sum[:0])
 	return hex.EncodeToString(sum[:8])
 }
+
+// RightLines is, per file, the head line numbers a git patch shows: added
+// and context lines, the lines GitHub takes a review comment on.
+func RightLines(diff string) (map[string]map[int]bool, error) {
+	files, _, err := gitdiff.Parse(strings.NewReader(diff))
+	if err != nil {
+		return nil, fmt.Errorf("parsing diff: %w", err)
+	}
+	out := map[string]map[int]bool{}
+	for _, f := range files {
+		for _, frag := range f.TextFragments {
+			if f.IsDelete || frag.NewLines == 0 {
+				continue
+			}
+			if out[f.NewName] == nil {
+				out[f.NewName] = map[int]bool{}
+			}
+			for n := frag.NewPosition; n < frag.NewPosition+frag.NewLines; n++ {
+				out[f.NewName][int(n)] = true
+			}
+		}
+	}
+	return out, nil
+}

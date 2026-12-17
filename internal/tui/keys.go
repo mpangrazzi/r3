@@ -28,6 +28,7 @@ const (
 	signalsOverlay
 	searchOverlay
 	settingsOverlay
+	agentsOverlay
 )
 
 // keyDef is one key: the dispatcher runs do, the `?` overlay lists key and
@@ -79,7 +80,8 @@ var keyTable = sync.OnceValue(func() []keyDef {
 		}},
 		{"", "signals", "explain this Change's Signals (palette)", func(m *Model) tea.Cmd { m.openSignals(); return nil }},
 		{"q", "quit", "quit (back to the inbox when opened from it)", nil},
-	}, append(insightKeys(), editKeys()...)...)
+	}, append(append(insightKeys(), editKeys()...),
+		keyDef{"A", "agent sessions", "Presets and Agent Sessions: start a Preset on the PR as a background claude session, attach to it, draft comments from it", (*Model).openAgents})...)
 })
 
 // search is the state of `/`: while typing (ov == searchOverlay) and after
@@ -501,6 +503,8 @@ func (m *Model) overlayView(h, y int) string {
 		title = "Signals"
 	case settingsOverlay:
 		title = "Analysis settings"
+	case agentsOverlay:
+		title = "Agent Sessions"
 	}
 	return m.renderPanel(paneOverlay, 0, y, title, "esc closes", lines, m.w, h, true, currentPalette.cardBG, scrollInfo{top: top, visible: rows, total: total})
 }
@@ -540,6 +544,8 @@ func (m *Model) overlayLines() []string {
 		lines = m.signalOverlay()
 	case settingsOverlay:
 		lines = m.settingsLines(iw)
+	case agentsOverlay:
+		lines = m.agentsLines(iw)
 	case paletteOverlay:
 		lines = []string{": " + m.q.text + "▏", ""}
 		for i, d := range m.paletteMatches() {

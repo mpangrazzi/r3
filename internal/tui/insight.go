@@ -367,6 +367,11 @@ func (m *Model) shown(sc agent.Scope) (rs []*run, fs []agent.Finding) {
 			rs, fs = append(rs, r), append(fs, r.fs...)
 		}
 	}
+	if sc.Kind == agent.PRScope {
+		for _, r := range m.sessionRuns(sc) {
+			rs, fs = append(rs, r), append(fs, r.fs...)
+		}
+	}
 	return
 }
 

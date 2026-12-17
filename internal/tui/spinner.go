@@ -17,6 +17,9 @@ func (m *Model) spinFrame() string {
 
 // isLoading reports whether any asynchronous operation is currently in flight.
 func (m *Model) isLoading() bool {
+	if len(m.ag.busy) > 0 {
+		return true
+	}
 	if m.screen == inboxScreen && m.inbox != nil {
 		return !m.inbox.loaded || m.inbox.refreshing || m.inbox.opening > 0
 	}

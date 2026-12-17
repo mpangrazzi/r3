@@ -270,7 +270,7 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			case k == "esc":
 				rv.phase = reviewing
 			case ev != "":
-				rv.event, rv.phase, rv.in, rv.err = ev, summarising, input{on: true}, nil
+				rv.event, rv.phase, rv.in, rv.err = ev, summarising, input{on: true, text: rv.draft.Summary, multi: true}, nil
 			}
 			return nil, true
 		case summarising:

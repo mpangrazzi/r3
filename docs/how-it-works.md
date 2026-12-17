@@ -10,6 +10,7 @@ r3 builds the review from git first and adds LLM results on top.
 - A reviewed mark is stored under a hash of the Change's content. The mark survives a rebase and clears when the content changes ([ADR 0005](adr/0005-reviewed-marks-keyed-by-content-hash.md)).
 - codex and agy never run inside the PR's worktree, because both would start the PR's own MCP servers there ([ADR 0009](adr/0009-codex-and-agy-cli-backends.md)).
 - Each Edit runs in its own temporary worktree. r3 never force-pushes ([ADR 0006](adr/0006-each-edit-in-its-own-worktree.md)).
+- A Preset runs as a Claude Code background session in a worktree of its own inside your clone. `claude agents` and `claude attach` manage it, and r3 drafts comments from a fork of it ([ADR 0010](adr/0010-agent-sessions-are-claude-background-sessions.md)).
 - r3 asks once for each head commit before it runs the PR's tests, benchmarks, or linters ([ADR 0007](adr/0007-consent-before-running-pr-code.md)).
 
 The [spec](spec.md) has the full design, the user stories, and the known limits. The [ADRs](adr) record every decision, and [research](research) holds the facts behind them.

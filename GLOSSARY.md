@@ -61,6 +61,21 @@ Accepted Edits delivered as one commit pushed to the PR branch, never force-push
 **Draft Comment**:
 A line comment held locally until the Review is submitted.
 
+**Preset**:
+A named, saved set of review instructions that an Agent Session runs on a whole PR. It can name the Reviewer's skills as `/name`.
+_Avoid_: Template, recipe, workflow
+
+**Agent Session**:
+A Claude Code background session (`claude --bg`) that runs a Preset on one PR, in a worktree of its own. Claude Code lists it (`claude agents`) and opens it (`claude attach`); r3 starts it, shows its Findings on the session's page, resumes it to fix the ones the Reviewer marks fix, and sends the rest on as Draft Comments.
+_Avoid_: Job, task, run (those are r3's own one-shot agent calls)
+
+**Comment Style**:
+The Reviewer's instructions for how an Agent Session's Findings are worded, ready to be Draft Comments; by default plain and human, with no severity labels.
+_Avoid_: Tone, voice, template
+
+**Fix Instructions**:
+The Reviewer's instructions for how an Agent Session fixes the Findings they pick: by default test-first for bugs, a prototype when the fix is unclear, one commit per fix.
+
 **Review**:
 The batch of Draft Comments and Suggestions submitted to GitHub at once, with a verdict (approve, request changes, comment).
 _Avoid_: Feedback

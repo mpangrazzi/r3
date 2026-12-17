@@ -2,7 +2,7 @@
 
 The design r3 v1 was built from: the problem, the user stories, and the decisions behind the code. Where it and the code disagree, the code wins; the key table in `internal/tui/keys.go` (listed by `?` in the app) is the reference for keys.
 
-**Vocabulary:** `GLOSSARY.md`. **Decisions:** `docs/adr/0001`–`0009`. **Facts:** `docs/research/2026-12-11-r3-facts.md`.
+**Vocabulary:** `GLOSSARY.md`. **Decisions:** `docs/adr/0001`–`0010`. **Facts:** `docs/research/2026-12-11-r3-facts.md`.
 
 ## Problem Statement
 
@@ -115,7 +115,16 @@ The deterministic structure appears at once. The LLM-written Goal and Code Areas
 70. As a Reviewer, I want worktrees of merged or closed PRs pruned automatically, so that r3 doesn't fill my disk.
 71. As a Reviewer, I want my Reviewed marks and unsent Draft Comments stored separately from disposable cache, and never deleted automatically, so that clearing the cache is always safe.
 72. As a Reviewer, I want `--model`, `R3_MODEL` and `--no-llm`, so that I control cost and model without a config file.
-73. As a Reviewer, I want r3 never to modify my own working tree or current branch, so that I can review while in the middle of my own work.
+73. As a Reviewer, I want r3 never to modify my own working tree or current branch, so that I can review while in the middle of my own work. The one exception is Agent Session worktrees under `.claude/worktrees/`, which git ignores and which leave my files and branch alone (ADR 0010).
+
+### Presets and Agent Sessions
+
+74. As a Reviewer, I want to save my own review instructions as named Presets (Markdown files that may name my skills as `/name`), so that my favourite way of reviewing is one key away.
+75. As a Reviewer, I want `A` on an open PR to show a Preset's prompt, let me edit it or add instructions for this PR only, and start it as a Claude Code background session in a worktree of its own, so that a long review runs on several PRs at once and survives quitting r3.
+76. As a Reviewer, I want to see each session's state and progress (its task list, what it is doing now) in the panel, every PR's sessions in one view (`tab`, or `ctrl+a` in the Inbox) with the ones that need me first, a notice when one finishes or needs me, and `a` to attach to one, so that I can keep track of reviews on many PRs and answer them without leaving r3.
+77. As a Reviewer, I want a session's page that takes it from review to delivery in four visible steps (Review, Decide, Fix, Send), with each Finding worded as a human-sounding comment in my comment style and shown with its code, so that I always know where a session stands and what key moves it on.
+78. As a Reviewer, I want removing a session to take two `x`, the first saying what goes (its unpushed fixes included), and the second to delete it everywhere: off `claude agents`, its worktree, its Claude Code conversation and task list, and r3's cache of its Findings, so that I never lose an agent's work by accident and a removed session leaves nothing behind.
+79. As a Reviewer, I want a review to only report, to mark each Finding comment, fix or skip, `F` to send the ones marked fix back to their session (test-first for bugs, one commit per Finding), and `S` to send comments to my pending Review and fixes to the Deliver pane, to push as a Commit or add as Suggestions, so that I choose what gets fixed and review every fix before it reaches the PR.
 
 ## Implementation Decisions
 
@@ -171,7 +180,7 @@ type Review struct{ Goal string; Themes []Theme; Changes map[string]*Change }
 
 **Commit eligibility**: the Reviewer has push access, and either the head repo is the base repo, or `maintainer_can_modify` is true and the fork is user-owned.
 
-**Keys** (every key is a row of the key table in `internal/tui/keys.go`, which `?` lists and `:` fuzzy-matches): `tab` Map / Diff · `j/k` move · `l/enter` in · `h/esc` out · `d` full diff of Noise · `+` expand · `s` side-by-side · `z` zoom code pane · `T` cycle colors · `{`/`}` previous/next PR in a stack · `o` open in `$EDITOR` (or `$VISUAL`, from Diff, Code Area, or Pending Review) · `O` open on GitHub · `>` next unresolved thread · `G` analysis settings (model, effort, Goal and Code Areas prompts, applied mid-session and saved in the State root) · `x` Reviewed · `n/N` next/prev unreviewed (or search hit) · `u` new-only filter · `c` comment · `S` suggest a change · `v` select range · `P` pending review (`e` edit, `x` delete, `s` submit) · `r/R` reply/resolve · `space` Insights drawer · `w` widen scope · `[`/`]` Findings · `1`-`8` run an Insight (`8` Ask also takes `/skill args`) · `ctrl+x` cancel Insights · `f`/`C` Finding to Edit / Draft Comment · `e` Edit · `E` next Edit · `a` accept · `X` discard · `t` retry · `D` deliver accepted Edits (`tab` Suggestion or Commit, `X` discard, `enter` deliver) · `/` search · `:` palette · `?` help · `q` quit.
+**Keys** (every key is a row of the key table in `internal/tui/keys.go`, which `?` lists and `:` fuzzy-matches): `tab` Map / Diff · `j/k` move · `l/enter` in · `h/esc` out · `d` full diff of Noise · `+` expand · `s` side-by-side · `z` zoom code pane · `T` cycle colors · `{`/`}` previous/next PR in a stack · `o` open in `$EDITOR` (or `$VISUAL`, from Diff, Code Area, or Pending Review) · `O` open on GitHub · `>` next unresolved thread · `G` analysis settings (model, effort, Goal and Code Areas prompts, applied mid-session and saved in the State root) · `x` Reviewed · `n/N` next/prev unreviewed (or search hit) · `u` new-only filter · `c` comment · `S` suggest a change · `v` select range · `P` pending review (`e` edit, `x` delete, `s` submit) · `r/R` reply/resolve · `space` Insights drawer · `w` widen scope · `[`/`]` Findings · `1`-`8` run an Insight (`8` Ask also takes `/skill args`) · `ctrl+x` cancel Insights · `f`/`C` Finding to Edit / Draft Comment · `e` Edit · `E` next Edit · `a` accept · `X` discard · `t` retry · `D` deliver accepted Edits (`tab` Suggestion or Commit, `X` discard, `enter` deliver) · `A` Presets and Agent Sessions (`enter` show a Preset's prompt, then `enter` start, `e` edit in `$EDITOR`, `i` note for this PR; on a session `enter` its page (`c`/`f`/`s` decide, `e` edit, `d` the fix, `F` fix, `S` send), `a` attach, `x` remove; `n` new Preset; `tab` every PR's sessions, where `enter` opens a session's PR; `ctrl+a` in the Inbox) · `/` search · `:` palette · `?` help · `q` quit.
 
 ### Performance budgets
 
@@ -217,4 +226,8 @@ Plus:
 - Side-by-side view places a thread after the paired block of lines it belongs to, not under its exact row. It ignores `+` expansion, highlights every line of the Change rather than only the visible ones, and has no `v` range selection.
 - Reviewed marks are keyed by symbol-level content hashes, so `x`, `n`/`N` and `u` wait for the symbol pass: about 450 ms after first paint on the 1,000-file fixture (measured 440 to 475 ms).
 - The highlight cache is per line of text, not per blob SHA. It is emptied when another PR opens from the Inbox and dropped whole when it passes 20,000 lines; the large-PR heap test (64 MiB ceiling) checks it.
+- Agent Session Findings take their line numbers from the PR worktree at the current head, not from the session's worktree, which may hold its own fixes. They are read once per session and cached; if the head moved since, one can sit on the wrong line: read the Draft Comments in `P` before submitting.
+- A fix is matched to its Finding by the `Fix N: ` its commit subject starts with; a commit the session words otherwise does not show on the page. Fixes are applied to the PR worktree in Finding order on `S`; one made on top of another the Reviewer did not send may not apply.
+- r3 polls `claude agents` every 3 seconds while the panel is open or a session is running or needs the Reviewer; otherwise with the Inbox's 30-second poll and `ctrl+r`.
+- Session progress comes from Claude Code's transcript (`~/.claude/projects/*/<session>.jsonl`), which is not a published format: when r3 cannot read it, a session shows its state without progress. The task list is only as good as the agent keeps it.
 - Mouse panel sizes stay in memory for the session and reset on restart. Multi-line mouse selection in the diff pane copies the visible gutter along with the code.

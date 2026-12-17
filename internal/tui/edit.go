@@ -13,6 +13,7 @@ import (
 
 	"github.com/mpangrazzi/r3/internal/agent"
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/repo"
 )
 
@@ -89,7 +90,7 @@ func editKeys() []keyDef {
 		{"X", "discard edit", "discard the Edit on show", (*Model).discardEdit},
 		{"t", "retry edit", "retry the Edit on show with a refined instruction", (*Model).retryEdit},
 		{"D", "deliver edits", "deliver the accepted Edits: each as a Suggestion or in one pushed Commit", (*Model).openDeliver},
-		{"f", "finding to edit", "turn the selected Finding into an Edit", (*Model).findingEdit},
+		{"f", "finding to edit", "turn the selected Finding into an Edit; an Agent Session's Finding is marked for its session to fix", (*Model).findingEdit},
 		{"C", "finding to comment", "turn the selected Finding into a Draft Comment on its line", (*Model).findingComment},
 	}
 }
@@ -400,6 +401,15 @@ func (m *Model) selectedFinding() (agent.Scope, agent.Finding, bool) {
 func (m *Model) findingEdit() tea.Cmd {
 	sc, f, ok := m.selectedFinding()
 	if !ok {
+		return nil
+	}
+	if id, ok := app.SessionOfFinding(f); ok {
+		for i, g := range m.ag.reviews[id].Findings {
+			if g.File == f.File && g.Line == f.Line && g.Text == f.Text {
+				m.edit(id, func(rv *app.SessionReview) { rv.Decisions[i] = "fix" })
+			}
+		}
+		m.note = "Marked fix · A then enter on session " + id + " to have it fixed"
 		return nil
 	}
 	if s := m.editOff(); s != "" {

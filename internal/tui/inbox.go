@@ -96,7 +96,11 @@ func (m *Model) initInbox() tea.Cmd {
 
 func (m *Model) fetchInboxCmd() tea.Cmd {
 	r := m.repo
-	return tea.Batch(
+	var sessions tea.Cmd
+	if m.agentsOff() == "" {
+		sessions = m.loadSessions()
+	}
+	return tea.Batch(sessions,
 		func() tea.Msg {
 			d := app.FetchInbox(r)
 			return inboxMsg{d.Inbox, d.Progress, d.Err}
@@ -221,6 +225,14 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 			return nil, true
 		case "ctrl+r":
 			return m.refreshInbox(), true
+		case "ctrl+a":
+			if off := m.agentsOff(); off != "" {
+				m.note = off
+				return nil, true
+			}
+			m.ag.p = agentsPanel{all: true}
+			m.ov, m.ovTop = agentsOverlay, 0
+			return tea.Batch(m.loadSessions(), m.pollAgents(), m.checkSkills()), true
 		case "down", "ctrl+n":
 			s.cursor++
 		case "up", "ctrl+p":
@@ -353,7 +365,7 @@ func (m *Model) inboxView() string {
 					if i == s.cursor {
 						cur = len(lines)
 					}
-					lines = append(lines, inboxRow(it, i == s.cursor, sec.Highlight, s.progress[it.Number], iw))
+					lines = append(lines, inboxRow(it, i == s.cursor, sec.Highlight, s.progress[it.Number], agentSummary(m.ag.sessions[it.Number]), iw))
 					i++
 				}
 				if len(sec.Items) == 0 {
@@ -379,13 +391,16 @@ func (m *Model) inboxView() string {
 	}
 	vis := lines[min(top, len(lines)):]
 	mainPanel := m.renderPanel(paneInbox, 0, 2, panelTitle, sub, vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: top, visible: ih, total: len(lines)})
+	if m.ov == agentsOverlay {
+		mainPanel = m.overlayView(bodyH, 2)
+	}
 
 	// Docked Design System Keycap Footer matching the PR view.
 	tabLabel := "Commits"
 	if s.tab == commitsInboxTab {
 		tabLabel = "Pull Requests"
 	}
-	footerContent := keycap("tab", tabLabel) + keycap("type", "Filter") + keycap("↑/↓", "Move") + keycap("enter", "Open") + keycap("ctrl+r", "Refresh") + keycap("esc", "Quit")
+	footerContent := keycap("tab", tabLabel) + keycap("type", "Filter") + keycap("↑/↓", "Move") + keycap("enter", "Open") + keycap("ctrl+a", m.agentsLabel()) + keycap("ctrl+r", "Refresh") + keycap("esc", "Quit")
 	if s.opening > 0 {
 		footerContent = lipgloss.NewStyle().Foreground(p.cyanColor).Render(fmt.Sprintf(" %s Opening #%d… · ", m.spinFrame(), s.opening)) + footerContent
 	} else if s.openingLabel != "" {
@@ -434,10 +449,13 @@ func statusBadge(label string) string {
 	}
 }
 
-func inboxRow(it github.InboxItem, on, highlight bool, p app.Progress, w int) string {
+func inboxRow(it github.InboxItem, on, highlight bool, p app.Progress, agents string, w int) string {
 	done := ""
 	if p.Total > 0 {
 		done = fmt.Sprintf(" · %d/%d reviewed", p.Done, p.Total)
+	}
+	if agents != "" {
+		done += " · agent " + agents
 	}
 	badge := ""
 	if highlight {

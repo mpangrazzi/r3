@@ -17,6 +17,7 @@ From any selection you can:
 - Run an **Insight**: Explain, Impact, Risks, Perf, Style, Tests, Bench, or Ask.
 - Turn a **Finding** into a Draft Comment.
 - Ask an agent for an **Edit**. The agent works in its own worktree. You review its diff, then send it as a GitHub suggestion or as a pushed commit.
+- Start a **Preset**, your saved review instructions, as a background **Agent Session**, read its Findings in r3, then turn them into Draft Comments or have the session fix them.
 
 Reviewed marks follow the content of each Change. After a force-push, you reread only what changed. You submit the Review from the terminal.
 
@@ -45,7 +46,7 @@ r3 https://github.com/owner/repo/pull/1234
 r3 a1b2c3d         # review a local commit or a commit range, read-only
 ```
 
-In the inbox, `tab` switches to local commits. Bot PRs carry a `[bot]` tag. The `+N -M` size goes from dim through amber to bold red as the PR grows, so big PRs stand out.
+In the inbox, `tab` switches to local commits and `ctrl+a` opens the Agent Sessions of the selected PR. Bot PRs carry a `[bot]` tag. The `+N -M` size goes from dim through amber to bold red as the PR grows, so big PRs stand out.
 
 ![The deepset-ai/haystack inbox filtered by “bar” with PR #14160 selected](images/inbox.png)
 
@@ -58,6 +59,35 @@ Flags can go before or after the argument:
 | `--effort e` | Effort for `claude`, `codex`, or `agy`: `low`, `medium`, `high`, `xhigh`, or `max` |
 | `--colors c` | Colors: `textual-dark`, `tokyo-night`, `catppuccin`, `gruvbox`, or `github-light` |
 | `--no-llm` | Never run an LLM |
+
+## Run a Preset as an Agent Session
+
+A Preset is how you like to review, saved as a Markdown file that tells an agent how to review a whole PR, naming your skills as `/name`. r3 ships one, `deep`, that runs a code review, an over-engineering pass, a dead-code check, a test review and a security pass. A review only reports: you decide what gets fixed.
+
+Press `A` on an open PR to open the Agent Sessions panel. It lists this PR's sessions, your Presets, and two settings: the comment style and the fix instructions.
+
+- `enter` on a Preset shows the prompt the session will start with. There, `e` edits the Preset in `$EDITOR` (saved for next time), `i` adds instructions for this PR only, and `enter` starts it as a Claude Code background session in a new worktree of the PR head, inside your clone. The first time for each head commit, r3 asks before the agent may run the PR's code.
+- r3 checks that every skill a Preset, the comment style or the fix instructions name is available to the session: installed, and its plugin turned on. A missing one shows as `✗ missing /name`, and starting a Preset with one takes a second `enter`.
+- `enter` on a session opens its page. `a` attaches to it (`claude attach`) so you can answer or steer it; press `←` with the prompt empty, then `esc`, to come back. `x` asks first, saying what goes; `x` again removes the session for good: it stops it, takes it off `claude agents`, and deletes its worktree (fixes included), its Claude Code conversation and task list, and its Findings. Any other key keeps it.
+
+### A session's page
+
+The page takes a session from review to delivery in four steps, shown along the top with where you are:
+
+1. **Review.** The session runs. Its task list shows how far it has got. When it is done, r3 reads its Findings once, each worded as a comment in your comment style: by default it follows `/bro` and `/technical-writing` and opens with one sentence when a Finding matters.
+2. **Decide.** For each Finding, `c` comments on it, `f` has it fixed, `s` skips it. The selected Finding shows its comment and the code around its line; `e` edits the comment, `enter` shows it in the diff.
+3. **Fix.** `F` asks the session to fix the Findings marked fix. It continues in the background with your fix instructions: by default a failing test first for bugs (`/mattpocock-skills:tdd`), a prototype when the fix is unclear, `/mattpocock-skills:implement` for bigger fixes, and one commit per Finding. Each fixed Finding shows `fixed`; `d` shows its diff.
+4. **Send.** `S` sends what is ready. Comments go to your pending review, and the session's summary to its summary: `P` reads them before you submit. Fixes go to the Deliver pane, as one Commit pushed to the PR's branch when you can push, else as Suggestions: `tab` switches each, `enter` sends them.
+
+The `NEXT` line at the bottom of the page always says which key moves you on.
+
+### Many PRs at once
+
+- `tab` in the panel switches to every PR's sessions, the ones that need you first; `ctrl+a` in the inbox opens that view. `enter` on a session there opens its PR on the session's page.
+- The PR header shows this PR's sessions (`agent running 2/6 (A)`) and other PRs whose session needs you (`#12 needs you`). The inbox shows each PR's state and, next to `ctrl+a`, how many sessions need you or are running.
+- While a session runs, r3 checks on it every few seconds and tells you when one is done or needs you.
+
+Agent Sessions need the `claude` CLI and use your own Claude Code permission settings.
 
 ## Keys
 
@@ -80,6 +110,7 @@ r3 uses vim-like keys. Press `?` to list every key, or `:` to search them. The m
 | `[` `]`, `f`, `C` | Step through Findings, turn one into an Edit or a Draft Comment |
 | `e`, `E`, `a`, `X`, `t` | Start an Edit, show the next one, accept, discard, retry |
 | `D` | Send accepted Edits as suggestions or as one pushed commit |
+| `A` | Presets and Agent Sessions (`ctrl+a` in the inbox) |
 | `{` `}` | Previous or next PR in a stack |
 | `o`, `O` | Open the current diff file and line in `$EDITOR` (or `$VISUAL`), open the PR on GitHub |
 | `G`, `T` | Analysis settings, next colors |

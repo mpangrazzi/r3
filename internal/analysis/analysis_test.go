@@ -129,3 +129,16 @@ func TestChangeIDIsAContentHash(t *testing.T) {
 		t.Errorf("identical hunks must both be listed, got %d Changes", len(r.Changes))
 	}
 }
+
+func TestRightLinesAreTheHeadLinesOfEachHunk(t *testing.T) {
+	diff := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,3 +1,4 @@\n x\n-y\n+y2\n+y3\n z\n" +
+		"diff --git a/gone.go b/gone.go\ndeleted file mode 100644\n--- a/gone.go\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n"
+	got, err := analysis.RightLines(diff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]map[int]bool{"a.go": {1: true, 2: true, 3: true, 4: true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("RightLines = %v, want %v", got, want)
+	}
+}

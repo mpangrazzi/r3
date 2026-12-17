@@ -88,6 +88,7 @@ type Model struct {
 	set          settingsPanel   // G's analysis settings: see settings.go
 	ins          insightState
 	ed           editState
+	ag           agentsState // Agent Sessions: see agents.go
 	spinIdx      int
 	spinning     bool
 	treeY        int   // top terminal Y of the Theme tree content
@@ -190,6 +191,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseWheelMsg:
 		m.handleMouseWheel(msg)
 		return m, nil
+	}
+	if cmd, ok := m.agentsUpdate(msg); ok {
+		return m, cmd
 	}
 	if m.inbox != nil {
 		if cmd, ok := m.updateInbox(msg); ok {
@@ -683,7 +687,7 @@ func (m *Model) header() string {
 		}
 	}
 	stats := fmt.Sprintf("+%d -%d", m.pr.Additions, m.pr.Deletions)
-	suffix := dim.Render(fmt.Sprintf(" @%s · %s · %d %s", m.pr.Author, stats, m.pr.Files, plural(m.pr.Files, "file"))) + prog + m.editTag()
+	suffix := dim.Render(fmt.Sprintf(" @%s · %s · %d %s", m.pr.Author, stats, m.pr.Files, plural(m.pr.Files, "file"))) + prog + m.editTag() + m.agentTag()
 	prefix := fmt.Sprintf("#%d ", m.pr.Number)
 	if m.IsCommit() {
 		prefix = fmt.Sprintf("commit %s ", m.pr.HeadRef)
@@ -693,10 +697,10 @@ func (m *Model) header() string {
 	}
 	room := m.w - ansi.StringWidth(tabs) - ansi.StringWidth(prefix) - 1
 	if room-ansi.StringWidth(suffix) < 12 {
-		suffix = dim.Render(" "+stats) + prog + m.editTag()
+		suffix = dim.Render(" "+stats) + prog + m.editTag() + m.agentTag()
 	}
 	if room-ansi.StringWidth(suffix) < 12 {
-		suffix = counts + m.editTag()
+		suffix = counts + m.editTag() + m.agentTag()
 	}
 	budget := max(4, room-ansi.StringWidth(suffix))
 	title := ansi.Truncate(m.pr.Title, budget, "…")
@@ -753,11 +757,11 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 	var bar string
 	switch {
 	case m.nav.tab == mapTab:
-		bar = keycap("j/k", "Move") + keycap("enter", "Open") + keycap("n", "Next unreviewed") + keycap("tab", "Diff") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("?", "Help") + keycap("q", "Quit")
+		bar = keycap("j/k", "Move") + keycap("enter", "Open") + keycap("n", "Next unreviewed") + keycap("tab", "Diff") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("A", "Agent Sessions") + keycap("?", "Help") + keycap("q", "Quit")
 	case m.nav.focus == inCode:
 		bar = keycap("c", "Comment") + keycap("S", "Suggest") + keycap("v", "Range") + keycap("o", "Editor") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("z", "Zoom") + keycap("?", "Help")
 	default:
-		bar = keycap("j/k", "Move") + keycap("l", "In") + keycap("x", "Reviewed") + keycap("n", "Next") + keycap("o", "Editor") + keycap("space", "Insights") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("?", "Help") + keycap("q", "Quit")
+		bar = keycap("j/k", "Move") + keycap("l", "In") + keycap("x", "Reviewed") + keycap("n", "Next") + keycap("A", "Agent Sessions") + keycap("o", "Editor") + keycap("space", "Insights") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("?", "Help") + keycap("q", "Quit")
 	}
 	var prefix string
 	if m.rd.only {

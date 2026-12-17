@@ -18,6 +18,13 @@ func (m *Model) reviewView() string {
 	if len(rv.draft.Comments) == 0 {
 		lines = append(lines, dim.Render("No Draft Comments yet. Press c to comment or S to suggest a change in Diff."))
 	}
+	if rv.draft.Summary != "" {
+		lines = append(lines, dim.Render("Summary from an Agent Session (s submits with it as the summary):"))
+		for _, l := range strings.Split(ansi.Wrap(rv.draft.Summary, max(16, iw-4), ""), "\n") {
+			lines = append(lines, "  "+dim.Render(l))
+		}
+		lines = append(lines, "")
+	}
 	cur := 0
 	for i, d := range rv.draft.Comments {
 		if i == rv.sel {
@@ -89,8 +96,15 @@ func (m *Model) reviewView() string {
 	case summarising:
 		cur = len(lines)
 		label := accent.Render("Summary (" + strings.ToLower(strings.ReplaceAll(rv.event, "_", " ")) + "): ")
-		lines = append(lines, label+rv.in.viewWidth(max(12, iw-ansi.StringWidth(label))))
-		footer = keycap("enter", "Send") + keycap("esc", "Back")
+		if !strings.Contains(rv.in.text, "\n") {
+			lines = append(lines, label+rv.in.viewWidth(max(12, iw-ansi.StringWidth(label))))
+		} else {
+			lines = append(lines, label)
+			for _, l := range rv.in.viewLines(max(12, iw-4)) {
+				lines = append(lines, "  "+l)
+			}
+		}
+		footer = keycap("enter", "Send") + keycap("ctrl+j", "Newline") + keycap("esc", "Back")
 	case submitting:
 		cur = len(lines)
 		lines = append(lines, lipgloss.NewStyle().Foreground(p.cyanColor).Render(m.spinFrame()+" Submitting…"))

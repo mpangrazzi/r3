@@ -1,0 +1,360 @@
+package app
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/mpangrazzi/r3/internal/agent"
+	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/github"
+	"github.com/mpangrazzi/r3/internal/repo"
+	"github.com/mpangrazzi/r3/internal/store"
+)
+
+// Presets are kept as Markdown files, one per Preset, in the State root.
+func presetsDir() (string, error) { return store.State("presets") }
+
+var presetName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
+
+// Presets lists the Preset names: the shipped ones and the Reviewer's files,
+// sorted.
+func Presets() []string {
+	names := slices.Collect(maps.Keys(agent.DefaultPresets))
+	if dir, err := presetsDir(); err == nil {
+		es, _ := os.ReadDir(dir)
+		for _, e := range es {
+			if n, ok := strings.CutSuffix(e.Name(), ".md"); ok && presetName.MatchString(n) && !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// PresetFile is the file that holds Preset name, written from the shipped
+// text first if it does not exist yet, so that it can be opened in an editor.
+// A new name starts from a short template.
+func PresetFile(name string) (string, error) {
+	if !presetName.MatchString(name) {
+		return "", fmt.Errorf("a Preset name is lowercase letters, digits, - and _: %q", name)
+	}
+	dir, err := presetsDir()
+	if err != nil {
+		return "", err
+	}
+	return seed(filepath.Join(dir, name+".md"), cmp.Or(agent.DefaultPresets[name],
+		"Describe how the agent should review this PR. Name skills as /name.\n"))
+}
+
+// CommentStyleFile is the file that holds the comment style, seeded from
+// the default.
+func CommentStyleFile() (string, error) {
+	path, err := store.State("comment-style.md")
+	if err != nil {
+		return "", err
+	}
+	return seed(path, agent.DefaultCommentStyle+"\n")
+}
+
+func seed(path, text string) (string, error) {
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	return path, os.WriteFile(path, []byte(text), 0o644)
+}
+
+// loadText is the trimmed file at parts under the State root, or def when it
+// is missing or blank.
+func loadText(def string, parts ...string) string {
+	if path, err := store.State(parts...); err == nil {
+		if b, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(b)) != "" {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	return def
+}
+
+// Preset is the text of Preset name.
+func Preset(name string) string {
+	return loadText(agent.DefaultPresets[name], "presets", name+".md")
+}
+
+// AgentSession is an Agent Session r3 started, with the PR and Preset its
+// worktree's name records.
+type AgentSession struct {
+	agent.Session
+	PR       int
+	Preset   string
+	Progress agent.Progress
+}
+
+// StartAgentSession checks pr's head out into a new worktree of its own and
+// starts Preset preset there as a background claude session, with note, the
+// Reviewer's instructions for this PR only, after it. wt is the PR worktree,
+// already fetched.
+func StartAgentSession(r *repo.Repo, pr github.PR, wt repo.Worktree, preset, note string) (AgentSession, error) {
+	text := Preset(preset)
+	if text == "" {
+		return AgentSession{}, fmt.Errorf("no Preset %q", preset)
+	}
+	if note != "" {
+		text += "\n\nFor this PR, the reviewer adds:\n" + note
+	}
+	dir, err := r.SessionDir(pr.Number, preset)
+	if err != nil {
+		return AgentSession{}, err
+	}
+	if _, err := r.AddScratch(dir, wt, nil); err != nil {
+		os.Remove(dir)
+		return AgentSession{}, err
+	}
+	name := fmt.Sprintf("r3 %s/%s#%d %s · %s", r.Owner, r.Name, pr.Number, preset, pr.Title)
+	id, err := agent.StartSession(dir, name, agent.SessionPrompt(r.Owner+"/"+r.Name, pr.Number, pr.Title, wt.Head, wt.Base, text))
+	if err != nil {
+		r.RemoveScratch(dir)
+		return AgentSession{}, err
+	}
+	return AgentSession{Session: agent.Session{ID: id, Cwd: dir, State: "starting"}, PR: pr.Number, Preset: preset}, nil
+}
+
+// AgentSessions lists the Agent Sessions r3 started in this clone, by PR,
+// newest first.
+func AgentSessions(r *repo.Repo) (map[int][]AgentSession, error) {
+	all, err := agent.Sessions()
+	if err != nil {
+		return nil, err
+	}
+	out := map[int][]AgentSession{}
+	for _, s := range all {
+		if n, preset, ok := r.SessionOf(s.Cwd); ok {
+			out[n] = append(out[n], AgentSession{Session: s, PR: n, Preset: preset, Progress: s.Progress()})
+		}
+	}
+	for _, ss := range out {
+		slices.SortFunc(ss, func(a, b AgentSession) int { return cmp.Compare(b.StartedAt, a.StartedAt) })
+	}
+	return out, nil
+}
+
+// RemovalLoses says what removing s loses beyond the session itself: the
+// commits and changes in its worktree that no ref has, or "".
+func RemovalLoses(s AgentSession) (string, error) {
+	if _, err := os.Stat(s.Cwd); err != nil {
+		return "", nil
+	}
+	return repo.LocalWork(s.Cwd)
+}
+
+// RemoveAgentSession removes s for good: it stops it, takes it off `claude
+// agents`, deletes its conversation and task list, its worktree and r3's
+// cache of its Findings. It refuses a directory that is not one of r3's
+// session worktrees, so it never deletes the clone's own Claude Code data.
+func RemoveAgentSession(r *repo.Repo, s AgentSession) error {
+	if _, _, ok := r.SessionOf(s.Cwd); !ok {
+		return fmt.Errorf("%s is not an Agent Session worktree of this clone", s.Cwd)
+	}
+	if err := agent.RemoveSession(s.Session); err != nil {
+		return err
+	}
+	if path, err := reviewPath(r, s.PR, s.ID); err == nil {
+		os.Remove(path)
+	}
+	return r.RemoveScratch(s.Cwd)
+}
+
+// SessionReview is what an Agent Session found, read from a fork of it and
+// cached per session: Findings anchored to the PR head, each worded as a
+// comment in the Reviewer's comment style, and a summary of the rest.
+type SessionReview struct {
+	ID       string          `json:"id"` // the session's short id
+	PR       int             `json:"pr"`
+	Preset   string          `json:"preset"`
+	Summary  string          `json:"summary"`
+	Findings []agent.Finding `json:"findings"`
+	// What the Reviewer made of each Finding, by index: Decisions holds
+	// comment, fix or skip; Asked the ones the session was asked to fix;
+	// Sent the ones sent on as a Draft Comment or a fix to deliver.
+	Decisions   map[int]string `json:"decisions,omitempty"`
+	Asked       map[int]bool   `json:"asked,omitempty"`
+	Sent        map[int]bool   `json:"sent,omitempty"`
+	SummarySent bool           `json:"summarySent,omitempty"`
+}
+
+// SaveReview stores rv, the Reviewer's decisions included.
+func SaveReview(r *repo.Repo, rv SessionReview) error {
+	path, err := reviewPath(r, rv.PR, rv.ID)
+	if err != nil {
+		return err
+	}
+	return store.WriteJSON(path, rv)
+}
+
+var fixSubject = regexp.MustCompile(`^Fix (\d+): `)
+
+// FixFor is the session commit that fixes Finding n (1-based), by the
+// "Fix N: " its subject starts with.
+func FixFor(fixes []repo.Fix, n int) (repo.Fix, bool) {
+	for _, f := range fixes {
+		if m := fixSubject.FindStringSubmatch(f.Subject); m != nil && m[1] == strconv.Itoa(n) {
+			return f, true
+		}
+	}
+	return repo.Fix{}, false
+}
+
+// findingsLabel tags the Findings of session id in the Insight drawer.
+const findingsLabel = "Agent Session "
+
+// SessionOfFinding is the short id of the session f came from, if any.
+func SessionOfFinding(f agent.Finding) (string, bool) {
+	return strings.CutPrefix(f.Insight, findingsLabel)
+}
+
+func reviewPath(r *repo.Repo, n int, id string) (string, error) {
+	return store.Cache("sessions", r.Owner, r.Name, strconv.Itoa(n), id+".json")
+}
+
+// CachedReviews are the SessionReviews read for PR n so far.
+func CachedReviews(r *repo.Repo, n int) []SessionReview {
+	dir, err := store.Cache("sessions", r.Owner, r.Name, strconv.Itoa(n))
+	if err != nil {
+		return nil
+	}
+	es, _ := os.ReadDir(dir)
+	var out []SessionReview
+	for _, e := range es {
+		var rv SessionReview
+		if strings.HasSuffix(e.Name(), ".json") && store.ReadJSON(filepath.Join(dir, e.Name()), &rv) == nil {
+			out = append(out, rv)
+		}
+	}
+	return out
+}
+
+// ReviewOf is s's SessionReview: from the cache, else from a fork of s,
+// which costs a model run. wt is the PR worktree at the PR head.
+func ReviewOf(ctx context.Context, r *repo.Repo, wt repo.Worktree, s AgentSession) (SessionReview, error) {
+	path, err := reviewPath(r, s.PR, s.ID)
+	if err != nil {
+		return SessionReview{}, err
+	}
+	rv := SessionReview{ID: s.ID, PR: s.PR, Preset: s.Preset}
+	if store.ReadJSON(path, &rv) == nil {
+		return rv, nil
+	}
+	if s.SessionID == "" {
+		return rv, errors.New("the session has not started yet")
+	}
+	right, err := diffLines(r, wt)
+	if err != nil {
+		return rv, err
+	}
+	var res agent.FindingsResult
+	if err := agent.Run(ctx, agent.FindingsJob(s.Session, wt.Path, lineRanges(right), CommentStyle()), &res); err != nil {
+		return rv, err
+	}
+	for _, f := range res.Findings {
+		if c := strings.TrimSpace(f.Comment); c != "" {
+			rv.Findings = append(rv.Findings, agent.Finding{Insight: findingsLabel + s.ID, File: f.File, Line: f.Line, Text: c})
+		}
+	}
+	rv.Findings = agent.Anchor(wt.Path, rv.Findings)
+	rv.Summary = strings.TrimSpace(res.Summary)
+	return rv, store.WriteJSON(path, rv)
+}
+
+func diffLines(r *repo.Repo, wt repo.Worktree) (map[string]map[int]bool, error) {
+	diff, err := r.Diff(wt)
+	if err != nil {
+		return nil, err
+	}
+	return analysis.RightLines(diff)
+}
+
+// DraftComments turns fs into Draft Comments: each Finding on a line
+// GitHub shows in wt's diff becomes one, and the others join summary, the
+// text returned for the Review's summary.
+func DraftComments(r *repo.Repo, wt repo.Worktree, fs []agent.Finding, summary string) ([]DraftComment, string, error) {
+	right, err := diffLines(r, wt)
+	if err != nil {
+		return nil, "", err
+	}
+	var ds []DraftComment
+	var rest []string
+	if summary != "" {
+		rest = append(rest, summary)
+	}
+	for _, f := range fs {
+		if right[f.File][f.Line] {
+			ds = append(ds, DraftComment{Path: f.File, Side: "RIGHT", Line: f.Line, Body: f.Text})
+		} else {
+			rest = append(rest, fmt.Sprintf("%s:%d: %s", cmp.Or(f.File, "(no file)"), f.Line, f.Text))
+		}
+	}
+	return ds, strings.Join(rest, "\n\n"), nil
+}
+
+// FixInstructionsFile is the file that holds how sessions fix Findings,
+// seeded from the default.
+func FixInstructionsFile() (string, error) {
+	path, err := store.State("fix-instructions.md")
+	if err != nil {
+		return "", err
+	}
+	return seed(path, agent.DefaultFixInstructions+"\n")
+}
+
+// CommentStyle is the Reviewer's comment style.
+func CommentStyle() string { return loadText(agent.DefaultCommentStyle, "comment-style.md") }
+
+// FixInstructions are the Reviewer's fix instructions.
+func FixInstructions() string { return loadText(agent.DefaultFixInstructions, "fix-instructions.md") }
+
+// FixFindings resumes s in the background to fix fs, numbered nums, by the
+// Reviewer's fix instructions. Its fixes become commits in its worktree,
+// one per Finding (see repo.Fixes and FixFor).
+func FixFindings(s AgentSession, nums []int, fs []agent.Finding) error {
+	if len(fs) == 0 {
+		return errors.New("no Findings to fix")
+	}
+	return agent.ResumeSession(s.Session, agent.FixPrompt(FixInstructions(), nums, fs))
+}
+
+// lineRanges writes lines as "file: 3-9, 12", one file per line.
+func lineRanges(lines map[string]map[int]bool) string {
+	var b strings.Builder
+	for _, f := range slices.Sorted(maps.Keys(lines)) {
+		ns := slices.Sorted(maps.Keys(lines[f]))
+		fmt.Fprintf(&b, "%s: ", f)
+		for i := 0; i < len(ns); {
+			j := i
+			for j+1 < len(ns) && ns[j+1] == ns[j]+1 {
+				j++
+			}
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			if i == j {
+				fmt.Fprintf(&b, "%d", ns[i])
+			} else {
+				fmt.Fprintf(&b, "%d-%d", ns[i], ns[j])
+			}
+			i = j + 1
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}

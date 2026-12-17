@@ -14,6 +14,8 @@ r3 has no config file. It reads flags, environment variables, and the settings y
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY` | Keys for those providers. `ollama` needs none. |
 | `EDITOR`, `VISUAL` | Editor that `o` opens at the current diff line (`EDITOR` wins over `VISUAL`). Supports `+LINE` editors (`vim`, `nvim`, `nano`, `emacs`), `--goto FILE:LINE` (`code`, `cursor`, `windsurf`, `agy`), `FILE:LINE` (`zed`, `subl`, `hx`), and `--line LINE FILE` (JetBrains IDEs). |
 
+A Preset is a Markdown file in the State root's `presets` folder; its name is the file name. A file named like a shipped Preset (`deep`) replaces it. `A` then `e` or `n` opens one in `$EDITOR`. The same panel edits `comment-style.md`, how Findings are worded as comments, and `fix-instructions.md`, how a session fixes the Findings you pick. Agent Sessions run on `claude` with your Claude Code defaults for model, effort and permissions, whatever `--provider` and `--model` say.
+
 `G` edits the model, the effort, and the prompts that write the Goal and the Code Areas. Changes apply at once and are saved for every PR. A flag or an environment variable wins over the saved model.
 
 ## LLM providers
@@ -50,4 +52,5 @@ R3_BASE_URL=http://localhost:8000/v1/chat/completions r3 --provider openai-compa
 | Directory | Contents |
 |---|---|
 | Cache: `~/Library/Caches/r3` on macOS, `$XDG_CACHE_HOME/r3` or `~/.cache/r3` on Linux | PR worktrees, Goals and Code Areas, Insight and Bench results. You can delete it at any time. r3 removes worktrees of merged or closed PRs. |
-| State: `~/Library/Application Support/r3` on macOS, `$XDG_CONFIG_HOME/r3` or `~/.config/r3` on Linux | Reviewed marks, unsent Draft Comments and suggestions, consent records, and settings. r3 never deletes it. |
+| State: `~/Library/Application Support/r3` on macOS, `$XDG_CONFIG_HOME/r3` or `~/.config/r3` on Linux | Reviewed marks, unsent Draft Comments and suggestions, consent records, settings, your Presets (`presets/<name>.md`), comment style (`comment-style.md`) and fix instructions (`fix-instructions.md`). r3 never deletes it. |
+| Your clone: `.claude/worktrees/r3-pr<N>-<preset>-*` | One worktree per Agent Session, where Claude Code keeps its own worktrees. r3 adds the folder to `.git/info/exclude` if your clone does not ignore it. `x` in the Agent Sessions panel removes one. |

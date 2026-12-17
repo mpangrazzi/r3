@@ -23,9 +23,19 @@ type DraftComment struct {
 	Suggestion *string `json:"suggestion,omitempty"`
 }
 
-// Draft is the pending review of one PR.
+// Draft is the pending review of one PR. Summary prefills the Review's
+// summary: what an Agent Session found off the diff's lines.
 type Draft struct {
 	Comments []DraftComment `json:"comments"`
+	Summary  string         `json:"summary,omitempty"`
+}
+
+// Add appends ds and summary, as an Agent Session drafted them.
+func (d *Draft) Add(ds []DraftComment, summary string) {
+	d.Comments = append(d.Comments, ds...)
+	if summary != "" {
+		d.Summary = strings.TrimSpace(d.Summary + "\n\n" + summary)
+	}
 }
 
 // DraftPath is where a PR's Draft lives in the State root.
@@ -43,7 +53,7 @@ func LoadDraft(path string) (Draft, error) {
 
 // SaveDraft writes d; an empty Draft removes the file.
 func SaveDraft(path string, d Draft) error {
-	if len(d.Comments) == 0 {
+	if len(d.Comments) == 0 && d.Summary == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

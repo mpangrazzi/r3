@@ -28,6 +28,8 @@ Work through the Code Areas top down, mark each Change as reviewed, and stop whe
 
 From any Change or Code Area you can also ask an LLM to explain it or look for risks, turn what it finds into review comments, or have an agent make an edit you send back as a suggestion. You submit the review without leaving the terminal.
 
+Save how you like to review as a Preset, and start it on several PRs at once as Claude Code background sessions. When one finishes, r3 turns what it found into Draft Comments for you to read and submit.
+
 ## Install
 
 ```sh

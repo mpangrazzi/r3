@@ -21,11 +21,12 @@ import (
 type Kind int
 
 const (
-	Overview Kind = iota // Goal and Themes from a digest
-	Insight              // Findings for a selection
-	Edit                 // changes made in a temporary worktree
-	Message              // a commit message for Edits
-	Question             // Findings for the Reviewer's own question, which may run a skill
+	Overview        Kind = iota // Goal and Themes from a digest
+	Insight                     // Findings for a selection
+	Edit                        // changes made in a temporary worktree
+	Message                     // a commit message for Edits
+	Question                    // Findings for the Reviewer's own question, which may run a skill
+	SessionFindings             // the Findings of an Agent Session, from a fork of it
 )
 
 // kinds is the only place tools, turn caps and cost caps are set. acceptEdits
@@ -43,7 +44,9 @@ var kinds = [...]struct {
 	Insight:  {tools: "Read,Grep,Glob", maxTurns: 12, maxBudget: "1.00"},
 	Message:  {tools: "Read,Grep,Glob", maxTurns: 4, maxBudget: "0.25"},
 	Question: {tools: "Read,Grep,Glob,Skill", maxTurns: 20, maxBudget: "2.00"},
-	Edit:     {tools: "Read,Grep,Glob,Edit,Write", maxTurns: 40, maxBudget: "3.00", flags: []string{"--permission-mode", "acceptEdits", "--disallowedTools", "Bash"}},
+	// SessionFindings resumes a whole Agent Session, so its context is large.
+	SessionFindings: {tools: "Read,Grep,Glob,Skill", maxTurns: 12, maxBudget: "5.00"},
+	Edit:            {tools: "Read,Grep,Glob,Edit,Write", maxTurns: 40, maxBudget: "3.00", flags: []string{"--permission-mode", "acceptEdits", "--disallowedTools", "Bash"}},
 }
 
 // Job is one `claude -p` run.
@@ -56,6 +59,11 @@ type Job struct {
 	Dir    string // the worktree the agent works in
 	Model  string
 	Effort string // claude's --effort; "" keeps claude's default
+	// Resume is a claude session ID to fork and continue (--resume
+	// --fork-session): the job sees that session's conversation. Model and
+	// Effort are then the session's own, and the job always runs on claude.
+	Resume string
+	AddDir string // another directory the agent may read (--add-dir)
 }
 
 // ErrNoClaude means the claude CLI is not on PATH.
@@ -92,6 +100,9 @@ func Run(ctx context.Context, j Job, out any) error {
 		return &Error{Subtype: "config", Detail: fmt.Sprintf("unknown job kind: %d", j.Kind)}
 	}
 	prov, model := SplitProviderModel(j.Model)
+	if j.Resume != "" {
+		prov = "claude"
+	}
 	if prov != "claude" {
 		spec, _ := lookupProvider(prov)
 		switch spec.Wire {
@@ -106,10 +117,18 @@ func Run(ctx context.Context, j Job, out any) error {
 		return ErrNoClaude
 	}
 	k := kinds[j.Kind]
-	args := append([]string{"-p", j.Prompt, "--model", model, "--output-format", "json",
+	args := append([]string{"-p", j.Prompt, "--output-format", "json",
 		"--setting-sources", "user", "--strict-mcp-config", "--allowedTools", k.tools, "--max-turns", strconv.Itoa(k.maxTurns), "--max-budget-usd", k.maxBudget},
 		k.flags...)
-	if j.Effort != "" {
+	if j.Resume != "" {
+		args = append(args, "--resume", j.Resume, "--fork-session")
+	} else {
+		args = append(args, "--model", model)
+	}
+	if j.AddDir != "" {
+		args = append(args, "--add-dir", j.AddDir)
+	}
+	if j.Effort != "" && j.Resume == "" {
 		args = append(args, "--effort", j.Effort)
 	}
 	cmd := exec.CommandContext(ctx, "claude", append(args, "--json-schema", j.Schema)...)
