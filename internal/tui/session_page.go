@@ -39,11 +39,6 @@ type (
 		nums []int
 		err  error
 	}
-	sentMsg struct {
-		rv   app.SessionReview
-		sent app.Sent
-		err  error
-	}
 )
 
 // pageSession is the session on the page, if it is still listed.
@@ -122,34 +117,6 @@ func (m *Model) pageUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		})
 		m.note = fmt.Sprintf("Session %s is fixing %d %s, one commit each · a attaches", msg.id, len(msg.nums), plural(len(msg.nums), "Finding"))
 		return m.loadSessions(), true
-	case sentMsg:
-		delete(a.busy, msg.rv.ID)
-		a.reviews[msg.rv.ID] = msg.rv
-		var notes []string
-		if ds := msg.sent.Comments; len(ds) > 0 || msg.sent.Summary != "" {
-			m.rv.draft.Add(ds, msg.sent.Summary)
-			m.saveDraft()
-			notes = append(notes, fmt.Sprintf("%d Draft %s added to your pending review · P reads them before you submit", len(ds), plural(len(ds), "Comment")))
-		}
-		if fs := msg.sent.Fixes; len(fs) > 0 {
-			for _, f := range fs {
-				e := &edit{n: len(m.ed.list) + 1, instr: f.Fix.Subject, summary: f.Finding.Text, step: accepted, diff: f.Fix.Patch,
-					sc: agent.Scope{Kind: agent.PRScope, Label: "fix from Agent Session " + msg.rv.ID}}
-				m.ed.list = append(m.ed.list, e)
-				m.choose(e)
-				if m.pr.CannotPush() == "" {
-					e.via = byCommit
-				}
-			}
-			clear(m.fileLines)
-			m.ov = noOverlay
-			m.openDeliver()
-			notes = append(notes, fmt.Sprintf("%d %s ready to deliver · tab picks Commit or Suggestion · enter sends", len(fs), plural(len(fs), "fix")))
-		}
-		if msg.err != nil {
-			notes = append(notes, "Sending: "+msg.err.Error())
-		}
-		m.note = strings.Join(notes, " · ")
 	default:
 		return nil, false
 	}
@@ -218,9 +185,6 @@ func (m *Model) pageKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "k", "up":
 		p.fsel, p.diff = max(i-1, 0), false
 	case "c", "f", "s":
-		if m.ag.busy[s.ID] != "" {
-			return nil // a send would overwrite the change
-		}
 		if rv.Sent[i] {
 			m.note = "Already sent: change it in P or the Deliver pane"
 			return nil
@@ -291,20 +255,43 @@ func (m *Model) askFixes(s app.AgentSession, rv app.SessionReview) tea.Cmd {
 	return func() tea.Msg { return fixStartedMsg{s.ID, nums, app.FixFindings(s, nums, fs)} }
 }
 
-// send has app.SendSession send what is decided and ready, in the
-// background: comments to the pending review, fixes to the Deliver pane.
+// send has app.SendSession send what is decided and ready: comments to
+// the pending review, fixes to the Deliver pane. It runs in Update, like
+// any Edit's apply, so nothing changes the session's review meanwhile.
 func (m *Model) send(s app.AgentSession, rv app.SessionReview) tea.Cmd {
 	fixes := m.ag.fixes[s.ID]
 	if c, f := rv.Ready(fixes); len(c) == 0 && len(f) == 0 {
 		m.note = "Nothing to send yet: mark Findings c to comment, or f then F to fix"
 		return nil
 	}
-	r, wt := m.repo, m.wt
-	m.setBusy(s.ID, "sending")
-	return func() tea.Msg {
-		rv, sent, err := app.SendSession(r, wt, rv, fixes)
-		return sentMsg{rv, sent, err}
+	rv, sent, err := app.SendSession(m.repo, m.wt, rv, fixes)
+	m.ag.reviews[s.ID] = rv
+	var notes []string
+	if ds := sent.Comments; len(ds) > 0 || sent.Summary != "" {
+		m.rv.draft.Add(ds, sent.Summary)
+		m.saveDraft()
+		notes = append(notes, fmt.Sprintf("%d Draft %s added to your pending review · P reads them before you submit", len(ds), plural(len(ds), "Comment")))
 	}
+	if fs := sent.Fixes; len(fs) > 0 {
+		for _, f := range fs {
+			e := &edit{n: len(m.ed.list) + 1, instr: f.Fix.Subject, summary: f.Finding.Text, step: accepted, diff: f.Fix.Patch,
+				sc: agent.Scope{Kind: agent.PRScope, Label: "fix from Agent Session " + s.ID}}
+			m.ed.list = append(m.ed.list, e)
+			m.choose(e)
+			if m.pr.CannotPush() == "" {
+				e.via = byCommit
+			}
+		}
+		clear(m.fileLines)
+		m.ov = noOverlay
+		m.openDeliver()
+		notes = append(notes, fmt.Sprintf("%d %s ready to deliver · tab picks Commit or Suggestion · enter sends", len(fs), plural(len(fs), "fix")))
+	}
+	if err != nil {
+		notes = append(notes, "Sending: "+err.Error())
+	}
+	m.note = strings.Join(notes, " · ")
+	return nil
 }
 
 // findingState is where Finding i stands, in words, and whether it is done.

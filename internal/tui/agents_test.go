@@ -211,6 +211,8 @@ func TestFindingsMarkedCommentBecomeDraftComments(t *testing.T) {
 	expect(t, s.Frame(), []string{"2 DECIDE ✓", "NEXT S sends 2"}, nil)
 	s.Keys("S")
 	expect(t, s.Frame(), []string{"1 Draft Comment added to your pending review", "✓ comment sent to your review"}, nil)
+	s.Keys("S") // sent once: a second S adds nothing
+	expect(t, s.Frame(), []string{"Nothing to send yet"}, nil)
 	s.Keys("esc", "esc", "P")
 	expect(t, s.Frame(), []string{"widget/size.go:8", "Name it. Please.", "Overall the change is small.", "widget/size.go:1: Package doc is missing."}, []string{"Pending review · 2"})
 }

@@ -207,7 +207,7 @@ func SaveReview(r *repo.Repo, rv SessionReview) error {
 	if err != nil {
 		return err
 	}
-	h := slices.DeleteFunc(ReviewHistory(r, rv.PR), func(o agent.Outcome) bool { return o.Insight == findingsLabel+rv.ID })
+	h := slices.DeleteFunc(ReviewHistory(r, rv.PR), func(o agent.Outcome) bool { id, _ := SessionOfFinding(o.Finding); return id == rv.ID })
 	for i, f := range rv.Findings {
 		did := ""
 		switch d := rv.Decisions[i]; {
