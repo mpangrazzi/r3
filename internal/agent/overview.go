@@ -92,7 +92,7 @@ func OverviewJob(r *analysis.Review, c Context, goal, themes string) (j Job, omi
 	goal = cmp.Or(strings.TrimSpace(goal), DefaultGoalPrompt)
 	themes = cmp.Or(strings.TrimSpace(themes), DefaultThemesPrompt)
 	var b strings.Builder
-	fmt.Fprintf(&b, "%sYour job is the PR's overview:\n- goal: %s\n%s\n%s", overviewHead, goal, themes, overviewTail)
+	fmt.Fprintf(&b, "%sYour job is the PR's overview:\n- goal: %s\n%s\n%s%s", overviewHead, goal, themes, HighlightRules, overviewTail)
 	title, body := c.Title, c.Body
 	if len(body) > maxBody {
 		body = truncateRunes(body, maxBody) + "\n[description cut]"

@@ -422,7 +422,7 @@ func (m *Model) findingEdit() tea.Cmd {
 			es.Changes = append(es.Changes, c)
 		}
 	}
-	m.ed.sc, m.ed.from, m.ed.in = es, nil, input{on: true, text: f.Text}
+	m.ed.sc, m.ed.from, m.ed.in = es, nil, input{on: true, text: plainMarkup(f.Text)}
 	return nil
 }
 
@@ -443,7 +443,7 @@ func (m *Model) findingComment() tea.Cmd {
 		return nil
 	}
 	t, _ := m.targetFor(at, at)
-	m.rv.target, m.rv.edit, m.rv.in, m.rv.phase, m.rv.err = t, -1, input{on: true, text: f.Text}, composing, nil
+	m.rv.target, m.rv.edit, m.rv.in, m.rv.phase, m.rv.err = t, -1, input{on: true, text: plainMarkup(f.Text)}, composing, nil
 	return nil
 }
 

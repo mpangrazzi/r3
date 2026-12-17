@@ -797,13 +797,13 @@ func (m *Model) themeOverview(t analysis.Theme, w int) []string {
 	var out []string
 	out = append(out, fillSurface(rail+" "+cyanBoldSty.Render("CODE AREA")+"  "+bold.Render(t.Title), p.cardBG, w))
 	summary := app.ThemeSummary(m.review, m.nav.theme)
-	for l := range strings.SplitSeq(ansi.Wrap(summary, textW, ""), "\n") {
-		out = append(out, fillSurface(rail+"  "+bold.Render(l), p.cardBG, w))
+	for l := range strings.SplitSeq(lipgloss.Wrap(rich(summary, bold), textW, ""), "\n") {
+		out = append(out, fillSurface(rail+"  "+l, p.cardBG, w))
 	}
 	if t.Why != "" {
 		out = append(out, fillSurface(rail, p.cardBG, w))
-		for l := range strings.SplitSeq(ansi.Wrap("⚑ "+t.Why, textW, ""), "\n") {
-			out = append(out, fillSurface(rail+"  "+warn.Render(l), p.cardBG, w))
+		for l := range strings.SplitSeq(lipgloss.Wrap(rich("⚑ "+t.Why, warn), textW, ""), "\n") {
+			out = append(out, fillSurface(rail+"  "+l, p.cardBG, w))
 		}
 	}
 	inLinks, outLinks := app.RelatedThemeLinks(m.review, m.nav.theme)
@@ -829,8 +829,8 @@ func (m *Model) themeOverview(t analysis.Theme, w int) []string {
 		out = append(out, bold.Render(c.Symbol)+"  "+stat+riskMark(c.Risk != "", "")+overBadge(c, w)+m.reviewedTag(c.ID),
 			"    "+dim.Render(c.File+" · "+c.Kind))
 		if c.Role != "" {
-			for wl := range strings.SplitSeq(ansi.Wrap(c.Role, max(16, w-4), ""), "\n") {
-				out = append(out, "    "+dim.Render(wl))
+			for wl := range strings.SplitSeq(lipgloss.Wrap(rich(c.Role, dim), max(16, w-4), ""), "\n") {
+				out = append(out, "    "+wl)
 			}
 		}
 	}
@@ -848,8 +848,8 @@ func (m *Model) codeHeader(c *analysis.Change, w int) []string {
 		out = append(out, title)
 	}
 	if c.Role != "" {
-		for wl := range strings.SplitSeq(ansi.Wrap(c.Role, max(16, w), ""), "\n") {
-			out = append(out, dim.Render(wl))
+		for wl := range strings.SplitSeq(lipgloss.Wrap(rich(c.Role, dim), max(16, w), ""), "\n") {
+			out = append(out, wl)
 		}
 	}
 	if rel := m.relatedStrip(c, w); rel != "" {

@@ -492,7 +492,7 @@ func purposeHeroLines(goal, badge, loading, url string, w int, expanded bool) []
 		prefixW := ansi.StringWidth(prefix)
 		rightW := ansi.StringWidth(rightStr)
 		textW := max(12, w-prefixW-rightW-marginR)
-		wrapped := strings.Split(ansi.Wrap(goal, textW, ""), "\n")
+		wrapped := strings.Split(lipgloss.Wrap(rich(goal, bold), textW, ""), "\n")
 		if len(wrapped) > 2 {
 			wrapped = wrapped[:2]
 			wrapped[1] = ansi.Truncate(wrapped[1], max(1, textW-1), "") + "…"
@@ -502,9 +502,9 @@ func purposeHeroLines(goal, badge, loading, url string, w int, expanded bool) []
 			var line string
 			if i == 0 {
 				gap := max(0, w-prefixW-ansi.StringWidth(l)-rightW-marginR)
-				line = prefix + bold.Render(l) + strings.Repeat(" ", gap) + rightStr
+				line = prefix + l + strings.Repeat(" ", gap) + rightStr
 			} else {
-				line = leftPad + rail + strings.Repeat(" ", max(1, prefixW-marginL-1)) + bold.Render(l)
+				line = leftPad + rail + strings.Repeat(" ", max(1, prefixW-marginL-1)) + l
 			}
 			out[i] = fillSurface(ansi.Truncate(line, w, "…"), p.cardBG, w)
 		}
@@ -528,7 +528,7 @@ func purposeHeroLines(goal, badge, loading, url string, w int, expanded bool) []
 
 	// Cap line width at 96 cells on wide screens so the eye scans comfortably.
 	textW := min(96, max(16, w-marginL-marginR-6))
-	wrapped := strings.Split(ansi.Wrap(goal, textW, ""), "\n")
+	wrapped := strings.Split(lipgloss.Wrap(rich(goal, bold), textW, ""), "\n")
 	if len(wrapped) > 4 {
 		wrapped = wrapped[:4]
 		wrapped[3] = ansi.Truncate(wrapped[3], max(1, textW-1), "") + "…"
@@ -537,7 +537,7 @@ func purposeHeroLines(goal, badge, loading, url string, w int, expanded bool) []
 	out := make([]string, 0, 3+len(wrapped))
 	out = append(out, blank, headerRow)
 	for _, l := range wrapped {
-		out = append(out, fillSurface(ansi.Truncate(leftPad+rail+"   "+bold.Render(l), w, "…"), p.cardBG, w))
+		out = append(out, fillSurface(ansi.Truncate(leftPad+rail+"   "+l, w, "…"), p.cardBG, w))
 	}
 	out = append(out, blank)
 	return out

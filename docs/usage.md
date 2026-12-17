@@ -12,6 +12,8 @@ GitHub lists a pull request's files in alphabetical order. In a 300-file PR, the
 
 You can start reading the diff while the model works. Initially, r3 shows the PR title and description and groups Changes by directory or file type. With `--no-llm`, you keep this view. Otherwise, the model writes the Goal and groups Changes by purpose. r3 caches the result for that commit range, model, effort, and prompt.
 
+In the Goal, Code Areas, Change roles and Findings, the model highlights a few words: **bold** for the key term, green for what is safe or verified, yellow for what needs a careful look, red for a bug, a breaking change or a security problem. A Finding turned into a Draft Comment or an Edit keeps the bold, which GitHub renders, and loses the colours.
+
 From any selection you can:
 
 - Run an **Insight**: Explain, Impact, Risks, Perf, Style, Tests, Bench, or Ask.

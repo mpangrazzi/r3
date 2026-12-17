@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/agent"
@@ -509,7 +510,7 @@ func (m *Model) drawerView(y int) string {
 			where += fmt.Sprintf(":%d", f.Line)
 		}
 		prefix := accent.Render(f.Insight) + " " + dim.Render(where) + " "
-		wrapped := strings.Split(ansi.Wrap(prefix+f.Text, max(1, iw-2), ""), "\n")
+		wrapped := strings.Split(lipgloss.Wrap(prefix+rich(f.Text, lipgloss.NewStyle()), max(1, iw-2), ""), "\n")
 		lines = append(lines, cursor(i == sel, wrapped[0]))
 		for _, line := range wrapped[1:] {
 			lines = append(lines, "  "+line)
