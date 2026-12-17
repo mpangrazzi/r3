@@ -403,13 +403,7 @@ func (m *Model) findingEdit() tea.Cmd {
 	if !ok {
 		return nil
 	}
-	if id, ok := app.SessionOfFinding(f); ok {
-		for i, g := range m.ag.reviews[id].Findings {
-			if g.File == f.File && g.Line == f.Line && g.Text == f.Text {
-				m.edit(id, func(rv *app.SessionReview) { rv.Decisions[i] = "fix" })
-			}
-		}
-		m.note = "Marked fix · A then enter on session " + id + " to have it fixed"
+	if m.markSessionFinding(f, "fix", "have it fixed") {
 		return nil
 	}
 	if s := m.editOff(); s != "" {
@@ -426,11 +420,31 @@ func (m *Model) findingEdit() tea.Cmd {
 	return nil
 }
 
+// markSessionFinding records decision d on f when an Agent Session found it,
+// so the session page sends it once, and reports whether it did.
+func (m *Model) markSessionFinding(f agent.Finding, d, then string) bool {
+	id, ok := app.SessionOfFinding(f)
+	if !ok {
+		return false
+	}
+	for i, g := range m.ag.reviews[id].Findings {
+		if g.File == f.File && g.Line == f.Line && g.Text == f.Text {
+			if m.ag.reviews[id].Sent[i] {
+				m.note = "Already sent: change it in P or the Deliver pane"
+				return true
+			}
+			m.edit(id, func(rv *app.SessionReview) { rv.Decisions[i] = d })
+		}
+	}
+	m.note = "Marked " + d + " · A then enter on session " + id + " to " + then
+	return true
+}
+
 // findingComment opens a Draft Comment on the Finding's line, its text
 // prefilled. GitHub only takes comments on lines of the diff.
 func (m *Model) findingComment() tea.Cmd {
 	sc, f, ok := m.selectedFinding()
-	if !ok {
+	if !ok || m.markSessionFinding(f, "comment", "send it") {
 		return nil
 	}
 	m.jumpFinding(sc, f)

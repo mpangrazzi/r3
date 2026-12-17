@@ -48,7 +48,7 @@ r3 https://github.com/owner/repo/pull/1234
 r3 a1b2c3d         # review a local commit or a commit range, read-only
 ```
 
-In the inbox, `tab` switches to local commits and `ctrl+a` opens the Agent Sessions of the selected PR. Bot PRs carry a `[bot]` tag. The `+N -M` size goes from dim through amber to bold red as the PR grows, so big PRs stand out.
+In the inbox, `tab` switches to local commits and `ctrl+a` opens every PR's Agent Sessions. Bot PRs carry a `[bot]` tag. The `+N -M` size goes from dim through amber to bold red as the PR grows, so big PRs stand out.
 
 ![The deepset-ai/haystack inbox filtered by “bar” with PR #14160 selected](images/inbox.png)
 

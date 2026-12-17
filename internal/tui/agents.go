@@ -661,7 +661,7 @@ func progressText(s app.AgentSession, live bool) string {
 	return strings.Join(parts, " · ")
 }
 
-// progressBar draws done of total as a short bar.
+// taskBar draws done of total as a short bar.
 func taskBar(done, total int) string {
 	const n = 8
 	f := done * n / max(1, total)

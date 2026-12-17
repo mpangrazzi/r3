@@ -20,7 +20,19 @@ func TestRichMarkup(t *testing.T) {
 	if got, want := plainMarkup(in), "Adds **cache** to Load; nil map on **kwargs and retries"; got != want {
 		t.Errorf("plainMarkup = %q, want %q", got, want)
 	}
-	if s := "a <risk>dangling"; ansi.Strip(rich(s, lipgloss.NewStyle())) != s || plainMarkup(s) != s {
-		t.Error("unclosed tag must stay as text")
+	for _, s := range []string{
+		"a <risk>dangling",                // unclosed tag
+		"<good>mismatched</risk>",         // tags must pair
+		"f(**kwargs) calls g(**opts) too", // code, not bold
+	} {
+		if got := ansi.Strip(rich(s, lipgloss.NewStyle())); got != s {
+			t.Errorf("rich(%q) = %q, want it unchanged", s, got)
+		}
+		if got := plainMarkup(s); got != s {
+			t.Errorf("plainMarkup(%q) = %q, want it unchanged", s, got)
+		}
+	}
+	if got := ansi.Strip(rich("see (**note**) and <warn>**x**</warn>", lipgloss.NewStyle())); got != "see (note) and x" {
+		t.Errorf("nested and parenthesised bold = %q", got)
 	}
 }

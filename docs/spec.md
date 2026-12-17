@@ -126,6 +126,10 @@ The deterministic structure appears at once. The LLM-written Goal and Code Areas
 78. As a Reviewer, I want removing a session to take two `x`, the first saying what goes (its unpushed fixes included), and the second to delete it everywhere: off `claude agents`, its worktree, its Claude Code conversation and task list, and r3's cache of its Findings, so that I never lose an agent's work by accident and a removed session leaves nothing behind.
 79. As a Reviewer, I want a review to only report, to mark each Finding comment, fix or skip, `F` to send the ones marked fix back to their session (test-first for bugs, one commit per Finding), and `S` to send comments to my pending Review and fixes to the Deliver pane, to push as a Commit or add as Suggestions, so that I choose what gets fixed and review every fix before it reaches the PR.
 
+### Highlights
+
+80. As a Reviewer, I want the model to highlight a few words in the Goal, Code Areas, Change roles and Findings (bold for the key term, green for safe, yellow for needs a look, red for a bug, breaking change or security problem), so that I can scan its text; a Finding I turn into a Draft Comment or an Edit keeps the bold and loses the colours.
+
 ## Implementation Decisions
 
 ### Architecture

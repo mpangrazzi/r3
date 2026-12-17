@@ -211,6 +211,17 @@ func TestFindingsMarkedCommentBecomeDraftComments(t *testing.T) {
 	expect(t, s.Frame(), []string{"widget/size.go:8", "Name it. Please.", "Overall the change is small.", "widget/size.go:1: Package doc is missing."}, []string{"Pending review · 2"})
 }
 
+// C on a session's Finding in the Insight drawer marks it comment, so the
+// session page sends it once instead of it also becoming a Draft Comment here.
+func TestCommentingASessionFindingFromTheDrawerMarksIt(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s, _ := sessionFindings(t, h)
+	s.Keys("enter", "enter", "C")
+	expect(t, s.Frame(), []string{"Marked comment · A then enter on session abc12345 to send it"}, []string{"Pending review · 1"})
+	s.Keys("A", "enter")
+	expect(t, s.Frame(), []string{"2 DECIDE 1/2"}, nil)
+}
+
 func TestFindingsMarkedFixGoBackToTheSessionThenToDeliver(t *testing.T) {
 	h := apptest.New(t, widgets)
 	s, dir := sessionFindings(t, h)
