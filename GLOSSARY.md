@@ -50,7 +50,7 @@ _Avoid_: Code style (ambiguous with syntax highlighting), lint error
 
 **Edit**:
 An agent-assisted change to the PR's code, made locally first and then delivered as a Suggestion or a Commit.
-_Avoid_: Fix, patch
+_Avoid_: Patch, and Fix for an Edit the Reviewer asked for directly
 
 **Suggestion**:
 An Edit delivered as a GitHub suggestion comment, for the PR author to accept.
@@ -72,6 +72,18 @@ _Avoid_: Job, task, run (those are r3's own one-shot agent calls)
 **Comment Style**:
 The Reviewer's instructions for how an Agent Session's Findings are worded, ready to be Draft Comments; by default plain and human, with no severity labels.
 _Avoid_: Tone, voice, template
+
+**Decision**:
+What the Reviewer makes of one Agent Session Finding: comment, fix or skip. A Finding has one Decision at a time.
+_Avoid_: Verdict (that is the Review's), status, triage
+
+**Fix**:
+The commit an Agent Session makes for one Finding the Reviewer decided to fix; sent on, it becomes an Edit.
+_Avoid_: Patch, correction
+
+**Review History**:
+What the Reviewer did with the Findings of a PR's earlier Agent Sessions: each commented on, fixed or skipped. A later Agent Session on the PR starts from it, and it outlives the sessions it came from.
+_Avoid_: Log, memory, past findings
 
 **Fix Instructions**:
 The Reviewer's instructions for how an Agent Session fixes the Findings they pick: by default test-first for bugs, a prototype when the fix is unclear, one commit per fix.

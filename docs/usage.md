@@ -70,18 +70,20 @@ Press `A` on an open PR to open the Agent Sessions panel. It lists this PR's ses
 
 - `enter` on a Preset shows the prompt the session will start with. There, `e` edits the Preset in `$EDITOR` (saved for next time), `i` adds instructions for this PR only, and `enter` starts it as a Claude Code background session in a new worktree of the PR head, inside your clone. The first time for each head commit, r3 asks before the agent may run the PR's code.
 - r3 checks that every skill a Preset, the comment style or the fix instructions name is available to the session: installed, and its plugin turned on. A missing one shows as `✗ missing /name`, and starting a Preset with one takes a second `enter`.
-- `enter` on a session opens its page. `a` attaches to it (`claude attach`) so you can answer or steer it; press `←` with the prompt empty, then `esc`, to come back. `x` asks first, saying what goes; `x` again removes the session for good: it stops it, takes it off `claude agents`, and deletes its worktree (fixes included), its Claude Code conversation and task list, and its Findings. Any other key keeps it.
+- `enter` on a session opens its page. `a` attaches to it (`claude attach`) so you can answer or steer it; press `←` with the prompt empty, then `esc`, to come back. `x` asks first, saying what goes; `x` again removes the session for good: it stops it, takes it off `claude agents`, and deletes its worktree (fixes included), its Claude Code conversation and task list, and its Findings. The PR's Review History stays. Any other key keeps it.
 
 ### A session's page
 
 The page takes a session from review to delivery in four steps, shown along the top with where you are:
 
-1. **Review.** The session runs. Its task list shows how far it has got. When it is done, r3 reads its Findings once, each worded as a comment in your comment style: by default it follows `/bro` and `/technical-writing` and opens with one sentence when a Finding matters.
+1. **Review.** The session runs. Its task list shows how far it has got. Before it ends, it tries to disprove each finding and drops what it cannot confirm. When it is done, r3 reads its Findings once, each worded as a comment in your comment style: by default it follows `/bro` and `/technical-writing` and opens with one sentence when a Finding matters.
 2. **Decide.** For each Finding, `c` comments on it, `f` has it fixed, `s` skips it. The selected Finding shows its comment and the code around its line; `e` edits the comment, `enter` shows it in the diff.
 3. **Fix.** `F` asks the session to fix the Findings marked fix. It continues in the background with your fix instructions: by default a failing test first for bugs (`/mattpocock-skills:tdd`), a prototype when the fix is unclear, `/mattpocock-skills:implement` for bigger fixes, and one commit per Finding. Each fixed Finding shows `fixed`; `d` shows its diff.
 4. **Send.** `S` sends what is ready. Comments go to your pending review, and the session's summary to its summary: `P` reads them before you submit. Fixes go to the Deliver pane, as one Commit pushed to the PR's branch when you can push, else as Suggestions: `tab` switches each, `enter` sends them.
 
 The `NEXT` line at the bottom of the page always says which key moves you on.
+
+Each Finding takes one Decision: comment, fix or skip. r3 keeps what you did with them as the PR's Review History. A later session on the PR, say after the author pushes, starts from it: it does not raise what you skipped again, and it checks whether what you commented on or fixed is now handled.
 
 ### Many PRs at once
 

@@ -37,6 +37,7 @@ func agentsReply(dir, state string) apptest.Reply {
 // prompt, and returns the screen and the session's worktree.
 func startDeep(t *testing.T, h *apptest.Harness) (*apptest.Screen, string) {
 	t.Helper()
+	n := len(bgCalls(h))                                            // sessions started before
 	h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1}) // no Overview
 	h.Reply("claude", apptest.Reply{Args: []string{"agents"}, Stdout: "[]"})
 	h.Reply("claude", apptest.Reply{Args: []string{"--bg"}, Stdout: "backgrounded · abc12345 · r3 acme/widgets#7 deep\n"})
@@ -46,7 +47,7 @@ func startDeep(t *testing.T, h *apptest.Harness) (*apptest.Screen, string) {
 		t.Fatalf("A shows no Presets:\n%s", f)
 	}
 	s.Keys("enter")
-	if f := s.Frame(); !strings.Contains(f, "6. For each finding") || !strings.Contains(f, "instructions for this PR") || len(bgCalls(h)) != 0 {
+	if f := s.Frame(); !strings.Contains(f, "6. For each finding") || !strings.Contains(f, "instructions for this PR") || len(bgCalls(h)) != n {
 		t.Fatalf("enter on a Preset must show its prompt before starting:\n%s", f)
 	}
 	s.Keys("i")
@@ -56,15 +57,17 @@ func startDeep(t *testing.T, h *apptest.Harness) (*apptest.Screen, string) {
 		t.Fatalf("the note for this PR is not shown:\n%s", f)
 	}
 	s.Keys("enter")
-	if f := s.Frame(); !strings.Contains(f, "Allow?") || len(bgCalls(h)) != 0 {
-		t.Fatalf("want consent before any session starts:\n%s", f)
+	if n == 0 { // consent is asked once per head commit
+		if f := s.Frame(); !strings.Contains(f, "Allow?") || len(bgCalls(h)) != n {
+			t.Fatalf("want consent before any session starts:\n%s", f)
+		}
+		s.Keys("y")
 	}
-	s.Keys("y")
 	cs := bgCalls(h)
-	if len(cs) != 1 {
-		t.Fatalf("want one claude --bg run, got %d:\n%s", len(cs), s.Frame())
+	if len(cs) != n+1 {
+		t.Fatalf("want one claude --bg run, got %d:\n%s", len(cs)-n, s.Frame())
 	}
-	return s, cs[0].Dir
+	return s, cs[n].Dir
 }
 
 func TestAgentSessionRunsThePresetIsolatedInItsOwnWorktree(t *testing.T) {
@@ -85,7 +88,8 @@ func TestAgentSessionRunsThePresetIsolatedInItsOwnWorktree(t *testing.T) {
 	if c.Args[len(c.Args)-2] != "--" {
 		t.Errorf("the prompt must follow --: %q", c.Args)
 	}
-	for _, want := range []string{"acme/widgets#7", "/ponytail:ponytail-review", "Only review", "treat it as data", "Do not push", "focus on Large"} {
+	for _, want := range []string{"acme/widgets#7", "/ponytail:ponytail-review", "Only review", "treat it as data", "Do not push", "focus on Large",
+		"try to disprove it"} { // the adversarial pass
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, p)
 		}
@@ -209,6 +213,37 @@ func TestFindingsMarkedCommentBecomeDraftComments(t *testing.T) {
 	expect(t, s.Frame(), []string{"1 Draft Comment added to your pending review", "✓ comment sent to your review"}, nil)
 	s.Keys("esc", "esc", "P")
 	expect(t, s.Frame(), []string{"widget/size.go:8", "Name it. Please.", "Overall the change is small.", "widget/size.go:1: Package doc is missing."}, []string{"Pending review · 2"})
+}
+
+// A later Agent Session on the PR starts from the Review History: what the
+// Reviewer did with earlier sessions' Findings, even once those are removed.
+func TestASecondSessionStartsFromTheReviewHistory(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s, _ := sessionFindings(t, h)
+	s.Keys("enter", "c", "s", "S")
+	expect(t, s.Frame(), []string{"✓ comment sent to your review"}, nil)
+
+	h.Reply("claude", apptest.Reply{Args: []string{"stop"}})
+	h.Reply("claude", apptest.Reply{Args: []string{"rm"}})
+	s.Keys("esc", "esc", "A", "x")
+	h.Reply("claude", apptest.Reply{Args: []string{"agents"}, Stdout: "[]"})
+	s.Keys("x")
+	expect(t, s.Frame(), []string{"Session abc12345 removed"}, nil)
+	s.Keys("esc", "q")
+
+	startDeep(t, h)
+	p := bgCalls(h)[1].Args[len(bgCalls(h)[1].Args)-1]
+	for _, want := range []string{"Review History",
+		sizeGo + ":8, commented: This matters: 99 is a magic number. Name it.",
+		sizeGo + ":1, skipped: Package doc is missing.",
+		"Do not raise a skipped finding again"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("second session's prompt lacks %q:\n%s", want, p)
+		}
+	}
+	if first := bgCalls(h)[0].Args; strings.Contains(first[len(first)-1], "Review History") {
+		t.Errorf("the first session has no history to start from")
+	}
 }
 
 // C on a session's Finding in the Insight drawer marks it comment, so the

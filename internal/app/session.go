@@ -122,7 +122,7 @@ func StartAgentSession(r *repo.Repo, pr github.PR, wt repo.Worktree, preset, not
 		return AgentSession{}, err
 	}
 	name := fmt.Sprintf("r3 %s/%s#%d %s · %s", r.Owner, r.Name, pr.Number, preset, pr.Title)
-	id, err := agent.StartSession(dir, name, agent.SessionPrompt(r.Owner+"/"+r.Name, pr.Number, pr.Title, wt.Head, wt.Base, text))
+	id, err := agent.StartSession(dir, name, agent.SessionPrompt(r.Owner+"/"+r.Name, pr.Number, pr.Title, wt.Head, wt.Base, text, ReviewHistory(r, pr.Number)))
 	if err != nil {
 		r.RemoveScratch(dir)
 		return AgentSession{}, err
@@ -193,13 +193,50 @@ type SessionReview struct {
 	SummarySent bool           `json:"summarySent,omitempty"`
 }
 
-// SaveReview stores rv, the Reviewer's decisions included.
+// SaveReview stores rv, the Reviewer's Decisions included, and brings the
+// PR's Review History up to date with what was done with its Findings.
 func SaveReview(r *repo.Repo, rv SessionReview) error {
 	path, err := reviewPath(r, rv.PR, rv.ID)
 	if err != nil {
 		return err
 	}
-	return store.WriteJSON(path, rv)
+	if err := store.WriteJSON(path, rv); err != nil {
+		return err
+	}
+	hpath, err := historyPath(r, rv.PR)
+	if err != nil {
+		return err
+	}
+	h := slices.DeleteFunc(ReviewHistory(r, rv.PR), func(o agent.Outcome) bool { return o.Insight == findingsLabel+rv.ID })
+	for i, f := range rv.Findings {
+		did := ""
+		switch d := rv.Decisions[i]; {
+		case d == "skip":
+			did = "skipped"
+		case rv.Sent[i] && d == "fix":
+			did = "fixed"
+		case rv.Sent[i]:
+			did = "commented"
+		default:
+			continue
+		}
+		h = append(h, agent.Outcome{Finding: f, Did: did})
+	}
+	return store.WriteJSON(hpath, h)
+}
+
+// ReviewHistory is PR n's Review History, oldest session first. It is kept
+// in the State root, so removing a session leaves it.
+func ReviewHistory(r *repo.Repo, n int) []agent.Outcome {
+	var h []agent.Outcome
+	if path, err := historyPath(r, n); err == nil {
+		store.ReadJSON(path, &h)
+	}
+	return h
+}
+
+func historyPath(r *repo.Repo, n int) (string, error) {
+	return store.State("history", r.Owner, r.Name, strconv.Itoa(n)+".json")
 }
 
 var fixSubject = regexp.MustCompile(`^Fix (\d+): `)
@@ -282,6 +319,94 @@ func diffLines(r *repo.Repo, wt repo.Worktree) (map[string]map[int]bool, error) 
 		return nil, err
 	}
 	return analysis.RightLines(diff)
+}
+
+// Ready are rv's Findings decided and not sent yet, by index: those to
+// comment on, and those to fix whose Fix is among fixes.
+func (rv SessionReview) Ready(fixes []repo.Fix) (comment, fix []int) {
+	for i := range rv.Findings {
+		switch {
+		case rv.Sent[i]:
+		case rv.Decisions[i] == "comment":
+			comment = append(comment, i)
+		case rv.Decisions[i] == "fix":
+			if _, ok := FixFor(fixes, i+1); ok {
+				fix = append(fix, i)
+			}
+		}
+	}
+	return comment, fix
+}
+
+// ToFix are the Findings decided fix that the session has not been asked
+// to fix yet, by index.
+func (rv SessionReview) ToFix() []int {
+	var out []int
+	for i := range rv.Findings {
+		if rv.Decisions[i] == "fix" && !rv.Asked[i] && !rv.Sent[i] {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// Sent is what SendSession sent on: Draft Comments and the text for the
+// Review's summary, and the Fixes it applied to the PR worktree.
+type Sent struct {
+	Comments []DraftComment
+	Summary  string
+	Fixes    []SentFix
+}
+
+// SentFix is one Fix applied to the PR worktree, with the Finding it fixes.
+type SentFix struct {
+	Finding agent.Finding
+	Fix     repo.Fix
+}
+
+// SendSession sends what rv has decided and Ready: the Findings to comment
+// on become Draft Comments, with rv's summary the first time, and each Fix
+// among fixes is applied to wt, the PR worktree, in order. It stops at the
+// first Fix that does not apply, with an error; what was sent before stays
+// sent. It returns rv with what was sent marked, saved, and the Review
+// History brought up to date.
+func SendSession(r *repo.Repo, wt repo.Worktree, rv SessionReview, fixes []repo.Fix) (SessionReview, Sent, error) {
+	comment, fix := rv.Ready(fixes)
+	rv.Sent = maps.Clone(rv.Sent) // rv's maps are the caller's too
+	if rv.Sent == nil {
+		rv.Sent = map[int]bool{}
+	}
+	var sent Sent
+	if len(comment) > 0 {
+		fs := make([]agent.Finding, len(comment))
+		for k, i := range comment {
+			fs[k] = rv.Findings[i]
+		}
+		summary := ""
+		if !rv.SummarySent {
+			summary = rv.Summary
+		}
+		ds, sum, err := DraftComments(r, wt, fs, summary)
+		if err != nil {
+			return rv, sent, fmt.Errorf("drafting comments: %w", err)
+		}
+		sent.Comments, sent.Summary = ds, sum
+		for _, i := range comment {
+			rv.Sent[i] = true
+		}
+		rv.SummarySent = rv.SummarySent || sum != ""
+	}
+	var err error
+	for _, i := range fix {
+		fx, _ := FixFor(fixes, i+1)
+		if err = r.Apply(wt, fx.Patch); err != nil {
+			err = fmt.Errorf("the Fix for Finding %d does not apply to the PR as it is now: %w", i+1, err)
+			break
+		}
+		rv.Sent[i] = true
+		sent.Fixes = append(sent.Fixes, SentFix{rv.Findings[i], fx})
+	}
+	return rv, sent, errors.Join(err, SaveReview(r, rv))
 }
 
 // DraftComments turns fs into Draft Comments: each Finding on a line

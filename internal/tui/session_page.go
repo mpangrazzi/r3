@@ -39,12 +39,10 @@ type (
 		nums []int
 		err  error
 	}
-	draftedMsg struct {
-		id      string
-		ds      []app.DraftComment
-		summary string
-		idx     []int // the Findings these comments come from
-		err     error
+	sentMsg struct {
+		rv   app.SessionReview
+		sent app.Sent
+		err  error
 	}
 )
 
@@ -124,21 +122,34 @@ func (m *Model) pageUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		})
 		m.note = fmt.Sprintf("Session %s is fixing %d %s, one commit each · a attaches", msg.id, len(msg.nums), plural(len(msg.nums), "Finding"))
 		return m.loadSessions(), true
-	case draftedMsg:
-		delete(a.busy, msg.id)
-		if msg.err != nil {
-			m.note = "Drafting comments: " + msg.err.Error()
-			return nil, true
+	case sentMsg:
+		delete(a.busy, msg.rv.ID)
+		a.reviews[msg.rv.ID] = msg.rv
+		var notes []string
+		if ds := msg.sent.Comments; len(ds) > 0 || msg.sent.Summary != "" {
+			m.rv.draft.Add(ds, msg.sent.Summary)
+			m.saveDraft()
+			notes = append(notes, fmt.Sprintf("%d Draft %s added to your pending review · P reads them before you submit", len(ds), plural(len(ds), "Comment")))
 		}
-		m.rv.draft.Add(msg.ds, msg.summary)
-		m.saveDraft()
-		m.edit(msg.id, func(rv *app.SessionReview) {
-			for _, i := range msg.idx {
-				rv.Sent[i] = true
+		if fs := msg.sent.Fixes; len(fs) > 0 {
+			for _, f := range fs {
+				e := &edit{n: len(m.ed.list) + 1, instr: f.Fix.Subject, summary: f.Finding.Text, step: accepted, diff: f.Fix.Patch,
+					sc: agent.Scope{Kind: agent.PRScope, Label: "fix from Agent Session " + msg.rv.ID}}
+				m.ed.list = append(m.ed.list, e)
+				m.choose(e)
+				if m.pr.CannotPush() == "" {
+					e.via = byCommit
+				}
 			}
-			rv.SummarySent = rv.SummarySent || msg.summary != ""
-		})
-		m.note = fmt.Sprintf("%d Draft %s added to your pending review · P reads them before you submit", len(msg.ds), plural(len(msg.ds), "Comment"))
+			clear(m.fileLines)
+			m.ov = noOverlay
+			m.openDeliver()
+			notes = append(notes, fmt.Sprintf("%d %s ready to deliver · tab picks Commit or Suggestion · enter sends", len(fs), plural(len(fs), "fix")))
+		}
+		if msg.err != nil {
+			notes = append(notes, "Sending: "+msg.err.Error())
+		}
+		m.note = strings.Join(notes, " · ")
 	default:
 		return nil, false
 	}
@@ -207,6 +218,9 @@ func (m *Model) pageKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "k", "up":
 		p.fsel, p.diff = max(i-1, 0), false
 	case "c", "f", "s":
+		if m.ag.busy[s.ID] != "" {
+			return nil // a send would overwrite the change
+		}
 		if rv.Sent[i] {
 			m.note = "Already sent: change it in P or the Deliver pane"
 			return nil
@@ -260,10 +274,8 @@ func (m *Model) showFinding(f agent.Finding) tea.Cmd {
 func (m *Model) askFixes(s app.AgentSession, rv app.SessionReview) tea.Cmd {
 	var nums []int
 	var fs []agent.Finding
-	for i, f := range rv.Findings {
-		if rv.Decisions[i] == "fix" && !rv.Asked[i] && !rv.Sent[i] {
-			nums, fs = append(nums, i+1), append(fs, f)
-		}
+	for _, i := range rv.ToFix() {
+		nums, fs = append(nums, i+1), append(fs, rv.Findings[i])
 	}
 	switch {
 	case len(fs) == 0:
@@ -279,71 +291,20 @@ func (m *Model) askFixes(s app.AgentSession, rv app.SessionReview) tea.Cmd {
 	return func() tea.Msg { return fixStartedMsg{s.ID, nums, app.FixFindings(s, nums, fs)} }
 }
 
-// send sends what is decided and ready: the Findings marked comment become
-// Draft Comments (with the session's summary), and the fixed ones become
-// accepted Edits in the Deliver pane, as Commits when the Reviewer can push.
+// send has app.SendSession send what is decided and ready, in the
+// background: comments to the pending review, fixes to the Deliver pane.
 func (m *Model) send(s app.AgentSession, rv app.SessionReview) tea.Cmd {
-	var idx []int
-	var cs []agent.Finding
-	var fixed []int
-	for i, f := range rv.Findings {
-		switch {
-		case rv.Sent[i]:
-		case rv.Decisions[i] == "comment":
-			idx, cs = append(idx, i), append(cs, f)
-		case rv.Decisions[i] == "fix":
-			if _, ok := app.FixFor(m.ag.fixes[s.ID], i+1); ok {
-				fixed = append(fixed, i)
-			}
-		}
-	}
-	if len(cs) == 0 && len(fixed) == 0 {
+	fixes := m.ag.fixes[s.ID]
+	if c, f := rv.Ready(fixes); len(c) == 0 && len(f) == 0 {
 		m.note = "Nothing to send yet: mark Findings c to comment, or f then F to fix"
 		return nil
 	}
-	var cmd tea.Cmd
-	if len(cs) > 0 {
-		summary := ""
-		if !rv.SummarySent {
-			summary = rv.Summary
-		}
-		r, wt := m.repo, m.wt
-		m.setBusy(s.ID, "drafting comments")
-		cmd = func() tea.Msg {
-			ds, sum, err := app.DraftComments(r, wt, cs, summary)
-			return draftedMsg{s.ID, ds, sum, idx, err}
-		}
+	r, wt := m.repo, m.wt
+	m.setBusy(s.ID, "sending")
+	return func() tea.Msg {
+		rv, sent, err := app.SendSession(r, wt, rv, fixes)
+		return sentMsg{rv, sent, err}
 	}
-	if len(fixed) > 0 {
-		var sent []int
-		for _, i := range fixed {
-			fx, _ := app.FixFor(m.ag.fixes[s.ID], i+1)
-			if err := m.repo.Apply(m.wt, fx.Patch); err != nil {
-				m.note = fmt.Sprintf("The fix for Finding %d does not apply to the PR as it is now: %v", i+1, err)
-				break
-			}
-			e := &edit{n: len(m.ed.list) + 1, instr: fx.Subject, summary: rv.Findings[i].Text, step: accepted, diff: fx.Patch,
-				sc: agent.Scope{Kind: agent.PRScope, Label: "fix from Agent Session " + s.ID}}
-			m.ed.list = append(m.ed.list, e)
-			m.choose(e)
-			if m.pr.CannotPush() == "" {
-				e.via = byCommit
-			}
-			sent = append(sent, i)
-		}
-		clear(m.fileLines)
-		m.edit(s.ID, func(rv *app.SessionReview) {
-			for _, i := range sent {
-				rv.Sent[i] = true
-			}
-		})
-		if len(sent) > 0 {
-			m.ov = noOverlay
-			m.openDeliver()
-			m.note = fmt.Sprintf("%d %s ready to deliver · tab picks Commit or Suggestion · enter sends", len(sent), plural(len(sent), "fix"))
-		}
-	}
-	return cmd
 }
 
 // findingState is where Finding i stands, in words, and whether it is done.
@@ -376,18 +337,17 @@ func (m *Model) pageLines(s app.AgentSession, w int) []string {
 	lines := []string{" " + bold.Render("Agent Session "+s.ID) + dim.Render(fmt.Sprintf(" · %s · #%d %s", s.Preset, s.PR, m.prTitle(s.PR))), ""}
 
 	// The four steps, and where this session is.
-	var decided, toFix, fixed, ready, sent int
+	var decided, toFix, fixed, sent int
+	c, f := rv.Ready(m.ag.fixes[s.ID])
+	ready := len(c) + len(f)
 	for i := range rv.Findings {
 		d := rv.Decisions[i]
 		if d != "" {
 			decided++
 		}
 		_, isFixed := app.FixFor(m.ag.fixes[s.ID], i+1)
-		switch {
-		case rv.Sent[i]:
+		if rv.Sent[i] {
 			sent++
-		case d == "comment", d == "fix" && isFixed:
-			ready++
 		}
 		if d == "fix" {
 			toFix++
@@ -576,12 +536,7 @@ func pageKeys(read bool, s app.AgentSession) string {
 
 // nextStep says what to do next on the page, with its key.
 func (m *Model) nextStep(s app.AgentSession, rv app.SessionReview, decided, ready int) string {
-	waiting := 0
-	for i := range rv.Findings {
-		if rv.Decisions[i] == "fix" && !rv.Asked[i] && !rv.Sent[i] {
-			waiting++
-		}
-	}
+	waiting := len(rv.ToFix())
 	next := func(key, text string) string {
 		return accent.Render("NEXT ") + bold.Render(key) + " " + text
 	}
