@@ -301,3 +301,19 @@ func TestAFailedMergeAfterTheApprovalDropsTheSentDraft(t *testing.T) {
 		t.Error("the approved Draft Comments are still pending")
 	}
 }
+
+// GitHub takes no approval from the author, so M on your own PR would leave
+// the pending Review behind: it asks for P first.
+func TestMOnYourOwnPRWithDraftCommentsAsksToSubmitThemFirst(t *testing.T) {
+	pr := widgets
+	pr.Mine = true
+	h := apptest.New(t, pr)
+	h.Reply("gh", apptest.Reply{Args: []string{"pr", "merge"}})
+	s := inSizeGo(h)
+	twoDrafts(s)
+	s.Keys("esc", "M", "M")
+	if _, ok := mergeCall(h); ok {
+		t.Fatal("merged with the Draft Comments still pending")
+	}
+	expect(t, s.Frame(), []string{"submit your 2 Draft Comments with P first"}, nil)
+}

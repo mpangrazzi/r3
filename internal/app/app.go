@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -357,6 +358,11 @@ func RunOverview(ctx context.Context, r *analysis.Review, pr github.PR, wt repo.
 		return out, nil
 	}
 	if !run {
+		if prov, _ := agent.SplitProviderModel(model); prov == "claude" {
+			if _, err := exec.LookPath("claude"); err != nil {
+				return out, agent.ErrNoClaude
+			}
+		}
 		return out, ErrNotCached
 	}
 	if err := agent.Run(ctx, job, &out.Result); err != nil {

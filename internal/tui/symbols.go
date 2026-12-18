@@ -15,7 +15,7 @@ type symbolsMsg struct {
 
 // symbolsLoaded swaps the hunk-level Review for the symbol-level one, if the
 // Reviewer is still looking at the Review it was parsed from, keeping the
-// cursor at the same place in the tree, then starts the Overview.
+// cursor at the same place in the tree, then loads a cached Overview.
 func (m *Model) symbolsLoaded(msg symbolsMsg) tea.Cmd {
 	if m.review != msg.hunks || msg.review == nil {
 		return nil

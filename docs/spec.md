@@ -62,7 +62,7 @@ The deterministic structure appears at once. The LLM-written Goal and Code Areas
 
 ### Goal and Code Areas (LLM)
 
-32. As a Reviewer, I want the Goal and Code Areas written only when I press `g` twice, and shown from the cache when a PR opens, so that opening a PR costs nothing and an easy PR never runs a model.
+32. As a Reviewer, I want the Goal and Code Areas shown from the cache when a PR opens, and written only when I ask for them (`g` twice, or new analysis settings in `G`), so that opening a PR costs nothing and an easy PR never runs a model.
 33. As a Reviewer, I want the deterministic view to be usable while the LLM works, and replaced in place when results arrive, so that I never wait.
 34. As a Reviewer, I want Goal and Code Areas cached per head commit, so that reopening a PR is instant and costs nothing.
 35. As a Reviewer, I want a huge PR to still get a Goal and Code Areas (from a compact digest of its Changes), with a note if part of the PR didn't fit, so that large PRs aren't second-class.
@@ -106,7 +106,7 @@ The deterministic structure appears at once. The LLM-written Goal and Code Areas
 64. As a Reviewer, I want to write a Draft Comment on a line or a range with `c`, so that I can comment while reading.
 65. As a Reviewer, I want Draft Comments and Suggestions kept locally until I submit, surviving a crash or restart, so that I never lose review work.
 66. As a Reviewer, I want to submit everything as one Review with a verdict (approve, request changes, comment) and a summary, so that the Author gets a single notification.
-83. As a Reviewer, I want `Y` twice to approve the PR with my pending Review, and `M` twice to approve and merge it (by my default merge method, only at the head I saw; on my own PR, without approving), so that an easy PR takes two keys.
+83. As a Reviewer, I want `Y` twice to approve the PR with my pending Review, and `M` twice to approve and merge it with my default merge method, only at the head I saw, so that an easy PR takes two keys. On my own PR, `M` merges without approving, and asks me to submit any Draft Comments first.
 67. As a Reviewer, I want to see all pending Draft Comments before submitting, so that I can edit or drop any of them.
 
 ### Robustness and operations

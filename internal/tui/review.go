@@ -46,10 +46,10 @@ type reviewState struct {
 
 type submittedMsg struct{ err error }
 
-// actedMsg is the end of Y or M: done says what happened on GitHub, and
+// actedMsg is the end of Y or M: note says what happened on GitHub, and
 // approved that the pending Review went with it.
 type actedMsg struct {
-	done     string
+	note     string
 	approved bool
 	err      error
 }
@@ -220,7 +220,7 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			rv.err = msg.err
 			return nil, true
 		}
-		rv.note = msg.done
+		rv.note = msg.note
 		return m.loadThreads(), true
 	case submittedMsg:
 		if msg.err != nil {
@@ -322,7 +322,7 @@ func (m *Model) approve() tea.Cmd {
 	}
 	owner, name, pr, d := m.repo.Owner, m.repo.Name, m.pr, m.rv.draft
 	return func() tea.Msg {
-		err := app.Approve(owner, name, pr, d)
+		err := github.SubmitReview(owner, name, pr.Number, pr.HeadSHA, "APPROVE", d.Summary, d.ToReview())
 		return actedMsg{fmt.Sprintf("Approved #%d", pr.Number), err == nil, err}
 	}
 }
@@ -336,6 +336,11 @@ func (m *Model) merge() tea.Cmd {
 	}
 	what := fmt.Sprintf("approves and merges #%d%s", m.pr.Number, m.withDrafts())
 	if m.pr.ViewerDidAuthor {
+		// No approval carries the pending Review, so it would stay behind.
+		if n := len(m.rv.draft.Comments); n > 0 {
+			m.note = fmt.Sprintf("submit your %d Draft %s with P first", n, plural(n, "Comment"))
+			return nil
+		}
 		what = fmt.Sprintf("merges #%d", m.pr.Number)
 	}
 	if !m.twice("M", what) {

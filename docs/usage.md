@@ -10,7 +10,7 @@ GitHub lists a pull request's files in alphabetical order. In a 300-file PR, the
 - **Code Areas**: about six groups of Changes that cut across files, sorted by how much attention they need. Noise always comes last: lockfiles, generated or vendored code, pure renames, and whitespace.
 - **Changes**: one per changed function, method, or type, found with tree-sitter. Each Change has a highlighted diff, its review threads, and **Signals**. Signals show complexity, length, nesting, and parameter count before and after, against the limits of the language's standard linter.
 
-Opening a PR runs no model. r3 shows the PR title and description and groups Changes by directory or file type, unless the model already wrote the Goal and Code Areas for that commit range, model, effort, and prompt: then r3 shows them from its cache. Press `g` twice and the model writes the Goal and groups Changes by purpose; you keep reading the diff while it works. With `--no-llm`, `g` does nothing.
+Opening a PR runs no model. r3 shows the PR title and description, and groups Changes by directory or file type. If the model already wrote the Goal and Code Areas for this commit range, model, effort, and prompt, r3 shows them from its cache instead. To have the model write them, press `g` twice. You can keep reading the diff while it works. With `--no-llm`, or without `claude`, the status line says why there is no Goal, and `g` does nothing.
 
 In the Goal, Code Areas, Change roles and Findings, the model highlights a few words: **bold** for the key term, green for what is safe or verified, yellow for what needs a careful look, red for a bug, a breaking change or a security problem. A Finding turned into a Draft Comment or an Edit keeps the bold, which GitHub renders, and loses the colours.
 
@@ -111,7 +111,7 @@ r3 uses vim-like keys. Press `?` to list every key, or `:` to search them. The m
 | `r` `R`, `>` | Reply to or resolve a thread, go to the next open thread |
 | `P` | Pending Review: edit, delete, open in `$EDITOR` (`o`), or submit with a verdict |
 | `Y` twice | Approve the PR on GitHub, with your pending Review's Draft Comments and summary. GitHub does not let you approve your own PR. |
-| `M` twice | Approve, then merge with your default merge method for the repository, only if the PR's head is still the one you see. On your own PR, merge without approving. |
+| `M` twice | Approve, then merge with your default merge method for the repository. r3 merges only if the PR's head is still the one you see. On your own PR, r3 merges without approving, so submit your Draft Comments with `P` first. |
 | `space`, `1`-`8`, `w` | Open the Insight drawer, run an Insight, widen its scope |
 | `[` `]`, `f`, `C` | Step through Findings, turn one into an Edit or a Draft Comment |
 | `e`, `E`, `a`, `X`, `t` | Start an Edit, show the next one, accept, discard, retry |

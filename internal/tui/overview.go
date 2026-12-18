@@ -26,6 +26,8 @@ type llmState struct {
 	// notice stays in the status line once the Overview is in, when the
 	// digest left Changes out.
 	notice string
+	// off is set when no Overview can run (--no-llm, no claude); status says why.
+	off    bool
 	cancel context.CancelFunc
 }
 
@@ -40,8 +42,9 @@ type overviewMsg struct {
 // from the model. Opening a PR does not run it: g twice does.
 func (m *Model) startOverview(run bool) tea.Cmd {
 	m.stopOverview()
+	m.llm.off = false
 	if m.llm.opts.NoLLM {
-		m.llm.status = "Goal and Code Areas off (--no-llm)"
+		m.llm.status, m.llm.off = "Goal and Code Areas off (--no-llm)", true
 		return nil
 	}
 	if m.review == nil || len(m.review.Themes) == 0 {
@@ -60,8 +63,11 @@ func (m *Model) startOverview(run bool) tea.Cmd {
 	}
 }
 
-// writeGoal has the model write the Goal and Code Areas, on g twice.
-func (m *Model) writeGoal() tea.Cmd {
+// writeOverview has the model write the Goal and Code Areas, on g twice.
+func (m *Model) writeOverview() tea.Cmd {
+	if m.llm.off {
+		return nil
+	}
 	if !m.twice("g", "asks "+agent.ProviderLabel(m.modelSpec())+" to write the Goal and Code Areas") {
 		return nil
 	}
@@ -85,7 +91,7 @@ func (m *Model) overviewLoaded(msg overviewMsg) {
 		m.llm.status = "g twice: " + agent.ProviderLabel(m.modelSpec()) + " writes the Goal and Code Areas"
 		return
 	case errors.Is(msg.err, agent.ErrNoClaude):
-		m.llm.status = "Goal and Code Areas off: claude is not installed"
+		m.llm.status, m.llm.off = "Goal and Code Areas off: claude is not installed", true
 		return
 	case msg.err != nil:
 		m.llm.status = "Goal and Code Areas failed: " + msg.err.Error()

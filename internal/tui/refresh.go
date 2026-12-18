@@ -34,7 +34,7 @@ func (m *Model) refreshed(msg refreshedMsg) tea.Cmd {
 		m.note = "Showing the PR as last opened: " + msg.err.Error()
 		return nil
 	}
-	m.pr = msg.pr
+	m.pr, m.armed = msg.pr, "" // a Y or M pressed once was about the PR as painted
 	if msg.wt.Head == m.wt.Head && msg.wt.Base == m.wt.Base {
 		return nil
 	}

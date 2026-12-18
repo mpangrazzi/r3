@@ -186,7 +186,7 @@ func TestOverviewIsCachedByHeadSHA(t *testing.T) {
 
 	s := h.Open("7", 120, 30)
 
-	expect(t, s.Frame(), []string{"GOAL  Let callers pick a widget size", "▾ Size API  2"}, []string{"claude is writing"})
+	expect(t, s.Frame(), []string{"GOAL  Let callers pick a widget size", "▾ Size API  2"}, nil)
 	if n := len(h.Calls("claude")); n != before {
 		t.Errorf("reopening at the same head ran claude %d more times", n-before)
 	}
@@ -196,25 +196,30 @@ func TestDeterministicViewStaysWhenTheOverviewCannotRun(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		setup  func(h *apptest.Harness)
+		keys   []string // what the Reviewer presses before the reason shows
 		reason string
 	}{
-		{"without claude", func(h *apptest.Harness) { h.Remove("claude") }, "Goal and Code Areas off: claude is not installed"},
-		{"with --no-llm", func(h *apptest.Harness) { h.Options.NoLLM = true }, "Goal and Code Areas off (--no-llm)"},
+		// Known on open, and g does not offer a run that cannot happen.
+		{"without claude", func(h *apptest.Harness) { h.Remove("claude") }, []string{"g"}, "Goal and Code Areas off: claude is not installed"},
+		{"with --no-llm", func(h *apptest.Harness) { h.Options.NoLLM = true }, []string{"g"}, "Goal and Code Areas off (--no-llm)"},
 		{"no structured output", func(h *apptest.Harness) {
 			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Stdout: `{"type":"result","subtype":"success","is_error":false,"result":"I could not group these."}`})
-		}, "Goal and Code Areas failed: claude: no_structured_output: I could not group these."},
+		}, []string{"g", "g"}, "Goal and Code Areas failed: claude: no_structured_output: I could not group these."},
 		{"a failed run", func(h *apptest.Harness) {
 			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1, Stdout: `{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["too many turns"]}`})
-		}, "Goal and Code Areas failed: claude: error_max_turns: too many turns"},
+		}, []string{"g", "g"}, "Goal and Code Areas failed: claude: error_max_turns: too many turns"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := apptest.New(t, sizes)
 			tc.setup(h)
 
 			s := h.Open("7", 160, 30)
-			s.Keys("g", "g")
+			if len(tc.keys) == 1 {
+				expect(t, s.Frame(), []string{tc.reason}, nil)
+			}
+			s.Keys(tc.keys...)
 
-			expect(t, s.Frame(), []string{tc.reason, "GOAL  Add widget sizes", "▾ widget", "▸ api"}, nil)
+			expect(t, s.Frame(), []string{tc.reason, "GOAL  Add widget sizes", "▾ widget", "▸ api"}, []string{"g again"})
 			s.Keys("j", "j")
 			expect(t, s.Frame(), []string{"▶     Small", tc.reason}, nil)
 			if tc.name == "with --no-llm" && len(h.Calls("claude")) > 0 {
