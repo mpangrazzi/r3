@@ -259,7 +259,7 @@ func TestHelpTallerThanTheTerminalScrolls(t *testing.T) {
 	s.Keys("pgup", "pgup", "pgup")
 	expect(t, s.Frame(), []string{first, "more below"}, nil)
 
-	for range 40 {
+	for range 50 {
 		s.Keys("j")
 	}
 	expect(t, s.Frame(), []string{last}, []string{"more below"})

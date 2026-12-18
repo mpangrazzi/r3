@@ -36,7 +36,7 @@ var digestEntry = regexp.MustCompile(`(?m)^## (\S+)\n(\S+) · `)
 // r3 sent in the Overview digest, by symbol.
 func changeIDs(t *testing.T, h *apptest.Harness) map[string]string {
 	t.Helper()
-	h.Open("7", 120, 30)
+	h.Open("7", 120, 30).Keys("g", "g")
 	calls := h.Calls("claude")
 	if len(calls) == 0 {
 		t.Fatal("no Overview run")
@@ -83,6 +83,7 @@ func TestOverviewRunsIsolatedInTheWorktreeAndFillsGoalAndThemes(t *testing.T) {
 		theme("Serving", "Exposes sizes", ids["Serve"])))
 
 	s := h.Open("7", 120, 30)
+	s.Keys("g", "g")
 
 	f := s.Frame()
 	expect(t, f, []string{"GOAL  Let callers pick a widget size", "▾ Size API  2", "▸ Serving  1", "▸ Noise  1", "New public sizes"}, []string{"▸ widget", "▸ api"})
@@ -130,10 +131,14 @@ func TestReviewIsInteractiveWhileTheOverviewRunsAndKeepsTheCursorOnItsChange(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	for !strings.Contains(s.Frame(), "claude is writing the Goal and Code Areas") {
+	for !strings.Contains(s.Frame(), "g twice") {
 		if !s.Step() {
-			t.Fatalf("the Overview never started:\n%s", s.Frame())
+			t.Fatalf("the PR never loaded:\n%s", s.Frame())
 		}
+	}
+	s.Press("g", "g") // leaves the slow Overview pending
+	if !strings.Contains(s.Frame(), "claude is writing the Goal and Code Areas") {
+		t.Fatalf("the Overview never started:\n%s", s.Frame())
 	}
 
 	start := time.Now()
@@ -160,6 +165,7 @@ func TestOverviewIsAPartitionOfTheChanges(t *testing.T) {
 		theme("Ghosts", "Only unknown IDs", "0000000000000000")))
 
 	s := h.Open("7", 120, 30)
+	s.Keys("g", "g")
 
 	f := s.Frame()
 	expect(t, f, []string{"▾ Size API  1", "▸ Tweaks  1", "▸ Other  1"}, []string{"Ghosts", "deadbeef"})
@@ -175,7 +181,7 @@ func TestOverviewIsCachedByHeadSHA(t *testing.T) {
 	h := apptest.New(t, sizes)
 	ids := changeIDs(t, h)
 	h.Reply("claude", overviewReply("Let callers pick a widget size", theme("Size API", "New public sizes", ids["Large"])))
-	h.Open("7", 120, 30)
+	h.Open("7", 120, 30).Keys("g", "g")
 	before := len(h.Calls("claude"))
 
 	s := h.Open("7", 120, 30)
@@ -206,6 +212,7 @@ func TestDeterministicViewStaysWhenTheOverviewCannotRun(t *testing.T) {
 			tc.setup(h)
 
 			s := h.Open("7", 160, 30)
+			s.Keys("g", "g")
 
 			expect(t, s.Frame(), []string{tc.reason, "GOAL  Add widget sizes", "▾ widget", "▸ api"}, nil)
 			s.Keys("j", "j")
@@ -220,9 +227,9 @@ func TestDeterministicViewStaysWhenTheOverviewCannotRun(t *testing.T) {
 func TestModelComesFromTheFlagThenR3Model(t *testing.T) {
 	h := apptest.New(t, sizes)
 	t.Setenv("R3_MODEL", "haiku")
-	h.Open("7", 120, 30)
+	h.Open("7", 120, 30).Keys("g", "g")
 	h.Options.Model = "opus"
-	h.Open("7", 120, 30)
+	h.Open("7", 120, 30).Keys("g", "g")
 
 	calls := h.Calls("claude")
 	if len(calls) != 2 || arg(calls[0], "--model") != "haiku" || arg(calls[1], "--model") != "opus" {
@@ -237,6 +244,7 @@ func TestGChangesModelEffortAndGoalPromptMidSessionAndReruns(t *testing.T) {
 	ids := changeIDs(t, h)
 	h.Reply("claude", overviewReply("Let callers pick a widget size", theme("Size API", "New public sizes", ids["Large"])))
 	s := h.Open("7", 120, 40)
+	s.Keys("g", "g")
 	before := len(h.Calls("claude"))
 
 	h.Reply("claude", overviewReply("Sizes, small and large", theme("Sizes", "New public sizes", ids["Large"])))
@@ -279,10 +287,14 @@ func TestSearchSurvivesOverviewReordering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for !strings.Contains(s.Frame(), "claude is writing") {
+	for !strings.Contains(s.Frame(), "g twice") {
 		if !s.Step() {
-			t.Fatal("Overview never started")
+			t.Fatal("the PR never loaded")
 		}
+	}
+	s.Press("g", "g") // leaves the slow Overview pending
+	if !strings.Contains(s.Frame(), "claude is writing") {
+		t.Fatal("Overview never started")
 	}
 	s.Keys("/", "s", "m", "a", "l", "l", "enter")
 	expect(t, s.Frame(), []string{"Small  widget/size.go"}, nil)
@@ -305,4 +317,44 @@ func TestSettingsScrollsToThePromptAndItsCursor(t *testing.T) {
 	expect(t, s.Frame(), []string{"Last instruction.▏"}, nil)
 	s.Keys("ctrl+u", "A")
 	expect(t, s.Frame(), []string{"Code Areas prompt", "A▏"}, nil)
+}
+
+// overviewRuns are the claude runs that wrote a Goal and Code Areas.
+func overviewRuns(h *apptest.Harness) (n int) {
+	for _, c := range h.Calls("claude") {
+		if strings.Contains(prompt(c), "Your job is the PR's overview") {
+			n++
+		}
+	}
+	return
+}
+
+// Opening a PR costs no model run: the Goal and Code Areas come from the
+// cache, or when the Reviewer presses g twice.
+func TestTheModelWritesTheGoalOnlyOnGTwice(t *testing.T) {
+	h := apptest.New(t, sizes)
+	h.Reply("claude", overviewReply("Sizes widgets for the API"))
+	s := h.OpenMap("7", 140, 40)
+	if n := overviewRuns(h); n != 0 {
+		t.Fatalf("opening the PR ran the model %d times", n)
+	}
+	expect(t, s.Frame(), []string{"g twice"}, []string{"Sizes widgets for the API"})
+	s.Keys("g")
+	expect(t, s.Frame(), []string{"g again"}, nil)
+	if n := overviewRuns(h); n != 0 {
+		t.Fatalf("one g ran the model")
+	}
+	s.Keys("g")
+	expect(t, s.Frame(), []string{"Sizes widgets for the API"}, nil)
+	if n := overviewRuns(h); n != 1 {
+		t.Fatalf("g twice ran the model %d times, want 1", n)
+	}
+
+	// Reopened, the PR shows the cached Goal without a run.
+	s.Keys("q")
+	s = h.OpenMap("7", 140, 40)
+	expect(t, s.Frame(), []string{"Sizes widgets for the API"}, nil)
+	if n := overviewRuns(h); n != 1 {
+		t.Errorf("reopening ran the model again")
+	}
 }

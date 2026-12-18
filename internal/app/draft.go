@@ -171,3 +171,22 @@ func SuggestionBlock(c DraftComment) string {
 	}
 	return "\n\n" + fence + "suggestion\n" + body + fence
 }
+
+// Approve submits d, the pending Review of pr, as an approval: its Draft
+// Comments, and its summary as the Review's body.
+func Approve(owner, name string, pr github.PR, d Draft) error {
+	return github.SubmitReview(owner, name, pr.Number, pr.HeadSHA, "APPROVE", d.Summary, d.ToReview())
+}
+
+// Merge approves pr with d, unless the Reviewer wrote it, then merges it by
+// the Reviewer's default method, only if its head is still the one they saw.
+// approved says d reached GitHub, even when the merge then failed.
+func Merge(owner, name string, pr github.PR, d Draft) (approved bool, err error) {
+	if !pr.ViewerDidAuthor {
+		if err := Approve(owner, name, pr, d); err != nil {
+			return false, err
+		}
+		approved = true
+	}
+	return approved, github.MergePR(owner, name, pr.Number, pr.HeadSHA, pr.MergeMethod)
+}

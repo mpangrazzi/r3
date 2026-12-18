@@ -26,7 +26,7 @@ func (m *Model) symbolsLoaded(msg symbolsMsg) tea.Cmd {
 	if len(m.review.Themes) == 0 {
 		return nil
 	}
-	return m.startOverview()
+	return m.startOverview(false)
 }
 
 const noWords = "\x1b[49m"

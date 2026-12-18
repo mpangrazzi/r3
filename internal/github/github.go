@@ -34,6 +34,12 @@ type PR struct {
 	MaintainerCanModify bool
 	// Push is the Reviewer's push access to the PR's base repository.
 	Push bool
+	// ViewerDidAuthor is set when the Reviewer wrote the PR; GitHub refuses
+	// their approval.
+	ViewerDidAuthor bool
+	// MergeMethod is the Reviewer's default way to merge in this
+	// repository: MERGE, SQUASH or REBASE.
+	MergeMethod string
 	// Stack is the chain of open PRs this one belongs to, bottom first, or
 	// nil when it stands alone.
 	Stack []StackPR
@@ -79,8 +85,8 @@ func Check() error {
 // the stack the PR is part of.
 // ponytail: the stack sees the 100 most recently updated open PRs.
 const prQuery = `query($number:Int!,$owner:String!,$repo:String!){repository(owner:$owner,name:$repo){
-viewerPermission
-pullRequest(number:$number){number title body author{login} additions deletions changedFiles
+viewerPermission viewerDefaultMergeMethod
+pullRequest(number:$number){number title body author{login} viewerDidAuthor additions deletions changedFiles
 baseRefName headRefName headRefOid isCrossRepository maintainerCanModify
 headRepository{nameWithOwner owner{__typename}}}
 pullRequests(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title baseRefName headRefName isCrossRepository}}}}`
@@ -96,10 +102,12 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 	}
 	var data struct {
 		Repository struct {
-			ViewerPermission string
-			PullRequest      *struct {
+			ViewerPermission         string
+			ViewerDefaultMergeMethod string
+			PullRequest              *struct {
 				branchPR
 				Body                 string
+				ViewerDidAuthor      bool
 				Author               struct{ Login string }
 				Additions, Deletions int
 				ChangedFiles         int
@@ -138,6 +146,8 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 		Fork:      p.IsCrossRepository,
 
 		MaintainerCanModify: p.MaintainerCanModify,
+		ViewerDidAuthor:     p.ViewerDidAuthor,
+		MergeMethod:         rp.ViewerDefaultMergeMethod,
 		Push:                rp.ViewerPermission == "ADMIN" || rp.ViewerPermission == "MAINTAIN" || rp.ViewerPermission == "WRITE",
 	}
 	if h := p.HeadRepository; h != nil {
@@ -157,6 +167,17 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 }
 
 func gh(args ...string) ([]byte, error) { return proc.Run("", nil, "gh", args...) }
+
+// MergePR merges PR number by method (MERGE, SQUASH or REBASE; MERGE when
+// blank), only if its head is still headSHA.
+func MergePR(owner, repo string, number int, headSHA, method string) error {
+	flag := map[string]string{"SQUASH": "--squash", "REBASE": "--rebase"}[method]
+	if flag == "" {
+		flag = "--merge"
+	}
+	_, err := gh("pr", "merge", strconv.Itoa(number), "-R", owner+"/"+repo, flag, "--match-head-commit", headSHA)
+	return err
+}
 
 // LatestRelease returns r3's newest release tag, such as v0.3.0.
 func LatestRelease() (string, error) {

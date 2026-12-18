@@ -46,6 +46,14 @@ type reviewState struct {
 
 type submittedMsg struct{ err error }
 
+// actedMsg is the end of Y or M: done says what happened on GitHub, and
+// approved that the pending Review went with it.
+type actedMsg struct {
+	done     string
+	approved bool
+	err      error
+}
+
 // sync loads the Draft of the PR on screen, resetting state when the PR changes.
 func (m *Model) syncDraft() {
 	key := fmt.Sprintf("%s/%s#%d", m.repo.Owner, m.repo.Name, m.pr.Number)
@@ -203,6 +211,17 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	m.syncDraft()
 	rv := &m.rv
 	switch msg := msg.(type) {
+	case actedMsg:
+		if msg.approved {
+			rv.draft = app.Draft{}
+			m.saveDraft()
+		}
+		if msg.err != nil {
+			rv.err = msg.err
+			return nil, true
+		}
+		rv.note = msg.done
+		return m.loadThreads(), true
 	case submittedMsg:
 		if msg.err != nil {
 			rv.phase, rv.err = reviewing, msg.err
@@ -287,6 +306,54 @@ func (m *Model) afterCompose() phase {
 		return reviewing
 	}
 	return reading
+}
+
+// approve approves the PR on GitHub, with the pending Review, on Y twice.
+func (m *Model) approve() tea.Cmd {
+	switch {
+	case m.IsCommit():
+		m.note = "read-only commit view: there is no PR to approve"
+		return nil
+	case m.pr.ViewerDidAuthor:
+		m.note = "GitHub does not let the author approve their own PR"
+		return nil
+	case !m.twice("Y", fmt.Sprintf("approves #%d%s", m.pr.Number, m.withDrafts())):
+		return nil
+	}
+	owner, name, pr, d := m.repo.Owner, m.repo.Name, m.pr, m.rv.draft
+	return func() tea.Msg {
+		err := app.Approve(owner, name, pr, d)
+		return actedMsg{fmt.Sprintf("Approved #%d", pr.Number), err == nil, err}
+	}
+}
+
+// merge approves the PR (unless the Reviewer wrote it) and merges it, on M
+// twice.
+func (m *Model) merge() tea.Cmd {
+	if m.IsCommit() {
+		m.note = "read-only commit view: there is no PR to merge"
+		return nil
+	}
+	what := fmt.Sprintf("approves and merges #%d%s", m.pr.Number, m.withDrafts())
+	if m.pr.ViewerDidAuthor {
+		what = fmt.Sprintf("merges #%d", m.pr.Number)
+	}
+	if !m.twice("M", what) {
+		return nil
+	}
+	owner, name, pr, d := m.repo.Owner, m.repo.Name, m.pr, m.rv.draft
+	return func() tea.Msg {
+		approved, err := app.Merge(owner, name, pr, d)
+		return actedMsg{fmt.Sprintf("Merged #%d", pr.Number), approved, err}
+	}
+}
+
+// withDrafts names the pending Review's Draft Comments an approval carries.
+func (m *Model) withDrafts() string {
+	if n := len(m.rv.draft.Comments); n > 0 {
+		return fmt.Sprintf(" with %d Draft %s", n, plural(n, "Comment"))
+	}
+	return ""
 }
 
 // openReview shows the pending Review, where s submits it.

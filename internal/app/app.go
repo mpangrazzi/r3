@@ -337,9 +337,12 @@ func WithSettings(o Options) Options {
 	return o
 }
 
+// ErrNotCached means RunOverview was asked for the cache only and found none.
+var ErrNotCached = errors.New("no cached Overview")
+
 // RunOverview loads the cached Overview for wt's range, model, effort and the
-// Reviewer's prompts, or runs the model to produce it.
-func RunOverview(ctx context.Context, r *analysis.Review, pr github.PR, wt repo.Worktree, owner, name, model, effort string) (OverviewOutput, error) {
+// Reviewer's prompts, or, when run is set, runs the model to produce it.
+func RunOverview(ctx context.Context, r *analysis.Review, pr github.PR, wt repo.Worktree, owner, name, model, effort string, run bool) (OverviewOutput, error) {
 	s := LoadSettings()
 	job, omitted, total := agent.OverviewJob(r, agent.Context{Title: pr.Title, Body: pr.Body, Dir: wt.Path, Model: model, Effort: effort}, s.GoalPrompt, s.ThemesPrompt)
 	out := OverviewOutput{Omitted: omitted, Total: total}
@@ -352,6 +355,9 @@ func RunOverview(ctx context.Context, r *analysis.Review, pr github.PR, wt repo.
 	}
 	if store.ReadJSON(path, &out.Result) == nil {
 		return out, nil
+	}
+	if !run {
+		return out, ErrNotCached
 	}
 	if err := agent.Run(ctx, job, &out.Result); err != nil {
 		return out, err

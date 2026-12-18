@@ -39,7 +39,9 @@ type PR struct {
 	// MaintainerCanModify is the author's "allow edits from maintainers".
 	MaintainerCanModify bool
 	// NoPush takes the Reviewer's push access to the repository away.
-	NoPush     bool
+	NoPush bool
+	// Mine makes the Reviewer the PR's author.
+	Mine       bool
 	Base, Head map[string]string
 }
 
@@ -203,7 +205,7 @@ func New(t testing.TB, pr PR) *Harness {
 		h.perm = "READ"
 	}
 	h.meta = map[string]any{
-		"number": pr.Number, "title": pr.Title, "body": "", "maintainerCanModify": pr.MaintainerCanModify,
+		"number": pr.Number, "title": pr.Title, "body": "", "maintainerCanModify": pr.MaintainerCanModify, "viewerDidAuthor": pr.Mine,
 		"author":    map[string]any{"login": pr.Author},
 		"additions": adds, "deletions": dels, "changedFiles": files,
 		"baseRefName": "main", "headRefName": HeadRef, "headRefOid": headSHA, "isCrossRepository": pr.Fork,

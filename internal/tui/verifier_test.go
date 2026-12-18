@@ -14,7 +14,7 @@ func TestThemeRowTruncatesTheTitleNotTheCounts(t *testing.T) {
 	long := "A very long Code Area title that cannot possibly fit in the tree pane at all"
 	h.Reply("claude", overviewReply("g", theme(long, "w", ids["Small"], ids["Large"]), theme("Serving", "w", ids["Serve"])))
 	s := h.Open("7", 120, 30)
-	s.Keys("l", "x") // first Change of the first Theme: reviewed
+	s.Keys("g", "g", "l", "x") // first Change of the first Theme: reviewed
 	f := s.Frame()
 	expect(t, f, []string{"A very long", "…  2", "1/2 reviewed"}, []string{long})
 }
@@ -67,10 +67,10 @@ func TestComposingHintBeatsKeptSearchStatus(t *testing.T) {
 
 func TestHelpListsEveryKey(t *testing.T) {
 	h := apptest.New(t, widgets)
-	s := h.Open("7", 120, 50)
+	s := h.Open("7", 120, 56)
 	s.Keys("?")
 	f := s.Frame()
-	for _, row := range []string{"c ", "v ", "space ", "e ", "r/R ", "x ", "n ", "N ", "u ", "P ", "+ ", "d ", "o ", "s "} {
+	for _, row := range []string{"c ", "g ", "v ", "space ", "e ", "r/R ", "x ", "n ", "N ", "u ", "P ", "+ ", "d ", "o ", "s "} {
 		if !strings.Contains(f, "│ "+row) && !strings.Contains(f, "│"+row) {
 			t.Errorf("help lacks a row for %q:\n%s", row, f)
 		}
@@ -92,6 +92,8 @@ func TestBigPROverviewSaysItSawOnlyPartOfTheChanges(t *testing.T) {
 	h := apptest.New(t, apptest.PR{Number: 7, Base: map[string]string{"big/b.go": base.String()}, Head: map[string]string{"big/b.go": head.String()}})
 	ids := changeIDs(t, h)
 	h.Reply("claude", overviewReply("g", theme("Some", "w", ids["F0"])))
-	f := h.Open("7", 200, 30).Frame()
+	s := h.Open("7", 200, 30)
+	s.Keys("g", "g")
+	f := s.Frame()
 	expect(t, f, []string{"Overview saw", "Changes; the rest are grouped by directory"}, nil)
 }

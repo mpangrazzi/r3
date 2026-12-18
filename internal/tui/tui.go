@@ -51,6 +51,7 @@ type nav struct {
 }
 
 type Model struct {
+	armed     string // the key pressed once of a twice key (see twice)
 	repo      *repo.Repo
 	pr        github.PR
 	review    *analysis.Review // nil until the head is fetched and analysed
@@ -181,6 +182,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		m.clearSelection()
+		if msg.String() != m.armed {
+			m.armed = "" // any other key disarms a twice key
+		}
 	case tea.MouseClickMsg:
 		return m, m.handleMouseClick(msg)
 	case tea.MouseMotionMsg:

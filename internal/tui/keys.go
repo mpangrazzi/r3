@@ -58,6 +58,7 @@ var keyTable = sync.OnceValue(func() []keyDef {
 		{"}", "next stack PR", "open the child (up-stack) PR in a stacked PR chain", (*Model).nextStackPR},
 		{"O", "open on GitHub", "open the PR in the browser, for CI logs and the conversation", (*Model).openBrowser},
 		{">", "next thread", "jump to the next unresolved review thread", (*Model).nextThread},
+		{"g", "write Goal and Code Areas", "g twice: the model writes the Goal and Code Areas; opening a PR only loads them from the cache", (*Model).writeGoal},
 		{"G", "analysis settings", "model, effort and the prompts that write the Goal and Code Areas; saved for every PR, applied at once", (*Model).openSettings},
 		{"o", "open in editor", "open the current line in $EDITOR in the PR worktree", (*Model).openEditor},
 		{"x", "mark reviewed", "toggle the Reviewed mark of the Change (delete a Draft Comment in the pending review)", (*Model).toggleReviewed},
@@ -79,10 +80,23 @@ var keyTable = sync.OnceValue(func() []keyDef {
 			return nil
 		}},
 		{"", "signals", "explain this Change's Signals (palette)", func(m *Model) tea.Cmd { m.openSignals(); return nil }},
+		{"Y", "approve", "Y twice: approve the PR on GitHub, with the pending Review's Draft Comments", (*Model).approve},
+		{"M", "approve and merge", "M twice: approve, then merge by your default method, only if the head is still the one you see", (*Model).merge},
 		{"q", "quit", "quit (back to the inbox when opened from it)", nil},
 	}, append(append(insightKeys(), editKeys()...),
 		keyDef{"A", "agent sessions", "Presets and Agent Sessions: start a Preset on the PR as a background claude session, attach to it, draft comments from it", (*Model).openAgents})...)
 })
+
+// twice reports whether k is pressed a second time in a row, for a key that
+// costs money or acts on GitHub. The first press says what the second does.
+func (m *Model) twice(k, what string) bool {
+	if m.armed == k {
+		m.armed = ""
+		return true
+	}
+	m.armed, m.note = k, k+" again "+what
+	return false
+}
 
 // search is the state of `/`: while typing (ov == searchOverlay) and after
 // enter, while n/N step through hits.

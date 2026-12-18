@@ -128,14 +128,14 @@ func (m *Model) applySettings() tea.Cmd {
 		if m.llm.opts.NoLLM {
 			return nil
 		}
-		return m.startOverview()
+		return m.startOverview(true)
 	}
 	if m.llm.opts.NoLLM {
 		m.note = "settings saved; they apply without --no-llm"
 		return nil
 	}
 	m.note = "settings saved; rerunning the Goal and Code Areas with " + agent.ProviderLabel(m.modelSpec())
-	return m.startOverview()
+	return m.startOverview(true)
 }
 
 func (m *Model) settingsLines(w int) []string {

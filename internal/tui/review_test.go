@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -205,4 +206,98 @@ func TestInlineDraftEditAndDelete(t *testing.T) {
 	// Press X while on the draft row to delete it inline.
 	s.Keys("X")
 	expect(t, s.Frame(), []string{"Draft deleted"}, []string{"initial edited"})
+}
+
+// mergeCall is the gh pr merge run, if any.
+func mergeCall(h *apptest.Harness) (apptest.Call, bool) {
+	for _, c := range h.Calls("gh") {
+		if len(c.Args) > 1 && c.Args[0] == "pr" && c.Args[1] == "merge" {
+			return c, true
+		}
+	}
+	return apptest.Call{}, false
+}
+
+// Y twice approves: the pending Review goes to GitHub as an approval, its
+// Draft Comments with it.
+func TestYTwiceApprovesWithThePendingDraft(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews", "-X", "POST"}, Stdout: `{"id":55}`})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews/55/events"}})
+	s := inSizeGo(h)
+	twoDrafts(s)
+	s.Keys("esc", "Y")
+	expect(t, s.Frame(), []string{"Y again approves #7 with 2 Draft Comments"}, nil)
+	if len(reviewCalls(h)) != 0 {
+		t.Fatal("one Y went to GitHub")
+	}
+	s.Keys("Y")
+	calls := reviewCalls(h)
+	if len(calls) != 2 || len(stdinJSON(t, calls[0])["comments"].([]any)) != 2 || stdinJSON(t, calls[1])["event"] != "APPROVE" {
+		t.Fatalf("want one approving Review with both Draft Comments, got %v", calls)
+	}
+	expect(t, s.Frame(), []string{"Approved #7"}, []string{"✎ draft"})
+	if _, ok := mergeCall(h); ok {
+		t.Error("Y merged")
+	}
+}
+
+// M twice approves and merges, by the Reviewer's default method, and only
+// the head the Reviewer saw.
+func TestMTwiceApprovesAndMerges(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews", "-X", "POST"}, Stdout: `{"id":55}`})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews/55/events"}})
+	h.Reply("gh", apptest.Reply{Args: []string{"pr", "merge"}})
+	s := h.Open("7", 120, 40)
+	s.Keys("M")
+	expect(t, s.Frame(), []string{"M again approves and merges #7"}, nil)
+	if _, ok := mergeCall(h); ok {
+		t.Fatal("one M merged")
+	}
+	s.Keys("M")
+	calls := reviewCalls(h)
+	if len(calls) != 2 || stdinJSON(t, calls[1])["event"] != "APPROVE" {
+		t.Errorf("M must approve first: %v", calls)
+	}
+	c, ok := mergeCall(h)
+	if !ok || !slices.Contains(c.Args, "7") || !slices.Contains(c.Args, "--merge") || arg(c, "--match-head-commit") == "" || arg(c, "-R") != "acme/widgets" {
+		t.Fatalf("want gh pr merge 7 -R acme/widgets --merge --match-head-commit <head>, got %v", c.Args)
+	}
+	expect(t, s.Frame(), []string{"Merged #7"}, nil)
+}
+
+// GitHub refuses an approval from the PR's author: on your own PR, M merges
+// without one.
+func TestMTwiceOnYourOwnPRMergesWithoutApproving(t *testing.T) {
+	pr := widgets
+	pr.Mine = true
+	h := apptest.New(t, pr)
+	h.Reply("gh", apptest.Reply{Args: []string{"pr", "merge"}})
+	s := h.Open("7", 120, 40)
+	s.Keys("M")
+	expect(t, s.Frame(), []string{"M again merges #7"}, nil)
+	s.Keys("M")
+	if len(reviewCalls(h)) != 0 {
+		t.Errorf("approved your own PR: %v", reviewCalls(h))
+	}
+	if _, ok := mergeCall(h); !ok {
+		t.Error("did not merge")
+	}
+}
+
+// A merge GitHub refuses after the approval keeps the error on screen and
+// drops the Draft Comments the approval took, so M again cannot post them twice.
+func TestAFailedMergeAfterTheApprovalDropsTheSentDraft(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews", "-X", "POST"}, Stdout: `{"id":55}`})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews/55/events"}})
+	h.Reply("gh", apptest.Reply{Args: []string{"pr", "merge"}, Code: 1, Stderr: "Pull request is not mergeable: required status checks"})
+	s := inSizeGo(h)
+	twoDrafts(s)
+	s.Keys("esc", "M", "M")
+	expect(t, s.Frame(), []string{"required status checks"}, []string{"Merged #7"})
+	if _, err := os.Stat(draftFile(h)); err == nil {
+		t.Error("the approved Draft Comments are still pending")
+	}
 }

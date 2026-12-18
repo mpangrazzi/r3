@@ -36,8 +36,9 @@ type overviewMsg struct {
 }
 
 // startOverview overlays the Goal and Themes on the symbol-level Review,
-// from the cache when this head was seen before, else from claude.
-func (m *Model) startOverview() tea.Cmd {
+// from the cache when this head was seen before, else, when run is set,
+// from the model. Opening a PR does not run it: g twice does.
+func (m *Model) startOverview(run bool) tea.Cmd {
 	m.stopOverview()
 	if m.llm.opts.NoLLM {
 		m.llm.status = "Goal and Code Areas off (--no-llm)"
@@ -46,15 +47,25 @@ func (m *Model) startOverview() tea.Cmd {
 	if m.review == nil || len(m.review.Themes) == 0 {
 		return nil
 	}
-	prov, _ := agent.SplitProviderModel(m.modelSpec())
-	m.llm.status = prov + " is writing the Goal and Code Areas…"
-	ctx, cancel := context.WithCancel(context.Background())
-	m.llm.cancel = cancel
+	ctx := context.Background()
+	if run {
+		prov, _ := agent.SplitProviderModel(m.modelSpec())
+		m.llm.status = prov + " is writing the Goal and Code Areas…"
+		ctx, m.llm.cancel = context.WithCancel(ctx)
+	}
 	r, pr, wt, owner, name, model, effort := m.review, m.pr, m.wt, m.repo.Owner, m.repo.Name, m.modelSpec(), m.llm.opts.Effort
 	return func() tea.Msg {
-		out, err := app.RunOverview(ctx, r, pr, wt, owner, name, model, effort)
+		out, err := app.RunOverview(ctx, r, pr, wt, owner, name, model, effort, run)
 		return overviewMsg{review: r, out: out, err: err}
 	}
+}
+
+// writeGoal has the model write the Goal and Code Areas, on g twice.
+func (m *Model) writeGoal() tea.Cmd {
+	if !m.twice("g", "asks "+agent.ProviderLabel(m.modelSpec())+" to write the Goal and Code Areas") {
+		return nil
+	}
+	return m.startOverview(true)
 }
 
 func (m *Model) modelSpec() string {
@@ -70,6 +81,9 @@ func (m *Model) overviewLoaded(msg overviewMsg) {
 		m.llm.cancel = nil
 	}
 	switch {
+	case errors.Is(msg.err, app.ErrNotCached):
+		m.llm.status = "g twice: " + agent.ProviderLabel(m.modelSpec()) + " writes the Goal and Code Areas"
+		return
 	case errors.Is(msg.err, agent.ErrNoClaude):
 		m.llm.status = "Goal and Code Areas off: claude is not installed"
 		return
