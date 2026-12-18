@@ -758,14 +758,20 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 	if m.note != "" {
 		return barLine(dim.Render(" "+m.note), m.w, p.footerBG)
 	}
+	// Each view's main actions wear the accent; j/k, tab and the rest are in ?.
+	review := keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments)))
 	var bar string
 	switch {
 	case m.nav.tab == mapTab:
-		bar = keycap("j/k", "Move") + keycap("enter", "Open") + keycap("n", "Next unreviewed") + keycap("tab", "Diff") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("A", "Agent Sessions") + keycap("?", "Help") + keycap("q", "Quit")
+		bar = hotcap("enter", "Open")
+		if m.llm.ask {
+			bar += hotcap("g g", "Goal")
+		}
+		bar += keycap("n", "Next") + review + m.verdictCaps(true) + keycap("A", "Agent Sessions") + keycap("?", "Help") + keycap("q", "Quit")
 	case m.nav.focus == inCode:
-		bar = keycap("c", "Comment") + keycap("S", "Suggest") + keycap("v", "Range") + keycap("o", "Editor") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("z", "Zoom") + keycap("?", "Help")
+		bar = hotcap("c", "Comment") + keycap("S", "Suggest") + keycap("v", "Range") + keycap("o", "Editor") + review + keycap("z", "Zoom") + keycap("?", "Help")
 	default:
-		bar = keycap("j/k", "Move") + keycap("l", "In") + keycap("x", "Reviewed") + keycap("n", "Next") + keycap("A", "Agent Sessions") + keycap("o", "Editor") + keycap("space", "Insights") + keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments))) + keycap("?", "Help") + keycap("q", "Quit")
+		bar = keycap("l", "In") + hotcap("x", "Reviewed") + hotcap("n", "Next") + keycap("space", "Insights") + review + m.verdictCaps(false) + keycap("A", "Agent Sessions") + keycap("?", "Help") + keycap("q", "Quit")
 	}
 	var prefix string
 	if m.rd.only {

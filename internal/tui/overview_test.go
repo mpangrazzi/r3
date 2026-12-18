@@ -131,7 +131,7 @@ func TestReviewIsInteractiveWhileTheOverviewRunsAndKeepsTheCursorOnItsChange(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	for !strings.Contains(s.Frame(), "g twice") {
+	for !strings.Contains(s.Frame(), "g g  Goal") {
 		if !s.Step() {
 			t.Fatalf("the PR never loaded:\n%s", s.Frame())
 		}
@@ -292,7 +292,7 @@ func TestSearchSurvivesOverviewReordering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for !strings.Contains(s.Frame(), "g twice") {
+	for !strings.Contains(s.Frame(), "g g  Goal") {
 		if !s.Step() {
 			t.Fatal("the PR never loaded")
 		}
@@ -343,7 +343,7 @@ func TestTheModelWritesTheGoalOnlyOnGTwice(t *testing.T) {
 	if n := overviewRuns(h); n != 0 {
 		t.Fatalf("opening the PR ran the model %d times", n)
 	}
-	expect(t, s.Frame(), []string{"g twice"}, []string{"Sizes widgets for the API"})
+	expect(t, s.Frame(), []string{"g g  Goal"}, []string{"Sizes widgets for the API"})
 	s.Keys("g")
 	expect(t, s.Frame(), []string{"g again"}, nil)
 	if n := overviewRuns(h); n != 0 {

@@ -27,7 +27,9 @@ type llmState struct {
 	// digest left Changes out.
 	notice string
 	// off is set when no Overview can run (--no-llm, no claude); status says why.
-	off    bool
+	off bool
+	// ask is set when no Overview is cached: the key bar offers g g.
+	ask    bool
 	cancel context.CancelFunc
 }
 
@@ -42,7 +44,7 @@ type overviewMsg struct {
 // from the model. Opening a PR does not run it: g twice does.
 func (m *Model) startOverview(run bool) tea.Cmd {
 	m.stopOverview()
-	m.llm.off = false
+	m.llm.off, m.llm.ask = false, false
 	if m.llm.opts.NoLLM {
 		m.llm.status, m.llm.off = "Goal and Code Areas off (--no-llm)", true
 		return nil
@@ -88,7 +90,7 @@ func (m *Model) overviewLoaded(msg overviewMsg) {
 	}
 	switch {
 	case errors.Is(msg.err, app.ErrNotCached):
-		m.llm.status = "g twice: " + agent.ProviderLabel(m.modelSpec()) + " writes the Goal and Code Areas"
+		m.llm.ask = true
 		return
 	case errors.Is(msg.err, agent.ErrNoClaude):
 		m.llm.status, m.llm.off = "Goal and Code Areas off: claude is not installed", true

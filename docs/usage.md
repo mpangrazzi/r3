@@ -95,7 +95,14 @@ Agent Sessions need the `claude` CLI and use your own Claude Code permission set
 
 ## Keys
 
-r3 uses vim-like keys. Press `?` to list every key, or `:` to search them. The main keys:
+r3 uses vim-like keys. Press `?` to list every key, or `:` to search them. The key bar at the bottom shows the keys for the view you're in. Each view's main actions are in the accent colour:
+
+- On the Map, `enter` opens a Code Area, and `Y Y` approves the PR. While there's no Goal yet, the bar also shows `g g`.
+- In the Diff, `x` marks a Change as reviewed, and `n` goes to the next unreviewed one.
+- In code, `c` adds a Draft Comment.
+- In the Pending Review, `s` submits it.
+
+The main keys:
 
 | Key | Action |
 |---|---|

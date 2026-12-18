@@ -84,7 +84,7 @@ func (m *Model) reviewView() string {
 	var footer string
 	switch rv.phase {
 	case reviewing:
-		footer = keycap("j/k", "Move") + keycap("e", "Edit") + keycap("S", "Suggestion") + keycap("o", "Editor") + keycap("x", "Delete") + keycap("s", "Submit") + keycap("esc", "Back")
+		footer = keycap("j/k", "Move") + keycap("e", "Edit") + keycap("S", "Suggestion") + keycap("o", "Editor") + keycap("x", "Delete") + hotcap("s", "Submit") + keycap("esc", "Back")
 	case composing:
 		footer = keycap("enter", "Save") + keycap("esc", "Cancel")
 	case suggesting:
@@ -92,7 +92,7 @@ func (m *Model) reviewView() string {
 	case choosing:
 		cur = len(lines)
 		lines = append(lines, accent.Render("Verdict: ")+"a approve · r request changes · c comment")
-		footer = keycap("a", "Approve") + keycap("r", "Request Changes") + keycap("c", "Comment") + keycap("esc", "Back")
+		footer = hotcap("a", "Approve") + keycap("r", "Request Changes") + keycap("c", "Comment") + keycap("esc", "Back")
 	case summarising:
 		cur = len(lines)
 		label := accent.Render("Summary (" + strings.ToLower(strings.ReplaceAll(rv.event, "_", " ")) + "): ")

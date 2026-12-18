@@ -35,6 +35,7 @@ The deterministic structure appears at once. The LLM-written Goal and Code Areas
 11. As a Reviewer, I want Noise (lockfiles, generated files, vendored code, pure renames, whitespace-only changes) collapsed into one Code Area, so that it never competes with real code.
 12. As a Reviewer, I want each Change to be a modified symbol (function, method, type), falling back to a diff hunk where no symbol applies, so that I review units of meaning, not arbitrary hunks.
 13. As a Reviewer, I want vim-like keys (`j/k`, `l/enter`, `h/esc`, `/` search, `?` help, `:` command palette), so that I never reach for the mouse.
+84. As a Reviewer, I want the key bar of each view to show that view's main actions in the accent colour (`enter` and, while there is no Goal, `g g` on the Map, `x` and `n` in the Diff, `c` in code, `s` in the Pending Review, `Y Y` to approve), so that I see what to press next without opening `?`.
 14. As a Reviewer, I want `/` to search Change symbols, file paths and diff text, so that I can jump to the thing someone mentioned.
 15. As a Reviewer, I want the code pane to show a syntax-highlighted diff with word-level highlighting of what changed inside each line, so that small edits in long lines stand out.
 16. As a Reviewer, I want to expand a Change's diff to the whole enclosing function and then the whole file, so that I can see context without leaving r3.

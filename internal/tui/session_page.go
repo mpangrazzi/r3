@@ -529,10 +529,11 @@ func (m *Model) codeAround(f agent.Finding) []string {
 // Finding, "" when it has no Fix to show.
 func pageKeys(read bool, d string) string {
 	k := func(key, label string) string { return bold.Render(key) + " " + dim.Render(label) + "   " }
+	hot := func(key, label string) string { return accent.Render(key) + " " + label + "   " }
 	if !read {
 		return " " + k("a", "attach (← then esc comes back)") + k("esc", "back")
 	}
-	keys := " " + k("c", "comment") + k("f", "fix") + k("s", "skip") + k("e", "edit text")
+	keys := " " + hot("c", "comment") + hot("f", "fix") + hot("s", "skip") + k("e", "edit text")
 	if d != "" {
 		keys += k("d", d)
 	}

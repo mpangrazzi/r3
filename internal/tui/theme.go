@@ -74,6 +74,8 @@ var (
 	cyanBoldSty       lipgloss.Style
 	keycapKeySty      lipgloss.Style
 	keycapLabelSty    lipgloss.Style
+	hotKeySty         lipgloss.Style
+	hotLabelSty       lipgloss.Style
 	progressFillSty   lipgloss.Style
 	progressEmptySty  lipgloss.Style
 	tabActiveSty      lipgloss.Style
@@ -313,6 +315,8 @@ func applyPalette(p palette) {
 	cyanBoldSty = lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true)
 	keycapKeySty = lipgloss.NewStyle().Background(p.keycapBG).Foreground(p.keycapFG).Bold(true)
 	keycapLabelSty = lipgloss.NewStyle().Background(p.footerBG).Foreground(p.textMuted)
+	hotKeySty = lipgloss.NewStyle().Background(p.accentColor).Foreground(p.tabActiveFG).Bold(true)
+	hotLabelSty = lipgloss.NewStyle().Background(p.footerBG).Foreground(p.textPrimary).Bold(true)
 	progressFillSty = lipgloss.NewStyle().Foreground(p.cyanColor)
 	progressEmptySty = lipgloss.NewStyle().Foreground(p.borderMuted)
 	tabActiveSty = lipgloss.NewStyle().Background(p.tabActiveBG).Foreground(p.tabActiveFG).Bold(true)
@@ -562,6 +566,11 @@ func fillSurface(s, bg string, width int) string {
 // keycap renders a Design System docked footer key binding pill.
 func keycap(k, label string) string {
 	return keycapKeySty.Render(" "+k+" ") + keycapLabelSty.Render(" "+label+" ")
+}
+
+// hotcap is a keycap for one of the view's main actions, in the accent.
+func hotcap(k, label string) string {
+	return hotKeySty.Render(" "+k+" ") + hotLabelSty.Render(" "+label+" ")
 }
 
 // progressBar renders a compact visual progress bar (e.g. "████░░").

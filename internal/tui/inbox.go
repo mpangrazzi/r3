@@ -400,7 +400,7 @@ func (m *Model) inboxView() string {
 	if s.tab == commitsInboxTab {
 		tabLabel = "Pull Requests"
 	}
-	footerContent := keycap("tab", tabLabel) + keycap("type", "Filter") + keycap("↑/↓", "Move") + keycap("enter", "Open") + keycap("ctrl+a", m.agentsLabel()) + keycap("ctrl+r", "Refresh") + keycap("esc", "Quit")
+	footerContent := keycap("tab", tabLabel) + keycap("type", "Filter") + keycap("↑/↓", "Move") + hotcap("enter", "Open") + keycap("ctrl+a", m.agentsLabel()) + keycap("ctrl+r", "Refresh") + keycap("esc", "Quit")
 	if s.opening > 0 {
 		footerContent = lipgloss.NewStyle().Foreground(p.cyanColor).Render(fmt.Sprintf(" %s Opening #%d… · ", m.spinFrame(), s.opening)) + footerContent
 	} else if s.openingLabel != "" {

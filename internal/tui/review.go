@@ -537,3 +537,19 @@ func (m *Model) reviewStatus() string {
 	}
 	return ""
 }
+
+// verdictCaps offers Y twice where GitHub takes the Reviewer's approval,
+// and M twice too when merge is set.
+func (m *Model) verdictCaps(merge bool) string {
+	if m.IsCommit() {
+		return ""
+	}
+	var s string
+	if !m.pr.ViewerDidAuthor {
+		s = hotcap("Y Y", "Approve")
+	}
+	if merge {
+		s += keycap("M M", "Merge")
+	}
+	return s
+}
