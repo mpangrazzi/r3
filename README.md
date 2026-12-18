@@ -22,7 +22,7 @@ GitHub shows a pull request as files in alphabetical order. In a 300-file PR, th
 - **Code Areas**: about six groups of Changes that serve one purpose, across files. They're ranked by how much attention they need, and each says what to verify. Noise (lockfiles, generated code, renames) always comes last.
 - **Changes**: one per changed function, method, or type, with a highlighted diff and before/after complexity Signals.
 
-Press `g` twice and an LLM writes the Goal and groups Changes by purpose. Opening a PR runs no model, so an easy PR costs nothing. With `--no-llm`, r3 uses the PR title and description and groups Changes by directory or file type. Diffs, Signals, and Reviewed marks still work.
+Press `g` twice and an LLM writes the Overview, in three levels: the Goal, the Code Areas, and the role of each Change. Opening a PR runs no model, so an easy PR costs nothing. With `--no-llm`, r3 uses the PR title and description and groups Changes by directory or file type. Diffs, Signals, and Reviewed marks still work.
 
 Work through the Code Areas top down, mark each Change as reviewed, and stop when what's left is Noise. For an easy PR, press `Y` twice to approve it, or `M` twice to approve and merge it. Reviewed marks follow the code, so after a force-push you reread only what changed.
 

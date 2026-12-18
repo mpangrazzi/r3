@@ -55,7 +55,7 @@ func (m *Model) startOverview(run bool) tea.Cmd {
 	ctx := context.Background()
 	if run {
 		prov, _ := agent.SplitProviderModel(m.modelSpec())
-		m.llm.status = prov + " is writing the Goal and Code Areas…"
+		m.llm.status = prov + " is writing the Overview: Goal, Code Areas, Change roles…"
 		ctx, m.llm.cancel = context.WithCancel(ctx)
 	}
 	r, pr, wt, owner, name, model, effort := m.review, m.pr, m.wt, m.repo.Owner, m.repo.Name, m.modelSpec(), m.llm.opts.Effort
@@ -65,12 +65,12 @@ func (m *Model) startOverview(run bool) tea.Cmd {
 	}
 }
 
-// writeOverview has the model write the Goal and Code Areas, on g twice.
+// writeOverview has the model write the Overview, on g twice.
 func (m *Model) writeOverview() tea.Cmd {
 	if m.llm.off {
 		return nil
 	}
-	if !m.twice("g", "asks "+agent.ProviderLabel(m.modelSpec())+" to write the Goal and Code Areas") {
+	if !m.twice("g", "has "+agent.ProviderLabel(m.modelSpec())+" write the Overview in 3 levels: the PR's Goal, its Code Areas and each Change's role") {
 		return nil
 	}
 	return m.startOverview(true)

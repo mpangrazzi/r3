@@ -58,7 +58,7 @@ var keyTable = sync.OnceValue(func() []keyDef {
 		{"}", "next stack PR", "open the child (up-stack) PR in a stacked PR chain", (*Model).nextStackPR},
 		{"O", "open on GitHub", "open the PR in the browser, for CI logs and the conversation", (*Model).openBrowser},
 		{">", "next thread", "jump to the next unresolved review thread", (*Model).nextThread},
-		{"g", "write Goal and Code Areas", "g twice: the model writes the Goal and Code Areas; opening a PR only loads them from the cache", (*Model).writeOverview},
+		{"g", "write the Overview", "g twice: the model writes the Overview in 3 levels (the PR's Goal, its Code Areas, each Change's role); opening a PR only loads it from the cache", (*Model).writeOverview},
 		{"G", "analysis settings", "model, effort and the prompts that write the Goal and Code Areas; saved for every PR, applied at once", (*Model).openSettings},
 		{"o", "open in editor", "open the current line in $EDITOR in the PR worktree", (*Model).openEditor},
 		{"x", "mark reviewed", "toggle the Reviewed mark of the Change (delete a Draft Comment in the pending review)", (*Model).toggleReviewed},

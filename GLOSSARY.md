@@ -29,7 +29,7 @@ A mark the Reviewer puts on a Change, tied to its content: it disappears if the 
 _Avoid_: Viewed, seen, done
 
 **Overview**:
-The LLM job that writes the Goal and the Code Areas for a PR head, cached per head SHA.
+The LLM job that analyses a PR in three levels: the Goal of the PR, its Code Areas, and the role of each Change in its Code Area. It runs when the Reviewer presses `g` twice, and is cached per head SHA.
 
 ## Acting on a PR
 

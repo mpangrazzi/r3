@@ -10,7 +10,13 @@ GitHub lists a pull request's files in alphabetical order. In a 300-file PR, the
 - **Code Areas**: about six groups of Changes that cut across files, sorted by how much attention they need. Noise always comes last: lockfiles, generated or vendored code, pure renames, and whitespace.
 - **Changes**: one per changed function, method, or type, found with tree-sitter. Each Change has a highlighted diff, its review threads, and **Signals**. Signals show complexity, length, nesting, and parameter count before and after, against the limits of the language's standard linter.
 
-Opening a PR runs no model. r3 shows the PR title and description, and groups Changes by directory or file type. If the model already wrote the Goal and Code Areas for this commit range, model, effort, and prompt, r3 shows them from its cache instead. To have the model write them, press `g` twice. You can keep reading the diff while it works. With `--no-llm`, or without `claude`, the status line says why there is no Goal, and `g` does nothing.
+Opening a PR runs no model. r3 shows the PR title and description, and groups Changes by directory or file type. To have the model write the **Overview**, press `g` twice. The Overview has three levels:
+
+1. The **Goal**: what the PR is for.
+2. The **Code Areas**: Changes grouped by purpose, each with what to check.
+3. The **role** of each Change: one line on what it does for its Code Area.
+
+The first `g` says what the second starts, and any other key cancels it. You can keep reading the diff while the model works. r3 caches the Overview for that commit range, model, effort, and prompt, so the next time you open the PR it shows up at once and costs nothing. With `--no-llm`, or without `claude`, the status line says why there is no Goal, and `g` does nothing.
 
 In the Goal, Code Areas, Change roles and Findings, the model highlights a few words: **bold** for the key term, green for what is safe or verified, yellow for what needs a careful look, red for a bug, a breaking change or a security problem. A Finding turned into a Draft Comment or an Edit keeps the bold, which GitHub renders, and loses the colours.
 
@@ -97,7 +103,7 @@ Agent Sessions need the `claude` CLI and use your own Claude Code permission set
 
 r3 uses vim-like keys. Press `?` to list every key, or `:` to search them. The key bar at the bottom shows the keys for the view you're in. Each view's main actions are in the accent colour:
 
-- On the Map, `enter` opens a Code Area, and `Y Y` approves the PR. While there's no Goal yet, the bar also shows `g g`.
+- On the Map, `enter` opens a Code Area, and `Y Y` approves the PR. While there's no Overview yet, the bar also shows `g g`.
 - In the Diff, `x` marks a Change as reviewed, and `n` goes to the next unreviewed one.
 - In code, `c` adds a Draft Comment.
 - In the Pending Review, `s` submits it.
@@ -126,7 +132,7 @@ The main keys:
 | `A` | Presets and Agent Sessions (`ctrl+a` in the inbox) |
 | `{` `}` | Previous or next PR in a stack |
 | `o`, `O` | Open the current diff file and line in `$EDITOR` (or `$VISUAL`), open the PR on GitHub |
-| `g` twice, `G`, `T` | Have the model write the Goal and Code Areas, analysis settings, next colors |
+| `g` twice, `G`, `T` | Have the model write the Overview (Goal, Code Areas, Change roles), analysis settings, next colors |
 | `q` | Quit, or go back to the inbox |
 
 ## Mouse

@@ -24,7 +24,7 @@ func TestTheKeyBarShowsAndHighlightsTheMainActions(t *testing.T) {
 	s := h.OpenMap("7", 200, 40)
 
 	bar := lastLine(s.Frame())
-	for _, want := range []string{"g g  Goal", "Y Y  Approve", "M M  Merge"} {
+	for _, want := range []string{"g g  Overview", "Y Y  Approve", "M M  Merge"} {
 		if !strings.Contains(bar, want) {
 			t.Errorf("Map key bar lacks %q: %q", want, bar)
 		}

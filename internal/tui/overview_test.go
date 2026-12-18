@@ -131,13 +131,13 @@ func TestReviewIsInteractiveWhileTheOverviewRunsAndKeepsTheCursorOnItsChange(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	for !strings.Contains(s.Frame(), "g g  Goal") {
+	for !strings.Contains(s.Frame(), "g g  Overview") {
 		if !s.Step() {
 			t.Fatalf("the PR never loaded:\n%s", s.Frame())
 		}
 	}
 	s.Press("g", "g") // leaves the slow Overview pending
-	if !strings.Contains(s.Frame(), "claude is writing the Goal and Code Areas") {
+	if !strings.Contains(s.Frame(), "claude is writing the Overview: Goal, Code Areas, Change roles") {
 		t.Fatalf("the Overview never started:\n%s", s.Frame())
 	}
 
@@ -292,7 +292,7 @@ func TestSearchSurvivesOverviewReordering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for !strings.Contains(s.Frame(), "g g  Goal") {
+	for !strings.Contains(s.Frame(), "g g  Overview") {
 		if !s.Step() {
 			t.Fatal("the PR never loaded")
 		}
@@ -343,9 +343,9 @@ func TestTheModelWritesTheGoalOnlyOnGTwice(t *testing.T) {
 	if n := overviewRuns(h); n != 0 {
 		t.Fatalf("opening the PR ran the model %d times", n)
 	}
-	expect(t, s.Frame(), []string{"g g  Goal"}, []string{"Sizes widgets for the API"})
+	expect(t, s.Frame(), []string{"g g  Overview"}, []string{"Sizes widgets for the API"})
 	s.Keys("g")
-	expect(t, s.Frame(), []string{"g again"}, nil)
+	expect(t, s.Frame(), []string{"g again has claude/sonnet write the Overview in 3 levels: the PR's Goal, its Code Areas and each Change's role"}, nil)
 	if n := overviewRuns(h); n != 0 {
 		t.Fatalf("one g ran the model")
 	}

@@ -765,9 +765,9 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 	case m.nav.tab == mapTab:
 		bar = hotcap("enter", "Open")
 		if m.llm.ask {
-			bar += hotcap("g g", "Goal")
+			bar += hotcap("g g", "Overview")
 		}
-		bar += keycap("n", "Next") + review + m.verdictCaps(true) + keycap("A", "Agent Sessions") + keycap("?", "Help") + keycap("q", "Quit")
+		bar += review + m.verdictCaps(true) + keycap("A", "Agent Sessions") + keycap("?", "Help") + keycap("q", "Quit")
 	case m.nav.focus == inCode:
 		bar = hotcap("c", "Comment") + keycap("S", "Suggest") + keycap("v", "Range") + keycap("o", "Editor") + review + keycap("z", "Zoom") + keycap("?", "Help")
 	default:
