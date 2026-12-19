@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -30,7 +31,9 @@ var viaNames = [...]string{"Commit", "Suggestion"}
 // out, and the one Commit being made of those going as a Commit.
 type deliverState struct {
 	open   bool
-	at     int     // cursor among the accepted Edits
+	at     int // cursor among the accepted Edits
+	top    int
+	manual bool
 	commit []*edit // the Edits the Commit in progress carries
 	msg    input   // its message, while the Reviewer edits it
 	busy   string  // what the Commit is waiting on, or ""
@@ -46,27 +49,25 @@ type pushedMsg struct {
 	err error
 }
 
-// choose works out, once, whether e can be a Suggestion, and picks
-// Suggestion when it can.
-func (m *Model) choose(e *edit) {
-	diff, err := m.repo.Diff(m.wt)
-	if err != nil {
-		e.noSug = err.Error()
-	} else {
-		e.sug, e.noSug = analysis.SuggestionFor(diff, e.diff)
-	}
-	e.via = byCommit
-	if e.noSug == "" {
-		e.via = bySuggestion
-	}
+type leftoversMsg struct {
+	head  string
+	diff  string
+	sug   analysis.Suggestion
+	noSug string
 }
 
-// leftoversMsg is what the PR worktree holds of an earlier session's
-// accepted Edits, as one diff.
-type leftoversMsg struct{ diff string }
+type editRevertedMsg struct {
+	e   *edit
+	err error
+}
 
-// leftovers reads, off the UI loop, the Edits an earlier session accepted
-// into the PR worktree at wt.
+type deliveredSugsMsg struct {
+	done   []*edit
+	failed *edit
+	err    error
+	commit []*edit
+}
+
 func (m *Model) leftovers(wt repo.Worktree) tea.Cmd {
 	r := m.repo
 	return func() tea.Msg {
@@ -74,18 +75,28 @@ func (m *Model) leftovers(wt repo.Worktree) tea.Cmd {
 		if err != nil || strings.TrimSpace(p) == "" {
 			return nil
 		}
-		return leftoversMsg{p}
+		var sug analysis.Suggestion
+		var noSug string
+		if diff, derr := r.Diff(wt); derr != nil {
+			noSug = derr.Error()
+		} else {
+			sug, noSug = analysis.SuggestionFor(diff, p)
+		}
+		return leftoversMsg{head: wt.Head, diff: p, sug: sug, noSug: noSug}
 	}
 }
 
 // adoptLeftovers turns accepted Edits an earlier session left in the PR
 // worktree into one accepted Edit, so they are delivered or discarded like
 // any other, and new Edits start from them.
-func (m *Model) adoptLeftovers(p string) {
-	e := &edit{n: len(m.ed.list) + 1, instr: "accepted in an earlier session", step: accepted, diff: p,
-		sc: agent.Scope{Label: "left in the PR worktree"}}
+func (m *Model) adoptLeftovers(msg leftoversMsg) {
+	e := &edit{n: len(m.ed.list) + 1, instr: "accepted in an earlier session", step: accepted, diff: msg.diff,
+		sc: agent.Scope{Label: "left in the PR worktree"}, sug: msg.sug, noSug: msg.noSug}
+	e.via = byCommit
+	if e.noSug == "" {
+		e.via = bySuggestion
+	}
 	m.ed.list = append(m.ed.list, e)
-	m.choose(e)
 	m.note = fmt.Sprintf("Edit %d, accepted in an earlier session, is still in the PR worktree: D delivers or discards it", e.n)
 }
 
@@ -105,7 +116,7 @@ func (m *Model) openDeliver() tea.Cmd {
 		m.note = "read-only commit view: cannot deliver Edits to a commit"
 		return nil
 	}
-	m.ed.show, m.ed.dl.open, m.ed.dl.at, m.ed.dl.moved = nil, true, 0, nil
+	m.ed.show, m.ed.dl.open, m.ed.dl.at, m.ed.dl.top, m.ed.dl.manual, m.ed.dl.moved = nil, true, 0, 0, false, nil
 	return nil
 }
 
@@ -114,8 +125,44 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	d := &m.ed.dl
 	switch msg := msg.(type) {
 	case leftoversMsg:
-		m.adoptLeftovers(msg.diff)
+		if msg.head != m.wt.Head {
+			return nil, true
+		}
+		m.adoptLeftovers(msg)
 		return nil, true
+	case editRevertedMsg:
+		delete(m.ag.busy, fmt.Sprintf("edit-%d", msg.e.n))
+		if !slices.Contains(m.ed.list, msg.e) {
+			return nil, true
+		}
+		if msg.err != nil {
+			m.note = fmt.Sprintf("Edit %d cannot come out of the PR worktree, a later Edit builds on it: %v", msg.e.n, msg.err)
+			return nil, true
+		}
+		msg.e.step, m.note = discarded, fmt.Sprintf("Edit %d discarded", msg.e.n)
+		clear(m.fileLines)
+		return nil, true
+	case deliveredSugsMsg:
+		delete(m.ag.busy, "deliver-sugs")
+		var saveCmd tea.Cmd
+		if len(msg.done) > 0 {
+			m.syncDraft()
+			for _, e := range msg.done {
+				m.rv.draft.Comments = append(m.rv.draft.Comments, app.DraftComment{
+					Path: e.sug.Path, Side: "RIGHT", Start: e.sug.Start, Line: e.sug.Line,
+					Body: cmp.Or(e.summary, e.instr), Suggestion: &e.sug.Text,
+				})
+				e.step = delivered
+			}
+			clear(m.fileLines)
+			saveCmd = m.saveDraft()
+			m.note = fmt.Sprintf("%d %s added to the pending review (P)", len(msg.done), plural(len(msg.done), "Suggestion"))
+		}
+		if msg.err != nil {
+			m.note = fmt.Sprintf("Edit %d cannot become a Suggestion, a later Edit builds on it: %v", msg.failed.n, msg.err)
+			return saveCmd, true
+		}
+		return tea.Batch(saveCmd, m.draftCommitMsg(msg.commit)), true
 	case messageMsg:
 		if d.busy != "" {
 			d.busy, d.msg = "", input{on: true, text: msg.text}
@@ -165,6 +212,9 @@ func (m *Model) deliverKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return nil, true
 	}
 	if d.busy != "" { // esc gives up on the message draft; a push runs to its end
+		if msg.String() == "ctrl+c" {
+			return nil, false
+		}
 		if msg.String() == "esc" && d.cancel != nil && len(d.commit) > 0 && strings.HasPrefix(d.busy, "Drafting") {
 			d.cancel()
 			d.busy, d.commit, m.note = "", nil, "No Commit made: its Edits stay accepted"
@@ -173,25 +223,42 @@ func (m *Model) deliverKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	}
 	es := m.toDeliver()
 	d.at = clamp(d.at, 0, max(0, len(es)-1))
-	switch msg.String() {
+	k := msg.String()
+	page := max(1, (m.h-6)/2)
+	switch k {
+	case "ctrl+c":
+		return nil, false
 	case "j", "down":
 		d.at = clamp(d.at+1, 0, max(0, len(es)-1))
+		d.manual = false
 	case "k", "up":
 		d.at = max(0, d.at-1)
+		d.manual = false
+	case "pgdown", "ctrl+d":
+		d.top += page
+		d.manual = true
+	case "pgup", "ctrl+u":
+		d.top = max(0, d.top-page)
+		d.manual = true
 	case "tab":
 		if len(es) > 0 {
 			m.switchVia(es[d.at])
 		}
 	case "X":
 		if len(es) > 0 {
-			m.takeOut(es[d.at])
+			return m.takeOut(es[d.at]), true
 		}
 	case "enter":
 		return m.deliver(es), true
-	case "esc":
+	case "esc", "q":
 		d.open, d.moved = false, nil
-	default:
-		return nil, false
+	case "P":
+		m.openReview()
+		return nil, true
+	case "e":
+		return m.startEdit(), true
+	case "?", ":", "A":
+		return keyByName(k).do(m), true
 	}
 	return nil, true
 }
@@ -207,21 +274,23 @@ func (m *Model) switchVia(e *edit) {
 	}
 }
 
-// takeOut discards an accepted Edit, removing it from the PR worktree.
-func (m *Model) takeOut(e *edit) {
-	if err := m.repo.Revert(m.wt, e.diff); err != nil {
-		m.note = fmt.Sprintf("Edit %d cannot come out of the PR worktree, a later Edit builds on it: %v", e.n, err)
-		return
+func (m *Model) takeOut(e *edit) tea.Cmd {
+	if !m.twice("X", fmt.Sprintf("discards Edit %d from the PR worktree", e.n)) {
+		return nil
 	}
-	e.step, m.note = discarded, fmt.Sprintf("Edit %d discarded", e.n)
-	clear(m.fileLines)
+	key := fmt.Sprintf("edit-%d", e.n)
+	if m.ag.busy[key] != "" {
+		return nil
+	}
+	m.setBusy(key, "discarding")
+	r, wt, diff := m.repo, m.wt, e.diff
+	return tea.Batch(m.ensureSpinner(), func() tea.Msg {
+		return editRevertedMsg{e: e, err: r.Revert(wt, diff)}
+	})
 }
 
-// deliver sends the Suggestions to the pending Review, taking them out of
-// the PR worktree so no Commit carries them too, then starts the Commit of
-// the rest by drafting its message.
 func (m *Model) deliver(es []*edit) tea.Cmd {
-	var commit []*edit
+	var commit, sugs []*edit
 	for _, e := range es {
 		if e.via == byCommit {
 			if s := m.pr.CannotPush(); s != "" {
@@ -229,34 +298,35 @@ func (m *Model) deliver(es []*edit) tea.Cmd {
 				return nil
 			}
 			commit = append(commit, e)
+		} else {
+			sugs = append(sugs, e)
 		}
 	}
 	if len(es) == 0 {
 		m.note = "No accepted Edits to deliver"
 		return nil
 	}
-	m.syncDraft()
-	sugs := 0
-	for _, e := range es {
-		if e.via != bySuggestion {
-			continue
-		}
-		if err := m.repo.Revert(m.wt, e.diff); err != nil {
-			m.note = fmt.Sprintf("Edit %d cannot become a Suggestion, a later Edit builds on it: %v", e.n, err)
-			return nil
-		}
-		m.rv.draft.Comments = append(m.rv.draft.Comments, app.DraftComment{
-			Path: e.sug.Path, Side: "RIGHT", Start: e.sug.Start, Line: e.sug.Line,
-			Body: cmp.Or(e.summary, e.instr), Suggestion: &e.sug.Text,
-		})
-		e.step = delivered
-		sugs++
+	if len(sugs) == 0 {
+		return m.draftCommitMsg(commit)
 	}
-	if sugs > 0 {
-		clear(m.fileLines)
-		m.saveDraft()
-		m.note = fmt.Sprintf("%d %s added to the pending review (P)", sugs, plural(sugs, "Suggestion"))
+	if m.ag.busy["deliver-sugs"] != "" {
+		return nil
 	}
+	m.setBusy("deliver-sugs", "converting")
+	r, wt := m.repo, m.wt
+	return tea.Batch(m.ensureSpinner(), func() tea.Msg {
+		var done []*edit
+		for _, e := range sugs {
+			if err := r.Revert(wt, e.diff); err != nil {
+				return deliveredSugsMsg{done: done, failed: e, err: err, commit: commit}
+			}
+			done = append(done, e)
+		}
+		return deliveredSugsMsg{done: done, commit: commit}
+	})
+}
+
+func (m *Model) draftCommitMsg(commit []*edit) tea.Cmd {
 	if len(commit) == 0 {
 		return nil
 	}
@@ -299,7 +369,7 @@ func (m *Model) push() tea.Cmd {
 }
 
 // deliverPane is the code pane while the Deliver pane is open.
-func (m *Model) deliverPane() []string {
+func (m *Model) deliverPane(ih int) ([]string, scrollInfo) {
 	d := &m.ed.dl
 	es := m.toDeliver()
 	iw := max(20, m.rightW()-4)
@@ -309,7 +379,11 @@ func (m *Model) deliverPane() []string {
 		out = append(out, strings.Split(ansi.Wrap(warn.Render("You cannot push: "+noPush), iw, ""), "\n")...)
 	}
 	out = append(out, "")
+	curStart, curEnd := 0, 0
 	for i, e := range es {
+		if i == d.at {
+			curStart = len(out)
+		}
 		row := fmt.Sprintf("Edit %d · %s · %s", e.n, viaNames[e.via], e.instr)
 		for wi, wl := range strings.Split(ansi.Wrap(row, max(16, iw-2), ""), "\n") {
 			if wi == 0 {
@@ -321,7 +395,7 @@ func (m *Model) deliverPane() []string {
 		var why string
 		switch {
 		case e.noSug != "" && noPush != "":
-			why = warn.Render("cannot be delivered: no Suggestion, " + e.noSug + " · X discard")
+			why = warn.Render("cannot be delivered: no Suggestion, " + e.noSug + " · X X discard")
 		case e.noSug != "":
 			why = "no Suggestion: " + e.noSug
 		case noPush != "":
@@ -332,6 +406,9 @@ func (m *Model) deliverPane() []string {
 		for wl := range strings.SplitSeq(ansi.Wrap(why, max(16, iw-6), ""), "\n") {
 			out = append(out, "      "+dim.Render(wl))
 		}
+		if i == d.at {
+			curEnd = len(out) - 1
+		}
 	}
 	out = append(out, "")
 	switch {
@@ -340,7 +417,7 @@ func (m *Model) deliverPane() []string {
 	case d.msg.on:
 		out = append(out, accent.Render("Commit message ")+d.msg.viewWidth(max(12, iw-15)), dim.Render("enter commit and push · esc cancel"))
 	default:
-		for wl := range strings.SplitSeq(ansi.Wrap("enter deliver: Suggestions to the pending review, the rest as one pushed Commit · tab switch · X discard · esc back", iw, ""), "\n") {
+		for wl := range strings.SplitSeq(ansi.Wrap("enter deliver: Suggestions to the pending review, the rest as one pushed Commit · tab switch · X X discard · esc back", iw, ""), "\n") {
 			out = append(out, dim.Render(wl))
 		}
 	}
@@ -353,5 +430,16 @@ func (m *Model) deliverPane() []string {
 			out = append(out, dim.Render(wl))
 		}
 	}
-	return out
+	ih = max(1, ih)
+	if !d.manual && len(es) > 0 {
+		if curEnd >= d.top+ih {
+			d.top = curEnd - ih + 1
+		}
+		if curStart < d.top {
+			d.top = curStart
+		}
+	}
+	d.top = clamp(d.top, 0, max(0, len(out)-ih))
+	end := min(len(out), d.top+ih)
+	return out[d.top:end], scrollInfo{top: d.top, visible: ih, total: len(out)}
 }

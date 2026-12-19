@@ -37,14 +37,12 @@ func (m *Model) isLoading() bool {
 	return false
 }
 
-// ensureSpinner starts the 90ms animation tick when work is in flight, and
-// stays idle (zero CPU) otherwise. Disabled when R3_NO_SPINNER=1 (in tests).
 func (m *Model) ensureSpinner() tea.Cmd {
 	if m.spinning || !m.isLoading() || os.Getenv("R3_NO_SPINNER") == "1" {
 		return nil
 	}
 	m.spinning = true
-	return tea.Tick(90*time.Millisecond, func(time.Time) tea.Msg { return spinTickMsg{} })
+	return tea.Tick(140*time.Millisecond, func(time.Time) tea.Msg { return spinTickMsg{} })
 }
 
 func (m *Model) handleSpinTick() tea.Cmd {

@@ -152,3 +152,129 @@ func TestPaletteSwitchesChangeTerminalDefaults(t *testing.T) {
 		t.Errorf("expected five backgrounds including GitHub Light, got %v", seen)
 	}
 }
+
+func TestYApprovalPromptNotMaskedByStaleReviewError(t *testing.T) {
+	pr := widgets
+	pr.Base = map[string]string{"widget/size.go": "package widget\n\nfunc Old() int { return 1 }\n"}
+	pr.Head = map[string]string{"widget/size.go": "package widget\n\nfunc New() int { return 2 }\n"}
+	h := apptest.New(t, pr)
+	s := h.Open("7", 100, 30)
+	s.Keys("j", "l", "S")
+	expect(t, s.Frame(), []string{"RIGHT"}, nil)
+	s.Keys("Y")
+	expect(t, s.Frame(), []string{"Y again approves #7"}, []string{"RIGHT"})
+}
+
+func TestEditAndDeliverModalsSwallowHiddenChangeKeys(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := onReturn99(h)
+	h.Reply("claude", editReply(largeReturns("100")))
+	runEdit(s, "make it 100")
+
+	s.Keys("E")
+	expect(t, s.Frame(), []string{"Edit 1"}, nil)
+	s.Keys("x", "c", "S", "d", "P", "n")
+	expect(t, s.Frame(), []string{"Edit 1"}, []string{"Pending review", "Save comment", "suggest replacement", "1/2 reviewed"})
+	s.Keys("a")
+	s.Keys("D")
+	expect(t, s.Frame(), []string{"Deliver 1 accepted Edit"}, nil)
+	s.Keys("x", "c", "S", "d", "s", "n")
+	expect(t, s.Frame(), []string{"Deliver 1 accepted Edit"}, []string{"Save comment", "suggest replacement", "1/2 reviewed"})
+	s.Keys("?")
+	expect(t, s.Frame(), []string{"Keys"}, nil)
+	s.Keys("esc", "q")
+	expect(t, s.Frame(), []string{"return 99"}, []string{"Deliver 1 accepted Edit"})
+}
+
+func TestSummaryEscPreservesDraftSummary(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := inSizeGo(h)
+	s.Keys("P", "s", "r")
+	typeText(s, "needs tests")
+	s.Keys("esc", "r")
+	expect(t, s.Frame(), []string{"needs tests"}, nil)
+}
+
+func TestMultiLineDraftSupportsNewlineAndPansCursor(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := inSizeGo(h)
+	s.Keys("c")
+	typeText(s, "first line")
+	s.Keys("ctrl+j")
+	typeText(s, strings.Repeat("abcde ", 20)+"ENDMARK")
+	expect(t, s.Frame(), []string{"first line", "ENDMARK▏"}, nil)
+	s.Keys("enter")
+	expect(t, s.Frame(), []string{"first line", "ENDMARK"}, nil)
+}
+
+func TestNarrowKeybarKeepsHelpAndQuitAndOverlaysHideGoal(t *testing.T) {
+	h := apptest.New(t, widgets)
+	for _, w := range []int{80, 100} {
+		s := h.Open("7", w, 24)
+		bar := lastLine(s.Frame())
+		if !strings.Contains(bar, "?  Help") || !strings.Contains(bar, "q  Quit") {
+			t.Errorf("width %d dropped Help/Quit from keybar: %q", w, bar)
+		}
+		s.Keys("?")
+		fr := s.Frame()
+		checkSize(t, "overlay", fr, w, 24)
+		if strings.Contains(fr, " GOAL ") {
+			t.Errorf("width %d help overlay should hide GOAL bar:\n%s", w, fr)
+		}
+		if !strings.Contains(lastLine(fr), "esc  Close") {
+			t.Errorf("width %d help overlay footer should show esc Close: %q", w, lastLine(fr))
+		}
+	}
+}
+
+func TestTreeStickyScrollDoesNotPinCursorToBottomOnUpwardMove(t *testing.T) {
+	pr := apptest.PR{Number: 7, Base: map[string]string{}, Head: map[string]string{}}
+	for i := range 20 {
+		f := strings.Repeat("a", 1) + string(rune('a'+i)) + "/f.go"
+		pr.Base[f] = "package p\nfunc F() int { return 1 }\n"
+		pr.Head[f] = "package p\nfunc F() int { return 2 }\n"
+	}
+	h := apptest.New(t, pr)
+	s := h.Open("7", 100, 16)
+	for range 12 {
+		s.Keys("j")
+	}
+	rowIndex := func(frame, needle string) int {
+		for i, line := range strings.Split(frame, "\n") {
+			if strings.Contains(line, needle) {
+				return i
+			}
+		}
+		return -1
+	}
+	before := rowIndex(s.Frame(), "▶")
+	s.Keys("k")
+	after := rowIndex(s.Frame(), "▶")
+	if after != before-1 {
+		t.Errorf("expected cursor row to move up from %d to %d inside viewport, got %d", before, before-1, after)
+	}
+}
+
+func TestInboxFooterShowsNoteInsteadOfHeaderClip(t *testing.T) {
+	h := apptest.New(t, widgets)
+	inboxReplies(h, []string{prJSON(7, "Add widget sizes", "octocat")}, nil, nil)
+	h.Options.NoLLM = true
+	s := h.StartInbox(80, 24)
+	s.Settle()
+	s.Keys("ctrl+a")
+	if !strings.Contains(lastLine(s.Frame()), "Agent Sessions are off with --no-llm") {
+		t.Errorf("expected Inbox footer to display m.note, got %q", lastLine(s.Frame()))
+	}
+}
+
+func TestOverlayMouseWheelScrollsHelp(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("7", 100, 18)
+	s.Keys("?")
+	before := s.Frame()
+	s.Send(tea.MouseWheelMsg{X: 50, Y: 10, Button: tea.MouseWheelDown})
+	after := s.Frame()
+	if before == after {
+		t.Errorf("expected mouse wheel over help overlay to scroll")
+	}
+}

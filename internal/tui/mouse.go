@@ -12,6 +12,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/mpangrazzi/r3/internal/app"
 )
 
 type paneID int
@@ -58,6 +60,8 @@ func (s panelSelection) cols(row, width int) (int, int) {
 	return c0, c1
 }
 
+type tabHit struct{ x0, x1 int }
+
 type mouseState struct {
 	panes      []paneBox
 	splitX     int
@@ -65,6 +69,9 @@ type mouseState struct {
 	splitY1    int
 	drawerY    int
 	topChromeH int
+	tabs       [2]tabHit
+	codeY      int
+	codeLines  []int
 
 	drag       dragMode
 	dragOffset int
@@ -83,6 +90,14 @@ func (ms *mouseState) beginFrame() {
 	ms.panes = ms.panes[:0]
 	ms.splitX = 0
 	ms.drawerY = 0
+	ms.tabs = [2]tabHit{}
+	ms.codeY = 0
+	ms.codeLines = ms.codeLines[:0]
+}
+
+func (ms *mouseState) setTabHits(x0, w0, x1, w1 int) {
+	ms.tabs[0] = tabHit{x0: x0, x1: x0 + w0}
+	ms.tabs[1] = tabHit{x0: x1, x1: x1 + w1}
 }
 
 func (ms *mouseState) paneAt(x, y int) *paneBox {
@@ -182,24 +197,27 @@ func (m *Model) handleMouseClick(msg tea.MouseClickMsg) tea.Cmd {
 	m.mouse.downX, m.mouse.downY = ev.X, ev.Y
 
 	if ev.Y == 0 {
+		t0, t1 := m.mouse.tabs[0], m.mouse.tabs[1]
 		if m.screen == inboxScreen && m.inbox != nil {
-			if ev.X >= 5 && ev.X < 34 {
-				if ev.X < 21 {
-					m.inbox.tab = prsInboxTab
-				} else {
-					m.inbox.tab = commitsInboxTab
-				}
-				m.inbox.cursor = 0
+			if ev.X >= t0.x0 && ev.X < t0.x1 {
+				m.inbox.tab, m.inbox.cursor, m.inbox.top = prsInboxTab, 0, 0
+				return nil
+			}
+			if ev.X >= t1.x0 && ev.X < t1.x1 {
+				m.inbox.tab, m.inbox.cursor, m.inbox.top = commitsInboxTab, 0, 0
+				return nil
 			}
 			return nil
 		}
-		if m.canClickNav() && ev.X < 14 {
-			if ev.X < 6 && m.nav.tab == diffTab {
+		if m.canClickNav() {
+			if ev.X >= t0.x0 && ev.X < t0.x1 && m.nav.tab == diffTab {
 				m.showMap()
-			} else if ev.X >= 6 && m.nav.tab == mapTab {
-				m.enterDiffFromMap(m.nav.theme)
+				return nil
 			}
-			return nil
+			if ev.X >= t1.x0 && ev.X < t1.x1 && m.nav.tab == mapTab {
+				m.enterDiffFromMap(m.nav.theme)
+				return nil
+			}
 		}
 	}
 
@@ -298,6 +316,13 @@ func (m *Model) handleMouseRelease(msg tea.MouseReleaseMsg) tea.Cmd {
 }
 
 func (m *Model) handlePaneClick(x, y int) {
+	if m.screen == inboxScreen && m.ov == noOverlay && m.inbox != nil {
+		rel := y - m.inbox.bodyY
+		if rel >= 0 && rel < len(m.inbox.rowHits) && m.inbox.rowHits[rel] >= 0 {
+			m.inbox.cursor = m.inbox.rowHits[rel]
+		}
+		return
+	}
 	if !m.canClickNav() {
 		return
 	}
@@ -311,6 +336,7 @@ func (m *Model) handlePaneClick(x, y int) {
 			if rel >= 0 && rel < len(m.treeRows) {
 				r := m.treeRows[rel]
 				m.nav.theme = r.theme
+				m.nav.overviewTop = 0
 				if r.change < 0 {
 					m.nav.focus = onTheme
 					m.nav.open[r.theme] = !m.nav.open[r.theme]
@@ -322,17 +348,21 @@ func (m *Model) handlePaneClick(x, y int) {
 			if m.nav.focus == inCode {
 				m.nav.focus = onChange
 			}
-		} else if m.nav.focus == onChange {
-			m.nav.focus = inCode
+			return
+		}
+	}
+	if m.nav.tab == diffTab && m.review != nil && len(m.review.Themes) > 0 && m.ed.show == nil && !m.ed.dl.open && m.nav.focus != onTheme {
+		m.nav.focus = inCode
+		rel := y - m.mouse.codeY
+		if rel >= 0 && rel < len(m.mouse.codeLines) && m.mouse.codeLines[rel] >= 0 {
+			p := m.posOf(m.change().ID)
+			p.line, p.sub = m.mouse.codeLines[rel], 0
 		}
 	}
 }
 
 func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) {
 	m.clearSelection()
-	if m.screen != reviewScreen || m.ov != noOverlay || m.review == nil || len(m.review.Themes) == 0 {
-		return
-	}
 	ev := msg.Mouse()
 	delta := 0
 	switch ev.Button {
@@ -341,6 +371,58 @@ func (m *Model) handleMouseWheel(msg tea.MouseWheelMsg) {
 	case tea.MouseWheelDown:
 		delta = 3
 	default:
+		return
+	}
+	p := m.mouse.paneAt(ev.X, ev.Y)
+	id := paneNone
+	if p != nil {
+		id = p.id
+	}
+	switch id {
+	case paneOverlay:
+		if m.boxOverlay() {
+			m.ovTop = clamp(m.ovTop+delta, 0, max(0, len(m.overlayLines())-m.overlayRows()))
+		}
+		return
+	case paneInbox:
+		if m.inbox != nil {
+			n := len(m.inbox.flat())
+			if m.inbox.tab == commitsInboxTab {
+				n = len(app.FilterCommits(m.inbox.commits, m.inbox.filter))
+			}
+			m.inbox.cursor = clamp(m.inbox.cursor+delta, 0, max(0, n-1))
+		}
+		return
+	case paneReview:
+		m.rv.top = max(0, m.rv.top+delta)
+		return
+	case paneMap:
+		m.mp.top = max(0, m.mp.top+delta)
+		m.mp.manual = true
+		return
+	case paneLeft:
+		if m.review != nil && len(m.review.Themes) > 0 {
+			if m.nav.focus == inCode {
+				m.nav.focus = onChange
+			}
+			m.move(delta)
+		}
+		return
+	case paneRight:
+		switch {
+		case m.ed.show != nil:
+			m.ed.top = max(0, m.ed.top+delta)
+		case m.ed.dl.open:
+			m.ed.dl.top = max(0, m.ed.dl.top+delta)
+			m.ed.dl.manual = true
+		case m.nav.focus == onTheme:
+			m.nav.overviewTop = max(0, m.nav.overviewTop+delta)
+		case m.review != nil && len(m.review.Themes) > 0:
+			m.moveCursor(delta)
+		}
+		return
+	}
+	if m.screen != reviewScreen || m.ov != noOverlay || m.review == nil || len(m.review.Themes) == 0 {
 		return
 	}
 	if m.nav.tab == mapTab {

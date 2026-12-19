@@ -51,8 +51,9 @@ var keyTable = sync.OnceValue(func() []keyDef {
 		{"s", "side-by-side", "toggle side-by-side diff (needs 160+ columns)", (*Model).toggleSide},
 		{"z", "zoom diff", "toggle full-width code pane (hide/show sidebar)", (*Model).toggleZoom},
 		{"T", "colors", "cycle the color palette (also ctrl+t in the Inbox, --colors at launch)", func(m *Model) tea.Cmd {
-			m.note = "Colors: " + m.cycleColorTheme()
-			return nil
+			label, cmd := m.cycleColorTheme()
+			m.note = "Colors: " + label
+			return cmd
 		}},
 		{"{", "prev stack PR", "open the parent (down-stack) PR in a stacked PR chain", (*Model).prevStackPR},
 		{"}", "next stack PR", "open the child (up-stack) PR in a stacked PR chain", (*Model).nextStackPR},
@@ -523,10 +524,8 @@ func (m *Model) overlayView(h, y int) string {
 	return m.renderPanel(paneOverlay, 0, y, title, "esc closes", lines, m.w, h, true, currentPalette.cardBG, scrollInfo{top: top, visible: rows, total: total})
 }
 
-// overlayRows is how many rows the overlay box shows: total height minus header,
-// Goal lines, optional stack bar, footer, and the panel border.
 func (m *Model) overlayRows() int {
-	extra := len(m.goalLines())
+	extra := 0
 	if m.stackLine() != "" {
 		extra++
 	}

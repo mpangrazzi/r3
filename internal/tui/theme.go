@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/alecthomas/chroma/v3"
 	"github.com/alecthomas/chroma/v3/styles"
@@ -355,8 +356,7 @@ func initTheme(flag string) {
 	applyPalette(textualDarkPalette())
 }
 
-// cycleColorTheme advances to the next UX + syntax theme and persists it.
-func (m *Model) cycleColorTheme() string {
+func (m *Model) cycleColorTheme() (string, tea.Cmd) {
 	idx := 0
 	for i, p := range builtinThemes {
 		if p.name == currentPalette.name {
@@ -367,10 +367,14 @@ func (m *Model) cycleColorTheme() string {
 	next := builtinThemes[idx]
 	applyPalette(next)
 	clear(m.hl) // re-highlight code using the new Chroma style
-	if p, err := store.State("theme.json"); err == nil {
-		store.WriteJSON(p, map[string]string{"name": next.name})
+	name := next.name
+	cmd := func() tea.Msg {
+		if p, err := store.State("theme.json"); err == nil {
+			_ = store.WriteJSON(p, map[string]string{"name": name})
+		}
+		return nil
 	}
-	return next.label
+	return next.label, cmd
 }
 
 func applyTheme(isDark bool) {
@@ -444,7 +448,12 @@ func panel(title, rightTitle string, lines []string, w, h int, focused bool, sur
 	for i := range ih {
 		var content string
 		if i < len(lines) {
-			content = ansi.Truncate(lines[i], contentW, "…")
+			l := lines[i]
+			if len(l) <= contentW && !strings.ContainsRune(l, '\x1b') && isASCII(l) {
+				content = l
+			} else {
+				content = ansi.Truncate(l, contentW, "…")
+			}
 		}
 		if surfaceBG != "" {
 			content = fillSurface(content, surfaceBG, contentW)
@@ -550,6 +559,24 @@ func purposeHeroLines(goal, badge, loading, url string, w int, expanded bool) []
 // fillSurface paints surfaceBG behind unstyled gaps and trailing padding of s
 // up to width cells, without overwriting existing 24-bit background tints.
 func fillSurface(s, bg string, width int) string {
+	if !strings.ContainsRune(s, '\x1b') && isASCII(s) {
+		pad := max(0, width-len(s))
+		if bg == "" {
+			if pad == 0 {
+				return s
+			}
+			return s + strings.Repeat(" ", pad)
+		}
+		var b strings.Builder
+		b.Grow(len(bg) + len(s) + pad + len(noWords))
+		b.WriteString(bg)
+		b.WriteString(s)
+		if pad > 0 {
+			b.WriteString(strings.Repeat(" ", pad))
+		}
+		b.WriteString(noWords)
+		return b.String()
+	}
 	if bg == "" {
 		pad := max(0, width-ansi.StringWidth(s))
 		return s + strings.Repeat(" ", pad)
@@ -561,6 +588,42 @@ func fillSurface(s, bg string, width int) string {
 		return s
 	}
 	return applyBackground(s, bg, width)
+}
+
+func joinHorizontal(left, right string) string {
+	ls := strings.Split(left, "\n")
+	rs := strings.Split(right, "\n")
+	n := max(len(ls), len(rs))
+	var b strings.Builder
+	b.Grow(len(left) + len(right) + n)
+	for i := range n {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		if i < len(ls) {
+			b.WriteString(ls[i])
+		}
+		if i < len(rs) {
+			b.WriteString(rs[i])
+		}
+	}
+	return b.String()
+}
+
+func joinVertical(parts ...string) string {
+	size := len(parts)
+	for _, p := range parts {
+		size += len(p)
+	}
+	var b strings.Builder
+	b.Grow(size)
+	for i, p := range parts {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(p)
+	}
+	return b.String()
 }
 
 // keycap renders a Design System docked footer key binding pill.
@@ -580,18 +643,6 @@ func progressBar(done, total, barW int) string {
 	}
 	filled := clamp((done*barW)/total, 0, barW)
 	return progressFillSty.Render(strings.Repeat("█", filled)) + progressEmptySty.Render(strings.Repeat("░", barW-filled))
-}
-
-// tabBar renders the docked [Map] [Diff] tab selector.
-func tabBar(active tabMode) string {
-	mapTabStr := tabIdleSty.Render(" Map ")
-	diffTabStr := tabIdleSty.Render(" Diff ")
-	if active == mapTab {
-		mapTabStr = tabActiveSty.Render(" Map ")
-	} else {
-		diffTabStr = tabActiveSty.Render(" Diff ")
-	}
-	return mapTabStr + " " + diffTabStr
 }
 
 // barLine pads a full-width docked header or footer line to exact w cells with

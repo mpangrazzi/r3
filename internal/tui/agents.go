@@ -43,15 +43,21 @@ type agentsPanel struct {
 
 // agentsState is what r3 knows of its Agent Sessions, kept across PRs.
 type agentsState struct {
-	p        agentsPanel
-	sessions map[int][]app.AgentSession
-	busy     map[string]string            // session ID -> what r3 is doing with it
-	polling  bool                         // a poll tick is pending; reopening the panel must not start another
-	reviews  map[string]app.SessionReview // by session id
-	cachedOf int                          // the PR whose cached SessionReviews are loaded
-	skills   map[string]bool              // what a session would have; nil until checked
-	skillsAt string                       // "checking", or why the check failed
-	fixes    map[string][]repo.Fix        // each session's fix commits, by session id
+	p             agentsPanel
+	sessions      map[int][]app.AgentSession
+	busy          map[string]string            // session ID -> what r3 is doing with it
+	polling       bool                         // a poll tick is pending; reopening the panel must not start another
+	reviews       map[string]app.SessionReview // by session id
+	cachedOf      int                          // the PR whose cached SessionReviews are loaded
+	skills        map[string]bool              // what a session would have; nil until checked
+	skillsAt      string                       // "checking", or why the check failed
+	fixes         map[string][]repo.Fix        // each session's fix commits, by session id
+	fixesHead     map[string]string
+	presetsLoaded bool
+	presets       []string
+	presetText    map[string]string
+	commentStyle  string
+	fixInstr      string
 }
 
 type (
@@ -66,6 +72,11 @@ type (
 	sessionRemovedMsg struct {
 		s   app.AgentSession
 		err error
+	}
+	removalWarningMsg struct {
+		s    app.AgentSession
+		lost string
+		err  error
 	}
 	skillsMsg struct {
 		have map[string]bool
@@ -83,12 +94,47 @@ type (
 
 const agentPollInterval = 3 * time.Second
 
+func (m *Model) invalidateAgentFiles() {
+	m.ag.presetsLoaded = false
+	m.ag.presets = nil
+	m.ag.presetText = nil
+	m.ag.commentStyle = ""
+	m.ag.fixInstr = ""
+}
+
+func (m *Model) ensureAgentFiles() {
+	if m.ag.presetsLoaded {
+		return
+	}
+	m.ag.presetsLoaded = true
+	m.ag.presets = app.Presets()
+	m.ag.presetText = make(map[string]string, len(m.ag.presets))
+	for _, p := range m.ag.presets {
+		m.ag.presetText[p] = app.Preset(p)
+	}
+	m.ag.commentStyle = app.CommentStyle()
+	m.ag.fixInstr = app.FixInstructions()
+}
+
+func (m *Model) presetPrompt(name string) string {
+	m.ensureAgentFiles()
+	if txt, ok := m.ag.presetText[name]; ok {
+		return txt
+	}
+	txt := app.Preset(name)
+	if m.ag.presetText == nil {
+		m.ag.presetText = map[string]string{}
+	}
+	m.ag.presetText[name] = txt
+	return txt
+}
+
 // agentsOff is why Agent Sessions cannot run, or "".
 func (m *Model) agentsOff() string {
 	if m.llm.opts.NoLLM {
 		return "Agent Sessions are off with --no-llm"
 	}
-	if _, err := exec.LookPath("claude"); err != nil {
+	if !m.hasCLI("claude") {
 		return "Agent Sessions need the claude CLI: it is not installed"
 	}
 	return ""
@@ -107,6 +153,8 @@ func (m *Model) openAgents() tea.Cmd {
 }
 
 func (m *Model) showAgents(pr github.PR, wt repo.Worktree) tea.Cmd {
+	m.invalidateAgentFiles()
+	m.ensureAgentFiles()
 	m.ag.p = agentsPanel{pr: pr, wt: wt}
 	m.ov, m.ovTop = agentsOverlay, 0
 	return tea.Batch(m.loadSessions(), m.pollAgents(), m.checkSkills())
@@ -171,7 +219,8 @@ func (m *Model) agentRows() []agentRow {
 	for i := range m.ag.sessions[m.ag.p.pr.Number] {
 		rs = append(rs, agentRow{session: &m.ag.sessions[m.ag.p.pr.Number][i]})
 	}
-	for _, p := range app.Presets() {
+	m.ensureAgentFiles()
+	for _, p := range m.ag.presets {
 		rs = append(rs, agentRow{preset: p})
 	}
 	return append(rs, agentRow{file: "comments"}, agentRow{file: "fixes"})
@@ -244,7 +293,7 @@ func (m *Model) agentsUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			}
 			return nil, true
 		}
-		if n := m.changed(a.sessions, msg.s); n != "" {
+		if n := m.changed(a.sessions, msg.s); n != "" && m.armed == "" && a.p.confirm == "" {
 			m.note = n
 		}
 		a.sessions = msg.s
@@ -294,6 +343,11 @@ func (m *Model) agentsUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		a.sessions[msg.s.PR] = append([]app.AgentSession{msg.s}, a.sessions[msg.s.PR]...)
 		m.note = fmt.Sprintf("Agent Session %s started on #%d · enter opens it, a attaches", msg.s.ID, msg.s.PR)
 		return m.loadSessions(), true
+	case removalWarningMsg:
+		if m.ag.p.confirm == msg.s.ID {
+			m.note = formatRemovalWarning(msg.s, msg.lost, msg.err)
+		}
+		return nil, true
 	case sessionRemovedMsg:
 		delete(a.busy, msg.s.ID)
 		if msg.err != nil {
@@ -406,13 +460,17 @@ func (m *Model) agentsKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		if p.confirm != s.ID {
 			p.confirm = s.ID
-			m.note = m.removalWarning(*s)
-			return nil
+			rs := *s
+			m.note = formatRemovalWarning(rs, "", nil)
+			return func() tea.Msg {
+				lost, err := app.RemovalLoses(rs)
+				return removalWarningMsg{s: rs, lost: lost, err: err}
+			}
 		}
 		p.confirm = ""
 		m.setBusy(s.ID, "removing")
 		r, rs := m.repo, *s
-		return func() tea.Msg { return sessionRemovedMsg{rs, app.RemoveAgentSession(r, rs)} }
+		return tea.Batch(m.ensureSpinner(), func() tea.Msg { return sessionRemovedMsg{rs, app.RemoveAgentSession(r, rs)} })
 	}
 	return nil
 }
@@ -437,7 +495,7 @@ func (m *Model) previewKey(k string) tea.Cmd {
 	case "i":
 		p.noteIn = input{on: true, text: p.note, multi: true}
 	case "enter":
-		if miss := m.missing(app.Preset(p.preview) + "\n" + p.note); len(miss) > 0 && p.anyway != p.preview {
+		if miss := m.missing(m.presetPrompt(p.preview) + "\n" + p.note); len(miss) > 0 && p.anyway != p.preview {
 			p.anyway = p.preview
 			m.note = fmt.Sprintf("%s not available to the session · enter again starts anyway", strings.Join(miss, ", "))
 			return nil
@@ -455,7 +513,7 @@ func (m *Model) previewKey(k string) tea.Cmd {
 // this PR, and what r3 adds around them.
 func (m *Model) previewLines(w int) []string {
 	p := &m.ag.p
-	text := app.Preset(p.preview)
+	text := m.presetPrompt(p.preview)
 	head := func(title, sub string) string { return " " + accent.Render(title) + dim.Render("  "+sub) }
 	k := func(key, label string) string { return bold.Render(key) + " " + dim.Render(label) + "   " }
 	lines := []string{head("PRESET "+strings.ToUpper(p.preview), "the prompt the Agent Session starts with"),
@@ -545,10 +603,7 @@ func headWorktree(r *repo.Repo, pr github.PR, wt repo.Worktree) (repo.Worktree, 
 	return app.CheckoutPR(r, pr)
 }
 
-// sessionRuns are the Findings of the open PR's Agent Sessions, as finished
-// runs for the drawer's whole-PR scope. The cache is read once per PR.
 func (m *Model) sessionRuns(sc agent.Scope) []*run {
-	m.cachedReviews()
 	var rs []*run
 	for _, id := range slices.Sorted(maps.Keys(m.ag.reviews)) {
 		rv := m.ag.reviews[id]
@@ -573,10 +628,9 @@ func (m *Model) editInEditor(path string, err error) tea.Cmd {
 	return tea.ExecProcess(exec.Command(ed[0], append(ed[1:], path)...), func(err error) tea.Msg { return editorDoneMsg{err} })
 }
 
-// removalWarning is what the first x says: what removing s deletes.
-func (m *Model) removalWarning(s app.AgentSession) string {
+func formatRemovalWarning(s app.AgentSession, lost string, err error) string {
 	what := "its worktree"
-	if lost, err := app.RemovalLoses(s); err != nil {
+	if err != nil {
 		what += " (cannot tell what it holds: " + err.Error() + ")"
 	} else if lost != "" {
 		what += " with " + lost + " no branch has"
@@ -741,10 +795,10 @@ func reviewTally(rv app.SessionReview) string {
 }
 
 // rowLabel is a Preset or settings row's name and description.
-func rowLabel(r agentRow) (string, string) {
+func (m *Model) rowLabel(r agentRow) (string, string) {
 	switch {
 	case r.preset != "":
-		first, _, _ := strings.Cut(app.Preset(r.preset), "\n")
+		first, _, _ := strings.Cut(m.presetPrompt(r.preset), "\n")
 		return r.preset, dim.Render(first)
 	case r.file == "comments":
 		return "Comment style", dim.Render("how Findings are worded as comments")
@@ -753,14 +807,15 @@ func rowLabel(r agentRow) (string, string) {
 }
 
 // rowText is the text a Preset or settings row runs with, "" for a session.
-func rowText(r agentRow) string {
+func (m *Model) rowText(r agentRow) string {
+	m.ensureAgentFiles()
 	switch {
 	case r.preset != "":
-		return app.Preset(r.preset)
+		return m.presetPrompt(r.preset)
 	case r.file == "comments":
-		return app.CommentStyle()
+		return m.ag.commentStyle
 	case r.file == "fixes":
-		return app.FixInstructions()
+		return m.ag.fixInstr
 	}
 	return ""
 }
@@ -925,8 +980,8 @@ func (m *Model) agentsLines(w int) []string {
 		if r.session != nil {
 			text = m.sessionRow(*r.session)
 		} else {
-			name, desc := rowLabel(r)
-			if miss := m.missing(rowText(r)); len(miss) > 0 {
+			name, desc := m.rowLabel(r)
+			if miss := m.missing(m.rowText(r)); len(miss) > 0 {
 				desc = warn.Render("✗ missing " + strings.Join(miss, ", "))
 			}
 			text = fmt.Sprintf("%-18s", name) + desc

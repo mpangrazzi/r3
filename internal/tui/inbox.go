@@ -50,6 +50,9 @@ type inboxState struct {
 	commitsErr   error
 	filter       string
 	cursor       int
+	top          int
+	bodyY        int
+	rowHits      []int
 }
 
 type inboxPollMsg struct{}
@@ -221,8 +224,9 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 				s.filter = string(r[:len(r)-1])
 			}
 		case "ctrl+t":
-			m.note = "Colors: " + m.cycleColorTheme()
-			return nil, true
+			label, cmd := m.cycleColorTheme()
+			m.note = "Colors: " + label
+			return cmd, true
 		case "ctrl+r":
 			return m.refreshInbox(), true
 		case "ctrl+a":
@@ -230,6 +234,8 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 				m.note = off
 				return nil, true
 			}
+			m.invalidateAgentFiles()
+			m.ensureAgentFiles()
 			m.ag.p = agentsPanel{all: true}
 			m.ov, m.ovTop = agentsOverlay, 0
 			return tea.Batch(m.loadSessions(), m.pollAgents(), m.checkSkills()), true
@@ -300,13 +306,12 @@ func (m *Model) inboxView() string {
 		rightHdr = lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render(fmt.Sprintf("%s Opening #%d…", m.spinFrame(), s.opening))
 	case s.openingLabel != "":
 		rightHdr = lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true).Render(fmt.Sprintf("%s Opening %s…", m.spinFrame(), s.openingLabel))
-	case m.note != "":
-		rightHdr = accent.Render(m.note)
 	case m.update != "":
 		rightHdr = accent.Render(m.update)
 	default:
 		rightHdr = dim.Render(currentPalette.label)
 	}
+	m.mouse.setTabHits(ansi.StringWidth(brand)+1, ansi.StringWidth(prTabStr), ansi.StringWidth(brand)+1+ansi.StringWidth(prTabStr)+1, ansi.StringWidth(cmTabStr))
 	hdrGap := max(1, m.w-ansi.StringWidth(brand)-ansi.StringWidth(tabs)-ansi.StringWidth(repoLabel)-ansi.StringWidth(rightHdr)-1)
 	header := barLine(brand+tabs+repoLabel+strings.Repeat(" ", hdrGap)+rightHdr, m.w, p.headerBG)
 
@@ -320,6 +325,7 @@ func (m *Model) inboxView() string {
 	bodyH := max(4, m.h-3)
 	iw := panelInnerW(m.w)
 	var lines []string
+	var hits []int
 	cur := 0
 	panelTitle := "Pull Requests"
 	sub := ""
@@ -327,7 +333,9 @@ func (m *Model) inboxView() string {
 	if s.tab == commitsInboxTab {
 		panelTitle = "Recent Commits"
 		if s.commitsErr != nil {
-			lines = append(lines, wrap("Could not read git log: "+s.commitsErr.Error(), iw)...)
+			for _, l := range wrap("Could not read git log: "+s.commitsErr.Error(), iw) {
+				lines, hits = append(lines, l), append(hits, -1)
+			}
 		} else {
 			cs := app.FilterCommits(s.commits, s.filter)
 			sub = fmt.Sprintf("%d commits", len(cs))
@@ -335,46 +343,48 @@ func (m *Model) inboxView() string {
 				if i == s.cursor {
 					cur = len(lines)
 				}
-				lines = append(lines, commitRow(c, i == s.cursor, iw))
+				lines, hits = append(lines, commitRow(c, i == s.cursor, iw)), append(hits, i)
 			}
 			if len(cs) == 0 {
-				lines = append(lines, dim.Render(" No commits match."))
+				lines, hits = append(lines, dim.Render(" No commits match.")), append(hits, -1)
 			}
 		}
 	} else {
 		totalPRs := 0
 		switch {
 		case s.err != nil:
-			lines = append(lines, wrap("Could not load the Inbox: "+s.err.Error(), iw)...)
+			for _, l := range wrap("Could not load the Inbox: "+s.err.Error(), iw) {
+				lines, hits = append(lines, l), append(hits, -1)
+			}
 		case !s.loaded:
-			lines = append(lines, "", "  "+lipgloss.NewStyle().Foreground(p.cyanColor).Render(m.spinFrame()+" Loading…"))
+			lines, hits = append(lines, "", "  "+lipgloss.NewStyle().Foreground(p.cyanColor).Render(m.spinFrame()+" Loading…")), append(hits, -1, -1)
 		default:
 			i := 0
 			secHdr := lipgloss.NewStyle().Foreground(p.cyanColor).Bold(true)
 			hiHdr := lipgloss.NewStyle().Foreground(p.warnColor).Bold(true)
 			for _, sec := range s.visible() {
 				if len(lines) > 0 {
-					lines = append(lines, "")
+					lines, hits = append(lines, ""), append(hits, -1)
 				}
 				if sec.Highlight {
-					lines = append(lines, " "+hiHdr.Render(fmt.Sprintf("★ %s  %d", sec.Title, len(sec.Items))))
+					lines, hits = append(lines, " "+hiHdr.Render(fmt.Sprintf("★ %s  %d", sec.Title, len(sec.Items)))), append(hits, -1)
 				} else {
-					lines = append(lines, " "+secHdr.Render(fmt.Sprintf("%s  %d", sec.Title, len(sec.Items))))
+					lines, hits = append(lines, " "+secHdr.Render(fmt.Sprintf("%s  %d", sec.Title, len(sec.Items)))), append(hits, -1)
 				}
 				for _, it := range sec.Items {
 					if i == s.cursor {
 						cur = len(lines)
 					}
-					lines = append(lines, inboxRow(it, i == s.cursor, sec.Highlight, s.progress[it.Number], agentSummary(m.ag.sessions[it.Number]), iw))
+					lines, hits = append(lines, inboxRow(it, i == s.cursor, sec.Highlight, s.progress[it.Number], agentSummary(m.ag.sessions[it.Number]), iw)), append(hits, i)
 					i++
 				}
 				if len(sec.Items) == 0 {
-					lines = append(lines, dim.Render("   none"))
+					lines, hits = append(lines, dim.Render("   none")), append(hits, -1)
 				}
 			}
 			totalPRs = i
 			if i == 0 && s.filter != "" {
-				lines = append(lines, dim.Render(" No PR matches."))
+				lines, hits = append(lines, dim.Render(" No PR matches.")), append(hits, -1)
 			}
 		}
 		if s.loaded && s.err == nil {
@@ -385,12 +395,15 @@ func (m *Model) inboxView() string {
 		}
 	}
 	ih := max(1, bodyH-2)
-	top := 0
-	if cur >= ih {
-		top = cur - ih + 1
+	s.top = clamp(s.top, max(0, cur-ih+1), cur)
+	s.top = clamp(s.top, 0, max(0, len(lines)-ih))
+	s.bodyY = 3
+	s.rowHits = nil
+	if s.top < len(hits) {
+		s.rowHits = hits[s.top:min(len(hits), s.top+ih)]
 	}
-	vis := lines[min(top, len(lines)):]
-	mainPanel := m.renderPanel(paneInbox, 0, 2, panelTitle, sub, vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: top, visible: ih, total: len(lines)})
+	vis := lines[min(s.top, len(lines)):]
+	mainPanel := m.renderPanel(paneInbox, 0, 2, panelTitle, sub, vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: s.top, visible: ih, total: len(lines)})
 	if m.ov == agentsOverlay {
 		mainPanel = m.overlayView(bodyH, 2)
 	}
@@ -400,15 +413,25 @@ func (m *Model) inboxView() string {
 	if s.tab == commitsInboxTab {
 		tabLabel = "Pull Requests"
 	}
-	footerContent := keycap("tab", tabLabel) + keycap("type", "Filter") + keycap("↑/↓", "Move") + hotcap("enter", "Open") + keycap("ctrl+a", m.agentsLabel()) + keycap("ctrl+r", "Refresh") + keycap("esc", "Quit")
-	if s.opening > 0 {
-		footerContent = lipgloss.NewStyle().Foreground(p.cyanColor).Render(fmt.Sprintf(" %s Opening #%d… · ", m.spinFrame(), s.opening)) + footerContent
-	} else if s.openingLabel != "" {
-		footerContent = lipgloss.NewStyle().Foreground(p.cyanColor).Render(fmt.Sprintf(" %s Opening %s… · ", m.spinFrame(), s.openingLabel)) + footerContent
+	var footerContent string
+	if m.note != "" {
+		footerContent = dim.Render(" " + m.note)
+	} else {
+		footerContent = fitKeycaps(
+			[]string{hotcap("enter", "Open")},
+			[]string{keycap("tab", tabLabel), keycap("type", "Filter"), keycap("↑/↓", "Move"), keycap("ctrl+a", m.agentsLabel()), keycap("ctrl+r", "Refresh")},
+			[]string{keycap("esc", "Quit")},
+			m.w,
+		)
+		if s.opening > 0 {
+			footerContent = lipgloss.NewStyle().Foreground(p.cyanColor).Render(fmt.Sprintf(" %s Opening #%d… · ", m.spinFrame(), s.opening)) + footerContent
+		} else if s.openingLabel != "" {
+			footerContent = lipgloss.NewStyle().Foreground(p.cyanColor).Render(fmt.Sprintf(" %s Opening %s… · ", m.spinFrame(), s.openingLabel)) + footerContent
+		}
 	}
 	footer := barLine(footerContent, m.w, p.footerBG)
 
-	return lipgloss.JoinVertical(lipgloss.Left, header, filterBar, mainPanel, footer)
+	return joinVertical(header, filterBar, mainPanel, footer)
 }
 
 func commitRow(c repo.RecentCommit, on bool, w int) string {

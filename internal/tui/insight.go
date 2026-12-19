@@ -84,6 +84,16 @@ func insightKeys() []keyDef {
 	return ks
 }
 
+func (m *Model) prepareScope(sc agent.Scope) {
+	m.loadCached(sc)
+	if m.wt.Path != "" {
+		_ = m.benchPlan(sc)
+	}
+	if sc.Kind == agent.PRScope {
+		m.cachedReviews()
+	}
+}
+
 func (m *Model) toggleDrawer() tea.Cmd {
 	m.ins.open = !m.ins.open
 	m.ins.page = findingPage{}
@@ -178,6 +188,7 @@ func (m *Model) scope() agent.Scope {
 func (m *Model) runInsight(i int) tea.Cmd {
 	m.ins.open = true
 	d, sc := agent.Insights[i], m.scope()
+	m.prepareScope(sc)
 	if sc.Kind > d.Widest {
 		m.note = d.Name + " needs a narrower scope: press w"
 		return nil
@@ -362,7 +373,6 @@ func (m *Model) loadCached(sc agent.Scope) {
 
 // shown is the runs of sc, and the Findings of those that are done.
 func (m *Model) shown(sc agent.Scope) (rs []*run, fs []agent.Finding) {
-	m.loadCached(sc)
 	for _, r := range m.ins.runs {
 		if r.sc.Key() == sc.Key() {
 			rs, fs = append(rs, r), append(fs, r.fs...)
@@ -391,6 +401,7 @@ func (m *Model) stepFinding(d int) {
 		return
 	}
 	sc := m.scope()
+	m.prepareScope(sc)
 	_, fs := m.shown(sc)
 	if len(fs) == 0 {
 		m.ins.open = true
@@ -467,7 +478,7 @@ func (m *Model) drawerView(y int) string {
 	default:
 		var menu []string
 		for i, d := range agent.Insights {
-			if d.Backend == agent.Bench && len(m.benchPlan(sc)) == 0 {
+			if d.Backend == agent.Bench && len(m.ins.benches[sc.Key()]) == 0 {
 				continue
 			}
 			item := fmt.Sprintf("%d %s", i+1, d.Name)
@@ -481,7 +492,7 @@ func (m *Model) drawerView(y int) string {
 	rs, fs := m.shown(sc)
 	for _, r := range rs {
 		if r.kind.Command() {
-			lines = append(lines, commandLines(r)...)
+			lines = append(lines, commandLines(r, m.spinFrame())...)
 			continue
 		}
 		name := r.def.Name

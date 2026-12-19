@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 
@@ -25,12 +26,88 @@ type reviewedState struct {
 // because Change IDs of the hunk-only pass differ from the symbol pass. The
 // progress is saved when it is not what the file says, so that the Inbox
 // counts every PR r3 has opened.
-func (m *Model) loadReviewed() {
+type themeStat struct {
+	risky    bool
+	raised   int
+	nonNoise int
+}
+
+func (m *Model) recomputeThemeStats() {
+	if m.review == nil || len(m.review.Themes) == 0 {
+		m.themeStats = nil
+		m.themeDone = nil
+		return
+	}
+	stats := make([]themeStat, len(m.review.Themes))
+	for ti, t := range m.review.Themes {
+		var st themeStat
+		st.risky = m.review.Risky(t)
+		if !t.Noise {
+			st.raised = app.ThemeRaisedSignals(m.review, t)
+			for _, id := range t.ChangeIDs {
+				if c := m.review.Changes[id]; c != nil && c.Noise == "" {
+					st.nonNoise++
+				}
+			}
+		}
+		stats[ti] = st
+	}
+	m.themeStats = stats
+	m.recomputeThemeDone()
+}
+
+func (m *Model) recomputeThemeDone() {
+	if m.review == nil || len(m.review.Themes) == 0 {
+		m.themeDone = nil
+		return
+	}
+	done := make([]int, len(m.review.Themes))
+	if !m.parsing {
+		for ti, t := range m.review.Themes {
+			if t.Noise {
+				continue
+			}
+			for _, id := range t.ChangeIDs {
+				if c := m.review.Changes[id]; c != nil && c.Noise == "" && m.rd.set[id] {
+					done[ti]++
+				}
+			}
+		}
+	}
+	m.themeDone = done
+}
+
+func (m *Model) themeRisky(ti int) bool {
+	if ti >= 0 && ti < len(m.themeStats) {
+		return m.themeStats[ti].risky
+	}
+	return m.review.Risky(m.review.Themes[ti])
+}
+
+func (m *Model) themeRaised(ti int) int {
+	if ti >= 0 && ti < len(m.themeStats) {
+		return m.themeStats[ti].raised
+	}
+	return app.ThemeRaisedSignals(m.review, m.review.Themes[ti])
+}
+
+func (m *Model) themeProgress(ti int) (done, total int) {
+	if ti >= 0 && ti < len(m.themeStats) && ti < len(m.themeDone) {
+		if m.parsing {
+			return 0, 0
+		}
+		return m.themeDone[ti], m.themeStats[ti].nonNoise
+	}
+	return m.progress(m.review.Themes[ti].ChangeIDs)
+}
+
+func (m *Model) loadReviewed() tea.Cmd {
 	m.rd = reviewedState{set: map[string]bool{}}
 	p, err := app.ReviewedPathFor(m.repo.Owner, m.repo.Name, m.pr)
 	if err != nil {
 		m.note = "Reviewed marks are not saved: " + err.Error()
-		return
+		m.recomputeThemeDone()
+		return nil
 	}
 	m.rd.path = p
 	var f app.ReviewedFile
@@ -40,22 +117,28 @@ func (m *Model) loadReviewed() {
 	for _, id := range f.IDs {
 		m.rd.set[id] = true
 	}
+	m.recomputeThemeDone()
 	if m.overall() != f.Progress {
-		m.saveReviewed()
+		return m.saveReviewed()
 	}
+	return nil
 }
 
-func (m *Model) saveReviewed() {
+func (m *Model) saveReviewed() tea.Cmd {
 	if m.rd.path == "" {
-		return
+		return nil
 	}
 	prog := m.overall()
-	if err := app.SaveReviewedFile(m.rd.path, m.rd.set, prog); err != nil {
-		m.note = "Reviewed marks not saved: " + err.Error()
-		return
-	}
 	if m.inbox != nil && m.inbox.progress != nil {
 		m.inbox.progress[m.pr.Number] = prog
+	}
+	path := m.rd.path
+	snap := maps.Clone(m.rd.set)
+	return func() tea.Msg {
+		if err := app.SaveReviewedFile(path, snap, prog); err != nil {
+			return noteMsg("Reviewed marks not saved: " + err.Error())
+		}
+		return nil
 	}
 }
 
@@ -92,17 +175,23 @@ func (m *Model) toggleReviewed() tea.Cmd {
 	if !m.marksReady() || m.nav.tab == mapTab || m.nav.focus == onTheme {
 		return nil
 	}
-	id := m.change().ID
+	c := m.change()
+	id := c.ID
+	delta := 1
 	if m.rd.set[id] {
 		delete(m.rd.set, id)
+		delta = -1
 	} else {
 		m.rd.set[id] = true
 	}
-	m.saveReviewed()
+	if c.Noise == "" && m.nav.theme >= 0 && m.nav.theme < len(m.themeDone) && !m.review.Themes[m.nav.theme].Noise {
+		m.themeDone[m.nav.theme] += delta
+	}
+	saveCmd := m.saveReviewed()
 	if m.hidden(id) {
 		m.stepUnreviewed(1)
 	}
-	return nil
+	return saveCmd
 }
 
 func (m *Model) toggleNewOnly() tea.Cmd {
@@ -163,11 +252,11 @@ func (m *Model) reviewedTag(id string) string {
 	return ""
 }
 
-func (m *Model) progressTag(ids []string) string {
+func (m *Model) themeProgressTag(ti int) string {
 	if m.parsing {
 		return ""
 	}
-	if done, total := m.progress(ids); total > 0 {
+	if done, total := m.themeProgress(ti); total > 0 {
 		return dim.Render(fmt.Sprintf("  %d/%d reviewed", done, total))
 	}
 	return ""
@@ -177,6 +266,14 @@ func (m *Model) progressTag(ids []string) string {
 func (m *Model) overall() app.Progress {
 	if m.parsing {
 		return app.Progress{}
+	}
+	if m.review != nil && len(m.themeStats) == len(m.review.Themes) && len(m.themeDone) == len(m.review.Themes) {
+		var p app.Progress
+		for ti := range m.themeStats {
+			p.Done += m.themeDone[ti]
+			p.Total += m.themeStats[ti].nonNoise
+		}
+		return p
 	}
 	return app.OverallProgress(m.rd.set, m.review)
 }

@@ -189,6 +189,31 @@ func BenchmarkScrollTree(b *testing.B) {
 	}
 }
 
+func BenchmarkScrollTree50Threads(b *testing.B) {
+	h := openLarge(b)
+	exts := []string{".go", ".py", ".ts"}
+	nodes := make([]string, 0, 50)
+	for i := 1; len(nodes) < 50; i++ {
+		if i%10 == 0 {
+			continue
+		}
+		path := fmt.Sprintf("pkg%d/f%d%s", i%20, i, exts[i%3])
+		line := 4
+		if i == 1 {
+			line = 34
+		}
+		nodes = append(nodes, node(fmt.Sprintf("T%d", len(nodes)), path, "RIGHT", line, false, false, "review comment"))
+	}
+	h.Reply("gh", threads(nodes...))
+	s := h.Open("1", 160, 45)
+	if !strings.Contains(s.Frame(), "◆ 1") {
+		b.Fatalf("expected thread badge on tree row:\n%s", s.Frame())
+	}
+	for b.Loop() {
+		frames(s, "j", 1)
+	}
+}
+
 func BenchmarkScrollCode(b *testing.B) {
 	s := openLarge(b).Open("1", 160, 45)
 	toBigChange(b, s)

@@ -36,8 +36,8 @@ func (m *Model) refreshed(msg refreshedMsg) tea.Cmd {
 	}
 	m.pr, m.armed = msg.pr, "" // a Y or M pressed once was about the PR as painted
 	if msg.wt.Head == m.wt.Head && msg.wt.Base == m.wt.Base {
-		return nil
+		return m.loadThreads()
 	}
 	m.wt, m.note = msg.wt, fmt.Sprintf("The PR's head moved to %.7s: reloaded", msg.wt.Head)
-	return m.load(msg.wt)
+	return tea.Batch(m.load(msg.wt), m.loadThreads())
 }

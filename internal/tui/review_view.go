@@ -25,10 +25,10 @@ func (m *Model) reviewView() string {
 		}
 		lines = append(lines, "")
 	}
-	cur := 0
+	curStart, curEnd := 0, 0
 	for i, d := range rv.draft.Comments {
 		if i == rv.sel {
-			cur = len(lines)
+			curStart = len(lines)
 		}
 		at := fmt.Sprintf("%s:%d", d.Path, d.Line)
 		if d.Start != 0 {
@@ -40,10 +40,20 @@ func (m *Model) reviewView() string {
 		}
 		head := at + dim.Render("  "+d.Side) + sugTag + "  "
 		if rv.phase == composing && rv.edit == i {
-			w := max(12, iw-ansi.StringWidth(head)-2)
-			lines = append(lines, activeRow(head+rv.in.viewWidth(w), iw))
+			if strings.Contains(rv.in.text, "\n") {
+				lines = append(lines, activeRow(head, iw))
+				for _, sl := range rv.in.viewLines(max(12, iw-6)) {
+					lines = append(lines, "    "+sl)
+				}
+			} else {
+				w := max(12, iw-ansi.StringWidth(head)-2)
+				lines = append(lines, activeRow(head+rv.in.viewWidth(w), iw))
+			}
 			if d.Suggestion != nil {
 				lines = append(lines, suggestionPreviewLines(*d.Suggestion, iw)...)
+			}
+			if i == rv.sel {
+				curEnd = len(lines) - 1
 			}
 			continue
 		}
@@ -51,6 +61,9 @@ func (m *Model) reviewView() string {
 			lines = append(lines, activeRow(head+accent.Render("editing suggestion"), iw))
 			for _, sl := range rv.in.viewLines(max(12, iw-8)) {
 				lines = append(lines, dim.Render("    │ ")+addSty.Render("+ ")+sl)
+			}
+			if i == rv.sel {
+				curEnd = len(lines) - 1
 			}
 			continue
 		}
@@ -79,6 +92,9 @@ func (m *Model) reviewView() string {
 		if d.Suggestion != nil {
 			lines = append(lines, suggestionPreviewLines(*d.Suggestion, iw)...)
 		}
+		if i == rv.sel {
+			curEnd = len(lines) - 1
+		}
 	}
 	lines = append(lines, "")
 	var footer string
@@ -86,15 +102,16 @@ func (m *Model) reviewView() string {
 	case reviewing:
 		footer = keycap("j/k", "Move") + keycap("e", "Edit") + keycap("S", "Suggestion") + keycap("o", "Editor") + keycap("x", "Delete") + hotcap("s", "Submit") + keycap("esc", "Back")
 	case composing:
-		footer = keycap("enter", "Save") + keycap("esc", "Cancel")
+		footer = keycap("enter", "Save") + keycap("ctrl+j", "Newline") + keycap("esc", "Cancel")
 	case suggesting:
 		footer = keycap("enter", "Save Suggestion") + keycap("ctrl+j", "Newline") + keycap("esc", "Cancel")
 	case choosing:
-		cur = len(lines)
+		curStart = len(lines)
 		lines = append(lines, accent.Render("Verdict: ")+"a approve · r request changes · c comment")
+		curEnd = len(lines) - 1
 		footer = hotcap("a", "Approve") + keycap("r", "Request Changes") + keycap("c", "Comment") + keycap("esc", "Back")
 	case summarising:
-		cur = len(lines)
+		curStart = len(lines)
 		label := accent.Render("Summary (" + strings.ToLower(strings.ReplaceAll(rv.event, "_", " ")) + "): ")
 		if !strings.Contains(rv.in.text, "\n") {
 			lines = append(lines, label+rv.in.viewWidth(max(12, iw-ansi.StringWidth(label))))
@@ -104,24 +121,31 @@ func (m *Model) reviewView() string {
 				lines = append(lines, "  "+l)
 			}
 		}
+		curEnd = len(lines) - 1
 		footer = keycap("enter", "Send") + keycap("ctrl+j", "Newline") + keycap("esc", "Back")
 	case submitting:
-		cur = len(lines)
+		curStart = len(lines)
 		lines = append(lines, lipgloss.NewStyle().Foreground(p.cyanColor).Render(m.spinFrame()+" Submitting…"))
+		curEnd = len(lines) - 1
 		footer = dim.Render(" " + m.spinFrame() + " Submitting review…")
 	}
-	if rv.err != nil {
+	if m.armed != "" && m.note != "" {
+		footer = dim.Render(" " + m.note)
+	} else if rv.err != nil {
 		footer = delSty.Render(" " + rv.err.Error())
 	} else if m.note != "" {
 		footer = dim.Render(" " + m.note)
 	}
 	bodyH := max(4, m.h-2)
 	ih := max(1, bodyH-2)
-	top := 0
-	if cur >= ih {
-		top = cur - ih + 1
+	if curEnd >= rv.top+ih {
+		rv.top = curEnd - ih + 1
 	}
-	vis := lines[min(top, len(lines)):]
-	mainPanel := m.renderPanel(paneReview, 0, 1, "Pending Review", fmt.Sprintf("%d %s", len(rv.draft.Comments), plural(len(rv.draft.Comments), "draft")), vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: top, visible: ih, total: len(lines)})
-	return lipgloss.JoinVertical(lipgloss.Left, m.header(), mainPanel, barLine(footer, m.w, p.footerBG))
+	if curStart < rv.top {
+		rv.top = curStart
+	}
+	rv.top = clamp(rv.top, 0, max(0, len(lines)-ih))
+	vis := lines[min(rv.top, len(lines)):]
+	mainPanel := m.renderPanel(paneReview, 0, 1, "Pending Review", fmt.Sprintf("%d %s", len(rv.draft.Comments), plural(len(rv.draft.Comments), "draft")), vis, m.w, bodyH, true, p.mainBG, scrollInfo{top: rv.top, visible: ih, total: len(lines)})
+	return joinVertical(m.header(), mainPanel, barLine(footer, m.w, p.footerBG))
 }

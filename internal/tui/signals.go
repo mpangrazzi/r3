@@ -8,7 +8,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
-	"github.com/mpangrazzi/r3/internal/app"
 )
 
 var overSty = lipgloss.NewStyle().Foreground(lipgloss.Color("203")).Bold(true)
@@ -69,8 +68,8 @@ func overBadge(c *analysis.Change, room int) string {
 const minSym = 16
 
 // themeOver is the tree's suffix for a Theme: how many Signals the PR raised over threshold.
-func (m *Model) themeOver(t analysis.Theme) string {
-	n := app.ThemeRaisedSignals(m.review, t)
+func (m *Model) themeOver(ti int) string {
+	n := m.themeRaised(ti)
 	if n == 0 {
 		return ""
 	}

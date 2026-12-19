@@ -4,14 +4,17 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/agent"
+	"github.com/mpangrazzi/r3/internal/analysis"
 	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/repo"
 )
@@ -31,6 +34,7 @@ type (
 	}
 	fixesMsg struct {
 		id    string
+		head  string
 		fixes []repo.Fix
 		err   error
 	}
@@ -38,6 +42,16 @@ type (
 		id   string
 		nums []int
 		err  error
+	}
+	sessionSentMsg struct {
+		id       string
+		pr       int
+		head     string
+		rv       app.SessionReview
+		sent     app.Sent
+		fixSugs  []analysis.Suggestion
+		fixNoSug []string
+		err      error
 	}
 )
 
@@ -56,6 +70,7 @@ func (m *Model) pageSession() (app.AgentSession, bool) {
 func (m *Model) openPage(s app.AgentSession) tea.Cmd {
 	p := &m.ag.p
 	p.page, p.fsel, p.diff, p.text, m.ovTop = s.ID, 0, false, input{}, 0
+	m.invalidateAgentFiles()
 	m.cachedReviews()
 	return tea.Batch(m.loadReview(s), m.loadFixes(s))
 }
@@ -76,10 +91,50 @@ func (m *Model) loadReview(s app.AgentSession) tea.Cmd {
 	})
 }
 
+func worktreeHEAD(cwd string) string {
+	dotGit := filepath.Join(cwd, ".git")
+	info, err := os.Stat(dotGit)
+	if err != nil {
+		return ""
+	}
+	gitDir := dotGit
+	if !info.IsDir() {
+		b, err := os.ReadFile(dotGit)
+		if err != nil {
+			return ""
+		}
+		line, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir:")
+		if !ok {
+			return ""
+		}
+		gitDir = strings.TrimSpace(line)
+		if !filepath.IsAbs(gitDir) {
+			gitDir = filepath.Join(cwd, gitDir)
+		}
+	}
+	hb, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	if err != nil {
+		return ""
+	}
+	head := strings.TrimSpace(string(hb))
+	if ref, ok := strings.CutPrefix(head, "ref:"); ok {
+		rb, err := os.ReadFile(filepath.Join(gitDir, strings.TrimSpace(ref)))
+		if err == nil {
+			return strings.TrimSpace(string(rb))
+		}
+		return ""
+	}
+	return head
+}
+
 func (m *Model) loadFixes(s app.AgentSession) tea.Cmd {
+	head := worktreeHEAD(s.Cwd)
+	if head != "" && m.ag.fixesHead[s.ID] == head {
+		return nil
+	}
 	return func() tea.Msg {
 		fs, err := repo.Fixes(s.Cwd)
-		return fixesMsg{s.ID, fs, err}
+		return fixesMsg{s.ID, head, fs, err}
 	}
 }
 
@@ -102,32 +157,80 @@ func (m *Model) pageUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			if a.fixes == nil {
 				a.fixes = map[string][]repo.Fix{}
 			}
+			if a.fixesHead == nil {
+				a.fixesHead = map[string]string{}
+			}
 			a.fixes[msg.id] = msg.fixes
+			if msg.head != "" {
+				a.fixesHead[msg.id] = msg.head
+			}
 		}
+	case sessionSentMsg:
+		delete(a.busy, msg.id)
+		a.reviews[msg.id] = msg.rv
+		if m.screen != reviewScreen || m.pr.Number != msg.pr || m.wt.Head != msg.head {
+			return nil, true
+		}
+		var notes []string
+		var saveCmd tea.Cmd
+		if ds := msg.sent.Comments; len(ds) > 0 || msg.sent.Summary != "" {
+			m.rv.draft.Add(ds, msg.sent.Summary)
+			saveCmd = m.saveDraft()
+			how := "s submits it"
+			if len(msg.sent.Fixes) == 0 {
+				m.ov = noOverlay
+				m.openReview()
+			} else {
+				how = "P submits it"
+			}
+			notes = append(notes, fmt.Sprintf("%d Draft %s added to your pending Review · %s", len(ds), plural(len(ds), "Comment"), how))
+		}
+		if fs := msg.sent.Fixes; len(fs) > 0 {
+			for i, f := range fs {
+				e := &edit{n: len(m.ed.list) + 1, instr: f.Fix.Subject, summary: f.Finding.Text, step: accepted, diff: f.Fix.Patch,
+					sc: agent.Scope{Kind: agent.PRScope, Label: "fix from Agent Session " + msg.id}}
+				if i < len(msg.fixSugs) {
+					e.sug, e.noSug = msg.fixSugs[i], msg.fixNoSug[i]
+				}
+				e.via = byCommit
+				if e.noSug == "" && m.pr.CannotPush() != "" {
+					e.via = bySuggestion
+				}
+				m.ed.list = append(m.ed.list, e)
+			}
+			clear(m.fileLines)
+			m.ov = noOverlay
+			m.openDeliver()
+			notes = append(notes, fmt.Sprintf("%d %s ready to deliver · tab picks Commit or Suggestion · enter sends", len(fs), plural(len(fs), "fix")))
+		}
+		if msg.err != nil {
+			notes = append(notes, "Sending: "+msg.err.Error())
+		}
+		m.note = strings.Join(notes, " · ")
+		return saveCmd, true
 	case fixStartedMsg:
 		delete(a.busy, msg.id)
 		if msg.err != nil {
 			m.note = "Fixing: " + msg.err.Error()
 			return nil, true
 		}
-		m.edit(msg.id, func(rv *app.SessionReview) {
+		saveCmd := m.edit(msg.id, func(rv *app.SessionReview) {
 			for _, n := range msg.nums {
 				rv.Asked[n-1] = true
 			}
 		})
 		m.note = fmt.Sprintf("Session %s is fixing %d %s, one commit each · a attaches", msg.id, len(msg.nums), plural(len(msg.nums), "Finding"))
-		return m.loadSessions(), true
+		return tea.Batch(saveCmd, m.loadSessions()), true
 	default:
 		return nil, false
 	}
 	return nil, true
 }
 
-// edit changes session id's SessionReview and saves it.
-func (m *Model) edit(id string, f func(*app.SessionReview)) {
+func (m *Model) edit(id string, f func(*app.SessionReview)) tea.Cmd {
 	rv, ok := m.ag.reviews[id]
 	if !ok {
-		return
+		return nil
 	}
 	if rv.Decisions == nil {
 		rv.Decisions = map[int]string{}
@@ -140,8 +243,17 @@ func (m *Model) edit(id string, f func(*app.SessionReview)) {
 	}
 	f(&rv)
 	m.ag.reviews[id] = rv
-	if err := app.SaveReview(m.repo, rv); err != nil {
-		m.note = "Saving decisions: " + err.Error()
+	r := m.repo
+	snap := rv
+	snap.Findings = slices.Clone(rv.Findings)
+	snap.Decisions = maps.Clone(rv.Decisions)
+	snap.Asked = maps.Clone(rv.Asked)
+	snap.Sent = maps.Clone(rv.Sent)
+	return func() tea.Msg {
+		if err := app.SaveReview(r, snap); err != nil {
+			return noteMsg("Saving decisions: " + err.Error())
+		}
+		return nil
 	}
 }
 
@@ -161,7 +273,7 @@ func (m *Model) pageKey(msg tea.KeyPressMsg) tea.Cmd {
 			text := strings.TrimSpace(p.text.text)
 			p.text = input{}
 			if text != "" {
-				m.edit(s.ID, func(rv *app.SessionReview) { rv.Findings[p.fsel].Text = text })
+				return m.edit(s.ID, func(rv *app.SessionReview) { rv.Findings[p.fsel].Text = text })
 			}
 		}
 		return nil
@@ -185,12 +297,16 @@ func (m *Model) pageKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "k", "up":
 		p.fsel, p.diff = max(i-1, 0), false
 	case "c", "f", "s":
+		if m.ag.busy[s.ID] == "sending" {
+			m.note = "Sending is still running"
+			return nil
+		}
 		if rv.Sent[i] {
 			m.note = "Already sent: change it in P or the Deliver pane"
 			return nil
 		}
 		d := map[string]string{"c": "comment", "f": "fix", "s": "skip"}[k]
-		m.edit(s.ID, func(rv *app.SessionReview) {
+		saveCmd := m.edit(s.ID, func(rv *app.SessionReview) {
 			if rv.Decisions[i] == d {
 				delete(rv.Decisions, i)
 			} else {
@@ -200,7 +316,12 @@ func (m *Model) pageKey(msg tea.KeyPressMsg) tea.Cmd {
 		if p.fsel < len(rv.Findings)-1 && m.ag.reviews[s.ID].Decisions[i] != "" {
 			p.fsel++ // on to the next Finding
 		}
+		return saveCmd
 	case "e":
+		if m.ag.busy[s.ID] == "sending" {
+			m.note = "Sending is still running"
+			return nil
+		}
 		p.text = input{on: true, text: rv.Findings[i].Text, multi: true}
 	case "d":
 		if _, ok := app.FixFor(m.ag.fixes[s.ID], i+1); ok {
@@ -224,7 +345,9 @@ func (m *Model) showFinding(f agent.Finding) tea.Cmd {
 		return nil
 	}
 	m.ov, m.ins.open, m.ins.wide = noOverlay, true, int(agent.PRScope)
+	m.cachedReviews()
 	sc := m.scope()
+	m.prepareScope(sc)
 	_, fs := m.shown(sc)
 	for i, g := range fs {
 		if g.Insight == f.Insight && g.File == f.File && g.Line == f.Line {
@@ -257,50 +380,41 @@ func (m *Model) askFixes(s app.AgentSession, rv app.SessionReview) tea.Cmd {
 	return func() tea.Msg { return fixStartedMsg{s.ID, nums, app.FixFindings(s, nums, fs)} }
 }
 
-// send has app.SendSession send what is decided and ready: comments to
-// the pending review, fixes to the Deliver pane. It runs in Update, like
-// any Edit's apply, so nothing changes the session's review meanwhile.
 func (m *Model) send(s app.AgentSession, rv app.SessionReview) tea.Cmd {
 	fixes := m.ag.fixes[s.ID]
 	if c, f := rv.Ready(fixes); len(c) == 0 && len(f) == 0 {
 		m.note = "Nothing to send yet: mark Findings c to comment, or f then F to fix"
 		return nil
 	}
-	rv, sent, err := app.SendSession(m.repo, m.wt, rv, fixes)
-	m.ag.reviews[s.ID] = rv
-	var notes []string
-	if ds := sent.Comments; len(ds) > 0 || sent.Summary != "" {
-		m.rv.draft.Add(ds, sent.Summary)
-		m.saveDraft()
-		how := "s submits it"
-		if len(sent.Fixes) == 0 {
-			m.ov = noOverlay
-			m.openReview()
-		} else {
-			how = "P submits it" // the Deliver pane opens for the Fixes instead
-		}
-		notes = append(notes, fmt.Sprintf("%d Draft %s added to your pending Review · %s", len(ds), plural(len(ds), "Comment"), how))
+	if m.ag.busy[s.ID] != "" {
+		return nil
 	}
-	if fs := sent.Fixes; len(fs) > 0 {
-		for _, f := range fs {
-			e := &edit{n: len(m.ed.list) + 1, instr: f.Fix.Subject, summary: f.Finding.Text, step: accepted, diff: f.Fix.Patch,
-				sc: agent.Scope{Kind: agent.PRScope, Label: "fix from Agent Session " + s.ID}}
-			m.ed.list = append(m.ed.list, e)
-			m.choose(e)
-			if m.pr.CannotPush() == "" {
-				e.via = byCommit
+	m.setBusy(s.ID, "sending")
+	r, wt, prNum := m.repo, m.wt, m.pr.Number
+	fixesSnap := slices.Clone(fixes)
+	rvSnap := rv
+	rvSnap.Findings = slices.Clone(rv.Findings)
+	rvSnap.Decisions = maps.Clone(rv.Decisions)
+	rvSnap.Asked = maps.Clone(rv.Asked)
+	rvSnap.Sent = maps.Clone(rv.Sent)
+	return tea.Batch(m.ensureSpinner(), func() tea.Msg {
+		rv, sent, err := app.SendSession(r, wt, rvSnap, fixesSnap)
+		var sugs []analysis.Suggestion
+		var noSugs []string
+		if len(sent.Fixes) > 0 {
+			diff, derr := r.Diff(wt)
+			sugs = make([]analysis.Suggestion, len(sent.Fixes))
+			noSugs = make([]string, len(sent.Fixes))
+			for i, f := range sent.Fixes {
+				if derr != nil {
+					noSugs[i] = derr.Error()
+				} else {
+					sugs[i], noSugs[i] = analysis.SuggestionFor(diff, f.Fix.Patch)
+				}
 			}
 		}
-		clear(m.fileLines)
-		m.ov = noOverlay
-		m.openDeliver()
-		notes = append(notes, fmt.Sprintf("%d %s ready to deliver · tab picks Commit or Suggestion · enter sends", len(fs), plural(len(fs), "fix")))
-	}
-	if err != nil {
-		notes = append(notes, "Sending: "+err.Error())
-	}
-	m.note = strings.Join(notes, " · ")
-	return nil
+		return sessionSentMsg{id: s.ID, pr: prNum, head: wt.Head, rv: rv, sent: sent, fixSugs: sugs, fixNoSug: noSugs, err: err}
+	})
 }
 
 // findingState is where Finding i stands, in words, and whether it is done.
@@ -487,9 +601,9 @@ func (m *Model) findingDetail(s app.AgentSession, f agent.Finding, i, w int) []s
 			}
 			switch {
 			case strings.HasPrefix(l, "+"):
-				l = accent.Render(l)
+				l = addSty.Render(l)
 			case strings.HasPrefix(l, "-"):
-				l = warn.Render(l)
+				l = delSty.Render(l)
 			case strings.HasPrefix(l, "@@"), strings.HasPrefix(l, " "):
 				l = dim.Render(l)
 			}
@@ -505,14 +619,13 @@ func (m *Model) findingDetail(s app.AgentSession, f agent.Finding, i, w int) []s
 
 // codeAround is the PR head's code at f's line, two lines either side.
 func (m *Model) codeAround(f agent.Finding) []string {
-	if m.wt.Path == "" || f.Line <= 0 {
+	if f.Line <= 0 {
 		return nil
 	}
-	b, err := os.ReadFile(filepath.Join(m.wt.Path, filepath.FromSlash(f.File)))
-	if err != nil {
+	src := m.headFileLines(f.File)
+	if src == nil {
 		return nil
 	}
-	src := strings.Split(string(b), "\n")
 	var out []string
 	for n := max(1, f.Line-2); n <= min(len(src), f.Line+2); n++ {
 		l := strings.ReplaceAll(src[n-1], "\t", "    ")

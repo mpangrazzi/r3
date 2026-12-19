@@ -203,7 +203,8 @@ func TestInlineDraftEditAndDelete(t *testing.T) {
 	s.Keys("enter")
 	expect(t, s.Frame(), []string{"✎ draft: initial edited"}, nil)
 
-	// Press X while on the draft row to delete it inline.
+	s.Keys("X")
+	expect(t, s.Frame(), []string{"X again deletes this Draft Comment", "initial edited"}, nil)
 	s.Keys("X")
 	expect(t, s.Frame(), []string{"Draft deleted"}, []string{"initial edited"})
 }

@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -82,6 +82,15 @@ type editDoneMsg struct {
 	err  error
 }
 
+type editAppliedMsg struct {
+	e     *edit
+	err   error
+	sug   analysis.Suggestion
+	noSug string
+}
+
+type scratchRemovedMsg struct{ err error }
+
 func editKeys() []keyDef {
 	return []keyDef{
 		{"e", "edit", "Edit: instruct the agent to change the line, range (v), Change or Code Area", (*Model).startEdit},
@@ -107,7 +116,7 @@ func (m *Model) editOff() string {
 	if !p.Repo {
 		return fmt.Sprintf("Edits require --provider claude or codex (current: %s)", p.Name)
 	}
-	if _, err := exec.LookPath(p.Name); err != nil {
+	if !m.hasCLI(p.Name) {
 		return "LLM Edits off: " + p.Name + " is not installed"
 	}
 	if m.wt.Path == "" {
@@ -172,9 +181,8 @@ func (m *Model) queueEdit(instr string, sc agent.Scope) tea.Cmd {
 	e := &edit{n: len(m.ed.list) + 1, instr: instr, sc: sc}
 	m.ed.list, m.ed.show = append(m.ed.list, e), nil
 	dir, err := m.repo.ScratchDir(m.pr.Number)
-	if err != nil {
-		m.fail(e, err)
-		return nil
+	if dir == "" || err != nil {
+		return m.fail(e, err)
 	}
 	e.dir = dir
 	var diffs []string // of the accepted Edits
@@ -198,15 +206,42 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		return cmd, true
 	}
 	switch msg := msg.(type) {
+	case scratchRemovedMsg:
+		if msg.err != nil {
+			m.note = "removing an Edit worktree: " + msg.err.Error()
+		}
+		return nil, true
+	case editAppliedMsg:
+		e := msg.e
+		delete(m.ag.busy, fmt.Sprintf("edit-%d", e.n))
+		if !slices.Contains(m.ed.list, e) {
+			return m.release(e), true
+		}
+		switch {
+		case errors.Is(msg.err, repo.ErrConflict):
+			e.step = conflict
+			m.note = fmt.Sprintf("Edit %d conflicts with what the PR worktree holds now: t re-runs it", e.n)
+		case msg.err != nil:
+			m.note = msg.err.Error()
+			return nil, true
+		default:
+			e.step, m.ed.show = accepted, nil
+			clear(m.fileLines)
+			e.sug, e.noSug = msg.sug, msg.noSug
+			e.via = byCommit
+			if e.noSug == "" {
+				e.via = bySuggestion
+			}
+			m.note = fmt.Sprintf("Edit %d accepted into the PR worktree · D delivers it", e.n)
+		}
+		return m.release(e), true
 	case editAddedMsg:
 		e := msg.e
 		if e.step != queued { // discarded meanwhile
-			m.repo.RemoveScratch(msg.dir)
-			return nil, true
+			return m.removeScratchCmd(msg.dir), true
 		}
 		if msg.err != nil {
-			m.fail(e, msg.err)
-			return nil, true
+			return m.fail(e, msg.err), true
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		e.step, e.cancel = editing, cancel
@@ -233,9 +268,9 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		switch {
 		case e.step != editing: // discarded meanwhile, worktree and all
 		case msg.err != nil:
-			m.fail(e, msg.err)
+			return m.fail(e, msg.err), true
 		case strings.TrimSpace(msg.diff) == "":
-			m.fail(e, errors.New("the agent changed nothing"))
+			return m.fail(e, errors.New("the agent changed nothing")), true
 		default:
 			e.step, e.diff, e.summary = ready, msg.diff, msg.res.Summary
 			m.note = fmt.Sprintf("Edit %d ready · E to review", e.n)
@@ -256,47 +291,88 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			case cancel:
 				m.ed.in = input{}
 			case submit:
+				var rel tea.Cmd
 				if f := m.ed.from; f != nil && f.live() {
 					f.step = discarded
-					m.release(f)
+					rel = m.release(f)
 				}
 				instr := strings.TrimSpace(m.ed.in.text)
 				m.ed.in = input{}
-				return m.queueEdit(instr, m.ed.sc), true
+				return tea.Batch(rel, m.queueEdit(instr, m.ed.sc)), true
 			}
 			return nil, true
 		}
 		if m.ed.show == nil || m.rv.phase != reading || m.th.reply.on || m.ins.ask.on {
 			return nil, false // another prompt owns the keys
 		}
-		switch msg.String() {
+		k := msg.String()
+		if k == "ctrl+c" {
+			return nil, false
+		}
+		page := max(1, (m.h-6)/2)
+		switch k {
 		case "j", "down":
 			m.ed.top++
 		case "k", "up":
 			m.ed.top = max(0, m.ed.top-1)
-		case "esc":
+		case "pgdown", "ctrl+d":
+			m.ed.top += page
+		case "pgup", "ctrl+u":
+			m.ed.top = max(0, m.ed.top-page)
+		case "esc", "q":
 			m.ed.show = nil
-		default:
-			return nil, false
+		case "a":
+			return m.acceptEdit(), true
+		case "X":
+			return m.discardEdit(), true
+		case "t":
+			return m.retryEdit(), true
+		case "E":
+			return m.nextEdit(), true
+		case "D":
+			return m.openDeliver(), true
+		case "?", ":", "A":
+			return keyByName(k).do(m), true
 		}
 		return nil, true
 	}
 	return nil, false
 }
 
-func (m *Model) fail(e *edit, err error) {
+func (m *Model) fail(e *edit, err error) tea.Cmd {
 	if errors.Is(err, agent.ErrNoClaude) {
 		err = errors.New("claude is not installed")
 	}
 	e.step, e.err = editFailed, err
-	m.release(e)
+	rel := m.release(e)
 	m.note = fmt.Sprintf("Edit %d failed: %v", e.n, err)
+	return rel
 }
 
-// release stops e's run and removes its worktree.
-func (m *Model) release(e *edit) {
+func (m *Model) removeScratchCmd(dir string) tea.Cmd {
+	if dir == "" {
+		return nil
+	}
+	r := m.repo
+	return func() tea.Msg {
+		return scratchRemovedMsg{err: r.RemoveScratch(dir)}
+	}
+}
+
+func (m *Model) release(e *edit) tea.Cmd {
 	if e.cancel != nil {
 		e.cancel()
+		e.cancel = nil
+	}
+	dir := e.dir
+	e.dir = ""
+	return m.removeScratchCmd(dir)
+}
+
+func (m *Model) releaseSync(e *edit) {
+	if e.cancel != nil {
+		e.cancel()
+		e.cancel = nil
 	}
 	if err := m.repo.RemoveScratch(e.dir); err != nil {
 		m.note = "removing an Edit worktree: " + err.Error()
@@ -310,7 +386,7 @@ func (m *Model) stopEdits() {
 	for _, e := range m.ed.list {
 		if e.dir != "" {
 			e.step = discarded
-			m.release(e)
+			m.releaseSync(e)
 		}
 	}
 	if m.ed.dl.cancel != nil {
@@ -354,29 +430,38 @@ func (m *Model) acceptEdit() tea.Cmd {
 	if e == nil {
 		return nil
 	}
-	switch err := m.repo.Apply(m.wt, e.diff); {
-	case errors.Is(err, repo.ErrConflict):
-		e.step = conflict
-		m.note = fmt.Sprintf("Edit %d conflicts with what the PR worktree holds now: t re-runs it", e.n)
-	case err != nil:
-		m.note = err.Error()
+	key := fmt.Sprintf("edit-%d", e.n)
+	if m.ag.busy[key] != "" {
 		return nil
-	default:
-		e.step, m.ed.show = accepted, nil
-		clear(m.fileLines)
-		m.choose(e)
-		m.note = fmt.Sprintf("Edit %d accepted into the PR worktree · D delivers it", e.n)
 	}
-	m.release(e)
-	return nil
+	m.setBusy(key, "applying")
+	r, wt, ediff := m.repo, m.wt, e.diff
+	return tea.Batch(m.ensureSpinner(), func() tea.Msg {
+		err := r.Apply(wt, ediff)
+		if err != nil {
+			return editAppliedMsg{e: e, err: err}
+		}
+		var sug analysis.Suggestion
+		var noSug string
+		if diff, derr := r.Diff(wt); derr != nil {
+			noSug = derr.Error()
+		} else {
+			sug, noSug = analysis.SuggestionFor(diff, ediff)
+		}
+		return editAppliedMsg{e: e, sug: sug, noSug: noSug}
+	})
 }
 
 func (m *Model) discardEdit() tea.Cmd {
-	if e := m.onShow(queued, editing, ready, conflict, editFailed); e != nil {
-		e.step, m.ed.show = discarded, nil
-		m.release(e)
+	e := m.onShow(queued, editing, ready, conflict, editFailed)
+	if e == nil {
+		return nil
 	}
-	return nil
+	if !m.twice("X", fmt.Sprintf("discards Edit %d", e.n)) {
+		return nil
+	}
+	e.step, m.ed.show = discarded, nil
+	return m.release(e)
 }
 
 func (m *Model) retryEdit() tea.Cmd {
@@ -390,6 +475,7 @@ func (m *Model) retryEdit() tea.Cmd {
 func (m *Model) selectedFinding() (agent.Scope, agent.Finding, bool) {
 	if m.review != nil && len(m.review.Themes) > 0 && m.ins.open {
 		sc := m.scope()
+		m.prepareScope(sc)
 		if _, fs := m.shown(sc); len(fs) > 0 {
 			return sc, fs[clamp(m.ins.sel, 0, len(fs)-1)], true
 		}
@@ -403,8 +489,8 @@ func (m *Model) findingEdit() tea.Cmd {
 	if !ok {
 		return nil
 	}
-	if m.markSessionFinding(f, "fix", "have it fixed") {
-		return nil
+	if cmd, ok := m.markSessionFinding(f, "fix", "have it fixed"); ok {
+		return cmd
 	}
 	if s := m.editOff(); s != "" {
 		m.note = s
@@ -422,30 +508,34 @@ func (m *Model) findingEdit() tea.Cmd {
 
 // markSessionFinding records decision d on f when an Agent Session found it,
 // so the session page sends it once, and reports whether it did.
-func (m *Model) markSessionFinding(f agent.Finding, d, then string) bool {
+func (m *Model) markSessionFinding(f agent.Finding, d, then string) (tea.Cmd, bool) {
 	id, ok := app.SessionOfFinding(f)
 	if !ok {
-		return false
+		return nil, false
 	}
+	var saveCmd tea.Cmd
 	for i, g := range m.ag.reviews[id].Findings {
 		if g.File == f.File && g.Line == f.Line && g.Text == f.Text {
 			if m.ag.reviews[id].Sent[i] {
 				m.note = "Already sent: change it in P or the Deliver pane"
-				return true
+				return nil, true
 			}
-			m.edit(id, func(rv *app.SessionReview) { rv.Decisions[i] = d })
+			saveCmd = m.edit(id, func(rv *app.SessionReview) { rv.Decisions[i] = d })
 		}
 	}
 	m.note = "Marked " + d + " · A then enter on session " + id + " to " + then
-	return true
+	return saveCmd, true
 }
 
 // findingComment opens a Draft Comment on the Finding's line, its text
 // prefilled. GitHub only takes comments on lines of the diff.
 func (m *Model) findingComment() tea.Cmd {
 	sc, f, ok := m.selectedFinding()
-	if !ok || m.markSessionFinding(f, "comment", "send it") {
+	if !ok {
 		return nil
+	}
+	if cmd, handled := m.markSessionFinding(f, "comment", "send it"); handled {
+		return cmd
 	}
 	m.jumpFinding(sc, f)
 	at := -1
@@ -457,7 +547,7 @@ func (m *Model) findingComment() tea.Cmd {
 		return nil
 	}
 	t, _ := m.targetFor(at, at)
-	m.rv.target, m.rv.edit, m.rv.in, m.rv.phase, m.rv.err = t, -1, input{on: true, text: plainMarkup(f.Text)}, composing, nil
+	m.rv.target, m.rv.edit, m.rv.in, m.rv.phase, m.rv.err = t, -1, input{on: true, text: plainMarkup(f.Text), multi: true}, composing, nil
 	return nil
 }
 
@@ -524,34 +614,32 @@ func (m *Model) editStatus() string {
 }
 
 // editPane is the code pane while an Edit is on show, else nil.
-func (m *Model) editPane() []string {
+func (m *Model) editPane(ih int) ([]string, scrollInfo) {
 	e := m.ed.show
 	if e == nil && m.ed.dl.open {
-		return m.deliverPane()
+		return m.deliverPane(ih)
 	}
 	if e == nil {
-		return nil
+		return nil, scrollInfo{}
 	}
 	iw := max(20, m.rightW()-4)
-	head := strings.Split(ansi.Wrap(bold.Render(fmt.Sprintf("Edit %d", e.n))+dim.Render(" · "+stepNames[e.step]+" · ")+e.instr, iw, ""), "\n")
-	head = append(head, dim.Render(e.sc.Label))
+	lines := strings.Split(ansi.Wrap(bold.Render(fmt.Sprintf("Edit %d", e.n))+dim.Render(" · "+stepNames[e.step]+" · ")+e.instr, iw, ""), "\n")
+	lines = append(lines, dim.Render(e.sc.Label))
 	switch e.step {
 	case queued, editing:
-		head = append(head, dim.Render(m.spinFrame()+" running… · X cancel · esc back"))
+		lines = append(lines, dim.Render(m.spinFrame()+" running… · X X cancel · esc back"))
 	case ready:
 		if e.summary != "" {
-			head = append(head, strings.Split(ansi.Wrap(e.summary, iw, ""), "\n")...)
+			lines = append(lines, strings.Split(ansi.Wrap(e.summary, iw, ""), "\n")...)
 		}
-		head = append(head, dim.Render("a accept · X discard · t retry · E next · j/k scroll · esc back"))
+		lines = append(lines, dim.Render("a accept · X X discard · t retry · E next · j/k scroll · esc back"))
 	case conflict:
-		head = append(head, warn.Render("conflict: it no longer applies to the PR worktree")+dim.Render(" · t re-run · X discard · esc back"))
+		lines = append(lines, warn.Render("conflict: it no longer applies to the PR worktree")+dim.Render(" · t re-run · X X discard · esc back"))
 	case editFailed:
-		head = append(head, strings.Split(ansi.Wrap(warn.Render("failed: "+e.err.Error())+dim.Render(" · t retry · X discard · esc back"), iw, ""), "\n")...)
+		lines = append(lines, strings.Split(ansi.Wrap(warn.Render("failed: "+e.err.Error())+dim.Render(" · t retry · X X discard · esc back"), iw, ""), "\n")...)
 	}
-	head = append(head, "")
-	rows := strings.Split(strings.TrimRight(e.diff, "\n"), "\n")
-	m.ed.top = clamp(m.ed.top, 0, max(0, len(rows)-1))
-	for _, l := range rows[m.ed.top:] {
+	lines = append(lines, "")
+	for _, l := range strings.Split(strings.TrimRight(e.diff, "\n"), "\n") {
 		l = strings.ReplaceAll(l, "\t", "    ")
 		var styled string
 		switch {
@@ -566,7 +654,10 @@ func (m *Model) editPane() []string {
 		default:
 			styled = l
 		}
-		head = append(head, wrapCodeLine(styled, iw)...)
+		lines = append(lines, wrapCodeLine(styled, iw)...)
 	}
-	return head
+	ih = max(1, ih)
+	m.ed.top = clamp(m.ed.top, 0, max(0, len(lines)-ih))
+	end := min(len(lines), m.ed.top+ih)
+	return lines[m.ed.top:end], scrollInfo{top: m.ed.top, visible: ih, total: len(lines)}
 }

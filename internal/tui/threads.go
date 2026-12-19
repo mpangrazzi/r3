@@ -17,10 +17,17 @@ import (
 
 // threadState is everything the review-thread feature keeps on the Model.
 type threadState struct {
-	all    []github.Thread
-	err    error  // last fetch or mutation failure, shown in the status line
-	reply  input  // the inline reply box, open on target
-	target string // ID of the thread being replied to
+	all      []github.Thread
+	placed   map[string]app.ThreadPlacement
+	placedOK bool
+	err      error  // last fetch or mutation failure, shown in the status line
+	reply    input  // the inline reply box, open on target
+	target   string // ID of the thread being replied to
+}
+
+func (m *Model) invalidateThreads() {
+	m.th.placed, m.th.placedOK = nil, false
+	m.codeCache.valid = false
 }
 
 type threadsMsg struct {
@@ -50,6 +57,7 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	case threadsMsg:
 		if msg.err == nil {
 			th.all = msg.ts
+			m.invalidateThreads()
 		}
 		th.err = msg.err
 		return nil, true
@@ -130,7 +138,11 @@ func (m *Model) threadStatus(curThread *github.Thread, hasThread bool) string {
 }
 
 func (m *Model) place(c *analysis.Change) app.ThreadPlacement {
-	return app.PlaceThreads(m.review, m.th.all, c)
+	if !m.th.placedOK {
+		m.th.placed = app.PlaceAllThreads(m.review, m.th.all)
+		m.th.placedOK = true
+	}
+	return m.th.placed[c.ID]
 }
 
 // threadBadge is the tree suffix counting threads on a Change.

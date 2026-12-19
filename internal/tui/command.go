@@ -171,6 +171,9 @@ func (m *Model) commandUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		if c == nil {
 			return nil, false
 		}
+		if msg.String() == "ctrl+c" {
+			return nil, false
+		}
 		m.ins.consent = nil
 		if msg.String() == "y" {
 			m.grant()
@@ -211,9 +214,9 @@ func (m *Model) consentLines() []string {
 }
 
 // commandLines renders a command run: its status, and the tail of its output.
-func commandLines(r *run) []string {
+func commandLines(r *run, spin string) []string {
 	if r.kind == agent.Bench {
-		return benchLines(r)
+		return benchLines(r, spin)
 	}
 	lint := r.kind.Lint()
 	name := r.def.Name
@@ -222,7 +225,7 @@ func commandLines(r *run) []string {
 	}
 	switch {
 	case r.state == running && lint:
-		return []string{dim.Render("… " + name + " running")}
+		return []string{dim.Render(spin + " " + name + " running")}
 	case lint && r.note != "" && len(r.fs) == 0:
 		return []string{dim.Render("– " + name + ": " + r.note)}
 	case lint && len(r.fs) == 0:
@@ -235,7 +238,7 @@ func commandLines(r *run) []string {
 	case r.note != "":
 		return []string{dim.Render("– " + name + ": " + r.note)}
 	}
-	head := "… " + name + " running"
+	head := spin + " " + name + " running"
 	if r.state == done {
 		head = "✓ " + name + " finished"
 	}

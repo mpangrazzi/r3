@@ -106,10 +106,13 @@ func (in *input) viewWidth(w int) string {
 	}
 	rs := []rune(in.text)
 	pos := clamp(len(rs)-in.back, 0, len(rs))
-	// Keep "↳ …" (3 cells) + visible slice around cursor + "▏" (1 cell) within w cells.
-	budget := max(1, w-4)
-	before := rs[:pos]
-	after := rs[pos:]
+	return panRunes(rs[:pos], rs[pos:], w, "↳ ", "↳ …")
+}
+
+func panRunes(before, after []rune, w int, lead, leadEllipsis string) string {
+	leadW := ansi.StringWidth(lead)
+	ellW := ansi.StringWidth(leadEllipsis)
+	budget := max(1, w-ellW-1)
 	width := 0
 	start := len(before)
 	for start > 0 {
@@ -120,8 +123,13 @@ func (in *input) viewWidth(w int) string {
 		width += rw
 		start--
 	}
+	prefix := lead
+	rem := max(0, w-leadW-1-width)
+	if start > 0 {
+		prefix = leadEllipsis
+		rem = max(0, budget-width)
+	}
 	var tail strings.Builder
-	rem := budget - width
 	for _, r := range after {
 		rw := ansi.StringWidth(string(r))
 		if rw > rem {
@@ -130,21 +138,24 @@ func (in *input) viewWidth(w int) string {
 		tail.WriteRune(r)
 		rem -= rw
 	}
-	prefix := "↳ "
-	if start > 0 {
-		prefix = "↳ …"
-	}
 	return prefix + string(before[start:]) + "▏" + tail.String()
 }
 
-// viewLines renders a multi-line input with the cursor ▏ placed on its line,
-// truncating each line to fit w cells.
 func (in *input) viewLines(w int) []string {
 	lines := strings.Split(in.withCursor(), "\n")
 	out := make([]string, len(lines))
 	for i, l := range lines {
 		if w > 0 && ansi.StringWidth(l) > w {
-			l = ansi.Truncate(l, w, "…")
+			if strings.ContainsRune(l, '▏') {
+				lr := []rune(l)
+				ci := 0
+				for ci < len(lr) && lr[ci] != '▏' {
+					ci++
+				}
+				l = panRunes(lr[:ci], lr[ci+1:], w, "", "…")
+			} else {
+				l = ansi.Truncate(l, w, "…")
+			}
 		}
 		out[i] = l
 	}

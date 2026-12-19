@@ -41,17 +41,50 @@ func threadReach(c *analysis.Change, t *github.Thread) (dist, at int) {
 	return dist, -1
 }
 
-func threadHome(r *analysis.Review, t *github.Thread) (id string, at int, ok bool) {
+func indexChangesByFile(r *analysis.Review) map[string][]*analysis.Change {
+	idx := make(map[string][]*analysis.Change)
+	for _, c := range r.Changes {
+		idx[c.File] = append(idx[c.File], c)
+	}
+	return idx
+}
+
+func threadHomeIn(changes []*analysis.Change, t *github.Thread) (id string, at int, ok bool) {
 	best := math.MaxInt
-	for cid, c := range r.Changes {
-		if c.File != t.Path {
-			continue
-		}
-		if d, i := threadReach(c, t); d < best || d == best && cid < id {
-			best, id, at, ok = d, cid, i, true
+	for _, c := range changes {
+		if d, i := threadReach(c, t); d < best || d == best && c.ID < id {
+			best, id, at, ok = d, c.ID, i, true
 		}
 	}
 	return id, at, ok
+}
+
+// PlaceAllThreads anchors every thread in threads onto its home Change,
+// indexing Changes by file once so callers avoid O(changes × threads) scans.
+func PlaceAllThreads(r *analysis.Review, threads []github.Thread) map[string]ThreadPlacement {
+	if r == nil || len(threads) == 0 {
+		return nil
+	}
+	byFile := indexChangesByFile(r)
+	out := make(map[string]ThreadPlacement)
+	for i := range threads {
+		t := &threads[i]
+		id, at, ok := threadHomeIn(byFile[t.Path], t)
+		if !ok {
+			continue
+		}
+		p := out[id]
+		if at < 0 {
+			p.Elsewhere = append(p.Elsewhere, t)
+		} else {
+			if p.At == nil {
+				p.At = map[int][]*github.Thread{}
+			}
+			p.At[at] = append(p.At[at], t)
+		}
+		out[id] = p
+	}
+	return out
 }
 
 // PlaceThreads anchors threads belonging to c onto c's diff lines or Elsewhere.
@@ -59,24 +92,7 @@ func PlaceThreads(r *analysis.Review, threads []github.Thread, c *analysis.Chang
 	if r == nil || c == nil || len(threads) == 0 {
 		return ThreadPlacement{}
 	}
-	var p ThreadPlacement
-	for i := range threads {
-		t := &threads[i]
-		if t.Path != c.File {
-			continue
-		}
-		if id, at, ok := threadHome(r, t); ok && id == c.ID {
-			if at < 0 {
-				p.Elsewhere = append(p.Elsewhere, t)
-			} else {
-				if p.At == nil {
-					p.At = map[int][]*github.Thread{}
-				}
-				p.At[at] = append(p.At[at], t)
-			}
-		}
-	}
-	return p
+	return PlaceAllThreads(r, threads)[c.ID]
 }
 
 // UnresolvedSpots lists where r's unresolved threads sit, in tree order: a
@@ -86,10 +102,11 @@ func UnresolvedSpots(r *analysis.Review, threads []github.Thread) []SearchHit {
 	if r == nil || len(threads) == 0 {
 		return nil
 	}
+	byFile := indexChangesByFile(r)
 	at := map[string][]int{}
 	for i := range threads {
 		if t := &threads[i]; !t.Resolved {
-			if id, line, ok := threadHome(r, t); ok {
+			if id, line, ok := threadHomeIn(byFile[t.Path], t); ok {
 				at[id] = append(at[id], line)
 			}
 		}

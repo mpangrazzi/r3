@@ -47,6 +47,8 @@ type nav struct {
 	tab           tabMode
 	focus         focus
 	theme, change int
+	top           int
+	overviewTop   int
 	open          map[int]bool
 }
 
@@ -68,7 +70,10 @@ type Model struct {
 	inbox  *inboxState
 	full   map[string]bool // Noise Change IDs whose full diff is shown
 	// parsing is true while review holds hunks and symbols are being parsed.
-	parsing bool
+	parsing    bool
+	themeStats []themeStat
+	themeDone  []int
+	codeCache  codeCache
 	// view extras: see keys.go and view.go.
 	ov           overlay
 	ovTop        int   // first row shown of the help or Signals overlay
@@ -130,13 +135,11 @@ type checkedOutMsg struct {
 	err error
 }
 
-// loadedMsg carries the hunk-level Review of the head wt is at, shown at
-// once, and symbols, the command that parses both sides into the
-// symbol-level Review.
 type loadedMsg struct {
 	head    string
 	review  *analysis.Review
 	symbols tea.Cmd
+	cached  bool
 	err     error
 }
 
@@ -172,6 +175,9 @@ func (m *Model) load(wt repo.Worktree) tea.Cmd {
 		if err != nil {
 			return loadedMsg{head: wt.Head, err: err}
 		}
+		if pass == nil {
+			return loadedMsg{head: wt.Head, review: hunks, cached: true}
+		}
 		return loadedMsg{head: wt.Head, review: hunks, symbols: func() tea.Msg {
 			return symbolsMsg{hunks: hunks, review: pass()}
 		}}
@@ -179,6 +185,11 @@ func (m *Model) load(wt repo.Worktree) tea.Cmd {
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	defer func() {
+		if m.ins.open && m.review != nil && len(m.review.Themes) > 0 {
+			m.prepareScope(m.scope())
+		}
+	}()
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		m.clearSelection()
@@ -237,6 +248,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.head != m.wt.Head { // the head moved meanwhile: symbols only closes its blobs
 			return m, msg.symbols
 		}
+		if msg.cached {
+			m.err, m.parsing = nil, false
+			clear(m.fileLines)
+			m.replaceReview(msg.review)
+			saveCmd := m.loadReviewed()
+			if m.review != nil && len(m.review.Themes) > 0 {
+				return m, tea.Batch(saveCmd, m.startOverview(false))
+			}
+			return m, saveCmd
+		}
 		m.err, m.parsing = msg.err, msg.symbols != nil
 		clear(m.fileLines)
 		m.replaceReview(msg.review)
@@ -254,6 +275,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case noteMsg:
 		m.note = string(msg)
 	case editorDoneMsg:
+		m.invalidateAgentFiles()
 		if msg.err != nil {
 			m.note = "editor: " + msg.err.Error()
 		}
@@ -296,6 +318,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.nav.focus != onTheme {
 				id := m.review.Themes[m.nav.theme].ChangeIDs[m.nav.change]
 				m.full[id] = !m.full[id]
+				m.codeCache.valid = false
 			}
 		}
 	}
@@ -358,12 +381,30 @@ func (m *Model) rows() []row {
 func (m *Model) replaceReview(next *analysis.Review) {
 	prev := m.review
 	m.review, m.mp, m.treeRows = next, mapState{}, nil
+	m.codeCache.valid = false
+	m.invalidateThreads()
+	m.recomputeThemeStats()
 	if prev == nil {
 		return
 	}
 	restore := func(n nav) nav {
 		if next == nil || len(next.Themes) == 0 {
 			return nav{tab: n.tab, open: map[int]bool{0: true}}
+		}
+		openTitles := map[string]bool{}
+		for ti, isOpen := range n.open {
+			if isOpen && ti >= 0 && ti < len(prev.Themes) {
+				openTitles[prev.Themes[ti].Title] = true
+			}
+		}
+		preservedOpen := func(active int) map[int]bool {
+			op := map[int]bool{active: true}
+			for ti, t := range next.Themes {
+				if openTitles[t.Title] {
+					op[ti] = true
+				}
+			}
+			return op
 		}
 		if n.focus != onTheme {
 			old := prev.Changes[prev.Themes[n.theme].ChangeIDs[n.change]]
@@ -373,18 +414,18 @@ func (m *Model) replaceReview(next *analysis.Review) {
 						if next.Changes[old.ID] != nil || !sharesEdit(old, next.Changes[id]) {
 							continue
 						}
-						n.focus = onChange
 					}
-					n.theme, n.change, n.open = ti, ci, map[int]bool{ti: true}
+					n.theme, n.change, n.open = ti, ci, preservedOpen(ti)
+					n.overviewTop = 0
 					return n
 				}
 			}
 		}
-		n.focus, n.change = onTheme, 0
+		n.focus, n.change, n.overviewTop = onTheme, 0, 0
 		if n.theme >= len(next.Themes) {
 			n.theme = 0
 		}
-		n.open = map[int]bool{n.theme: true}
+		n.open = preservedOpen(n.theme)
 		return n
 	}
 	m.nav = restore(m.nav)
@@ -425,8 +466,11 @@ func (m *Model) resetForPR(pr github.PR, wt repo.Worktree) tea.Cmd {
 	m.pr, m.wt, m.review, m.err, m.note = pr, wt, nil, nil, ""
 	m.screen = reviewScreen
 	m.th = threadState{}
+	m.invalidateThreads()
 	m.rv = reviewState{edit: -1}
 	m.rd = reviewedState{}
+	m.themeStats, m.themeDone = nil, nil
+	m.codeCache = codeCache{}
 	m.ins = insightState{}
 	m.ed = editState{}
 	m.full, m.expand, m.hl = map[string]bool{}, map[string]int{}, map[string]string{}
@@ -449,6 +493,9 @@ func (m *Model) move(d int) {
 		return
 	}
 	r := rs[clamp(m.cursorRow(rs)+d, 0, len(rs)-1)]
+	if r.theme != m.nav.theme || r.change < 0 {
+		m.nav.overviewTop = 0
+	}
 	m.nav.theme = r.theme
 	if r.change < 0 {
 		m.nav.focus = onTheme
@@ -516,8 +563,20 @@ func (m *Model) render() string {
 	}
 	lw := m.leftW()
 	rw := m.rightW()
-	goal := m.goalLines()
 	stackBar := m.stackLine()
+	if m.boxOverlay() {
+		topChrome := []string{m.header()}
+		extraH := 0
+		if stackBar != "" {
+			topChrome = append(topChrome, stackBar)
+			extraH = 1
+		}
+		topY := len(topChrome)
+		m.mouse.topChromeH = topY
+		bodyH := max(3, m.h-2-extraH)
+		return joinVertical(append(topChrome, m.overlayView(bodyH, topY), m.overlayStatus())...)
+	}
+	goal := m.goalLines()
 	extraH := len(goal)
 	if stackBar != "" {
 		extraH++
@@ -529,16 +588,13 @@ func (m *Model) render() string {
 	topY := len(topChrome)
 	m.mouse.topChromeH = topY
 	bodyH := max(3, m.h-2-extraH-m.drawerH())
-	if m.boxOverlay() {
-		return lipgloss.JoinVertical(lipgloss.Left, append(topChrome, m.overlayView(bodyH, topY), m.status())...)
-	}
 	if m.nav.tab == mapTab && m.ed.show == nil && !m.ed.dl.open {
 		parts := append(topChrome, m.renderMap(bodyH, topY))
 		if m.drawerH() > 0 {
 			m.mouse.drawerY = topY + bodyH
 			parts = append(parts, m.drawerView(topY+bodyH))
 		}
-		return lipgloss.JoinVertical(lipgloss.Left, append(parts, m.status())...)
+		return joinVertical(append(parts, m.status())...)
 	}
 
 	p := currentPalette
@@ -564,9 +620,10 @@ func (m *Model) render() string {
 			right = []string{dim.Render("No unreviewed changes remaining.")}
 		} else {
 			cr := m.cursorRow(rs)
-			// Only the rows in view are built: the pane keeps the cursor on its last row.
 			h := max(0, bodyH-2)
-			first := max(0, cr-h+1)
+			m.nav.top = clamp(m.nav.top, max(0, cr-h+1), cr)
+			m.nav.top = clamp(m.nav.top, 0, max(0, len(rs)-h))
+			first := m.nav.top
 			m.treeY = len(topChrome) + 1
 			m.treeRows = rs[first:min(len(rs), first+h)]
 			leftScroll = scrollInfo{top: first, visible: h, total: len(rs)}
@@ -592,16 +649,18 @@ func (m *Model) render() string {
 					left = append(left, cursor(false, label))
 				}
 			}
+			ih := max(1, bodyH-2)
 			if m.nav.focus == onTheme {
 				t := m.review.Themes[m.nav.theme]
 				rightTitle = "Code Area · " + t.Title
-				right = m.themeOverview(t, panelInnerW(rw))
-				rightScroll = scrollInfo{top: 0, visible: max(1, bodyH-2), total: len(right)}
+				allOverview := m.themeOverview(t, panelInnerW(rw))
+				m.nav.overviewTop = clamp(m.nav.overviewTop, 0, max(0, len(allOverview)-ih))
+				right = allOverview[m.nav.overviewTop:min(len(allOverview), m.nav.overviewTop+ih)]
+				rightScroll = scrollInfo{top: m.nav.overviewTop, visible: ih, total: len(allOverview)}
 			} else {
 				c := m.change()
 				rightTitle = c.File
 				pos := m.posOf(c.ID)
-				ih := max(1, bodyH-2)
 				// Overscan a few rows so single-line scrolls stay inside the highlighted window.
 				m.vis = [2]int{max(0, pos.top-4), pos.top + ih + 4}
 				v := m.codeRows(c)
@@ -617,19 +676,23 @@ func (m *Model) render() string {
 					top := clamp(pos.top, 0, max(0, len(v.rows)-1))
 					right = v.rows[top:min(len(v.rows), top+ih)]
 				}
+				top := clamp(pos.top, 0, max(0, len(v.rows)-1))
+				m.mouse.codeY = topY + 1
+				m.recordCodeLines(v.rowOf, top, ih)
 				rightScroll = scrollInfo{top: pos.top, visible: ih, total: len(v.rows)}
 				if len(v.rows) > ih {
 					rightSub = fmt.Sprintf("L%d/%d", pos.top+1, len(v.rows))
 				}
 			}
 		}
-		if e := m.editPane(); e != nil {
+		if e, sc := m.editPane(max(1, bodyH-2)); e != nil {
 			rightTitle = "Edit"
 			if m.ed.show == nil && m.ed.dl.open {
 				rightTitle = "Deliver Edits"
 			}
 			right = e
-			rightScroll = scrollInfo{}
+			rightScroll = sc
+			m.mouse.codeLines = m.mouse.codeLines[:0]
 		}
 	}
 	rightFocused := m.nav.focus == inCode || m.ed.show != nil || m.ed.dl.open || m.zoom
@@ -639,7 +702,7 @@ func (m *Model) render() string {
 	} else {
 		m.mouse.splitX, m.mouse.splitY0, m.mouse.splitY1 = lw, topY, topY+bodyH
 		draggingSplit := m.mouse.drag == dragLeftW
-		mainPane = lipgloss.JoinHorizontal(lipgloss.Top,
+		mainPane = joinHorizontal(
 			m.renderPanel(paneLeft, 0, topY, leftTitle, leftSub, left, lw, bodyH, !rightFocused || draggingSplit, p.sidebarBG, leftScroll),
 			m.renderPanel(paneRight, lw, topY, rightTitle, rightSub, right, rw, bodyH, rightFocused || draggingSplit, p.mainBG, rightScroll))
 	}
@@ -648,7 +711,7 @@ func (m *Model) render() string {
 		m.mouse.drawerY = topY + bodyH
 		parts = append(parts, m.drawerView(topY+bodyH))
 	}
-	return lipgloss.JoinVertical(lipgloss.Left, append(parts, m.statusWith(codeThread, hasCodeThread))...)
+	return joinVertical(append(parts, m.statusWith(codeThread, hasCodeThread))...)
 }
 
 func (m *Model) rightW() int {
@@ -676,7 +739,16 @@ func (m *Model) changeLabel(c *analysis.Change, w int) string {
 
 func (m *Model) header() string {
 	p := currentPalette
-	tabs := tabBar(m.nav.tab) + " "
+	mapTabStr := tabIdleSty.Render(" Map ")
+	diffTabStr := tabIdleSty.Render(" Diff ")
+	if m.nav.tab == mapTab {
+		mapTabStr = tabActiveSty.Render(" Map ")
+	} else {
+		diffTabStr = tabActiveSty.Render(" Diff ")
+	}
+	mapW, diffW := ansi.StringWidth(mapTabStr), ansi.StringWidth(diffTabStr)
+	m.mouse.setTabHits(0, mapW, mapW+1, diffW)
+	tabs := mapTabStr + " " + diffTabStr + " "
 	var prog, counts string
 	if !m.parsing && m.review != nil {
 		ov := m.overall()
@@ -741,10 +813,78 @@ func (m *Model) status() string {
 	return m.statusWith(nil, false)
 }
 
+func (m *Model) recordCodeLines(rowOf []int, top, ih int) {
+	m.mouse.codeLines = m.mouse.codeLines[:0]
+	if len(rowOf) == 0 || ih <= 0 {
+		return
+	}
+	for r := top; r < top+ih; r++ {
+		if r < rowOf[0] {
+			m.mouse.codeLines = append(m.mouse.codeLines, -1)
+			continue
+		}
+		idx, exact := slices.BinarySearch(rowOf, r)
+		if !exact && idx > 0 {
+			idx--
+		}
+		for idx+1 < len(rowOf) && rowOf[idx+1] <= r {
+			idx++
+		}
+		m.mouse.codeLines = append(m.mouse.codeLines, idx)
+	}
+}
+
+func (m *Model) overlayStatus() string {
+	p := currentPalette
+	if m.note != "" {
+		return barLine(dim.Render(" "+m.note), m.w, p.footerBG)
+	}
+	var bar string
+	switch m.ov {
+	case paletteOverlay:
+		bar = fitKeycaps([]string{hotcap("enter", "Run")}, []string{keycap("↑/↓", "Move")}, []string{keycap("esc", "Close")}, m.w)
+	case settingsOverlay:
+		bar = fitKeycaps([]string{hotcap("esc", "Apply")}, []string{keycap("j/k", "Move"), keycap("←/→", "Change"), keycap("enter", "Edit"), keycap("r", "Reset")}, nil, m.w)
+	case agentsOverlay:
+		bar = fitKeycaps([]string{hotcap("enter", "Open")}, []string{keycap("j/k", "Move"), keycap("tab", "All/PR")}, []string{keycap("esc", "Close")}, m.w)
+	default:
+		bar = fitKeycaps(nil, []string{keycap("j/k", "Scroll"), keycap("pgup/pgdn", "Page")}, []string{keycap("esc", "Close")}, m.w)
+	}
+	return barLine(bar, m.w, p.footerBG)
+}
+
+func fitKeycaps(primary, secondary, tail []string, w int) string {
+	var b strings.Builder
+	used := 0
+	for _, s := range primary {
+		used += ansi.StringWidth(s)
+		b.WriteString(s)
+	}
+	tailW := 0
+	for _, s := range tail {
+		tailW += ansi.StringWidth(s)
+	}
+	for _, s := range secondary {
+		sw := ansi.StringWidth(s)
+		if w > 0 && used+sw+tailW > w {
+			continue
+		}
+		used += sw
+		b.WriteString(s)
+	}
+	for _, s := range tail {
+		b.WriteString(s)
+	}
+	return b.String()
+}
+
 func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 	p := currentPalette
 	if s := m.editStatus(); s != "" {
 		return barLine(s, m.w, p.footerBG)
+	}
+	if m.armed != "" && m.note != "" {
+		return barLine(dim.Render(" "+m.note), m.w, p.footerBG)
 	}
 	if s := m.reviewStatus(); s != "" {
 		return barLine(s, m.w, p.footerBG)
@@ -760,18 +900,34 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 	}
 	// Each view's main actions wear the accent; j/k, tab and the rest are in ?.
 	review := keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments)))
-	var bar string
+	var primary, secondary, tail []string
 	switch {
 	case m.nav.tab == mapTab:
-		bar = hotcap("enter", "Open")
+		primary = append(primary, hotcap("enter", "Open"))
 		if m.llm.ask {
-			bar += hotcap("g g", "Overview")
+			primary = append(primary, hotcap("g g", "Overview"))
 		}
-		bar += review + m.verdictCaps(true) + keycap("A", "Agent Sessions") + keycap("?", "Help") + keycap("q", "Quit")
+		secondary = append(secondary, review)
+		if !m.IsCommit() {
+			if !m.pr.ViewerDidAuthor {
+				secondary = append(secondary, hotcap("Y Y", "Approve"))
+			}
+			secondary = append(secondary, keycap("M M", "Merge"))
+		}
+		secondary = append(secondary, keycap("A", "Agent Sessions"))
+		tail = []string{keycap("?", "Help"), keycap("q", "Quit")}
 	case m.nav.focus == inCode:
-		bar = hotcap("c", "Comment") + keycap("S", "Suggest") + keycap("v", "Range") + keycap("o", "Editor") + review + keycap("z", "Zoom") + keycap("?", "Help")
+		primary = []string{hotcap("c", "Comment")}
+		secondary = []string{keycap("S", "Suggest"), keycap("v", "Range"), keycap("o", "Editor"), review, keycap("z", "Zoom")}
+		tail = []string{keycap("?", "Help")}
 	default:
-		bar = keycap("l", "In") + hotcap("x", "Reviewed") + hotcap("n", "Next") + keycap("space", "Insights") + review + m.verdictCaps(false) + keycap("A", "Agent Sessions") + keycap("?", "Help") + keycap("q", "Quit")
+		primary = []string{hotcap("x", "Reviewed"), hotcap("n", "Next")}
+		secondary = []string{keycap("l", "In"), keycap("space", "Insights"), review}
+		if !m.IsCommit() && !m.pr.ViewerDidAuthor {
+			secondary = append(secondary, hotcap("Y Y", "Approve"))
+		}
+		secondary = append(secondary, keycap("A", "Agent Sessions"))
+		tail = []string{keycap("?", "Help"), keycap("q", "Quit")}
 	}
 	var prefix string
 	if m.rd.only {
@@ -793,9 +949,11 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 	if m.parsing {
 		prefix += " " + m.spinFrame() + " parsing symbols… ·"
 	}
+	pref := ""
 	if prefix != "" {
-		bar = dim.Render(prefix+" ") + bar
+		pref = dim.Render(prefix + " ")
 	}
+	bar := pref + fitKeycaps(primary, secondary, tail, max(0, m.w-ansi.StringWidth(pref)))
 	return barLine(bar, m.w, currentPalette.footerBG)
 }
 
@@ -888,7 +1046,7 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 	copy(out, header)
 	rowOf := make([]int, len(c.Lines))
 	pl := m.place(c)
-	hasDrafts := m.hasDraftsFor(c.File)
+	dIdx, hasDrafts := m.draftIndex(c.File)
 	var owner []*github.Thread
 	var drafts []int
 	lo, hi := m.posOf(c.ID).line, m.posOf(c.ID).line
@@ -962,7 +1120,7 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 			out, owner = m.threadRows(out, owner, ts)
 		}
 		if hasDrafts {
-			if rows, ks := m.draftRows(c, i); len(rows) > 0 {
+			if rows, ks := m.draftRows(c, i, dIdx); len(rows) > 0 {
 				for len(drafts) < len(out) {
 					drafts = append(drafts, -1)
 				}
@@ -979,6 +1137,7 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 		out = append(out, "", dim.Render("    elsewhere in "+c.File))
 		out, owner = m.threadRows(out, owner, pl.Elsewhere)
 	}
+	m.recordCodeLayout(c, paneW, rowOf, len(out))
 	return codeView{out, owner, drafts, rowOf}
 }
 

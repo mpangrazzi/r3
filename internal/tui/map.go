@@ -79,7 +79,7 @@ func (m *Model) enterDiffFromMap(ti int) {
 		return
 	}
 	ti = clamp(ti, 0, len(m.review.Themes)-1)
-	m.nav.tab, m.nav.theme = diffTab, ti
+	m.nav.tab, m.nav.theme, m.nav.overviewTop = diffTab, ti, 0
 	m.nav.open[ti] = true
 	m.nav.change = 0
 	m.nav.focus = onTheme
@@ -158,7 +158,7 @@ func (m *Model) renderOverviewList(iw int) (lines []string, hits []int, curStart
 		count := dim.Render(fmt.Sprintf("%d %s", len(t.ChangeIDs), plural(len(t.ChangeIDs), "change")))
 		prog := ""
 		if !t.Noise && !m.parsing {
-			done, total := m.progress(t.ChangeIDs)
+			done, total := m.themeProgress(ti)
 			if total > 0 {
 				prog = dim.Render(fmt.Sprintf(" · %d/%d reviewed", done, total))
 			}

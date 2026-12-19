@@ -107,29 +107,31 @@ func FindHits(r *analysis.Review, q string) []SearchHit {
 	return hs
 }
 
-// NoiseFiles groups a Noise Theme's Changes by file, summing their lines.
-func NoiseFiles(r *analysis.Review, t analysis.Theme) []*analysis.Change {
+type NoiseFile struct {
+	File, Noise, Kind string
+	Add, Del          int
+}
+
+// NoiseFiles groups a Noise Theme's Changes by file, summing their line counts.
+func NoiseFiles(r *analysis.Review, t analysis.Theme) []NoiseFile {
 	if r == nil {
 		return nil
 	}
-	var order []string
-	sum := make(map[string]*analysis.Change, len(t.ChangeIDs))
+	var out []NoiseFile
+	idx := make(map[string]int, len(t.ChangeIDs))
 	for _, id := range t.ChangeIDs {
 		c := r.Changes[id]
 		if c == nil {
 			continue
 		}
-		if sum[c.File] == nil {
-			cp := *c
-			cp.Lines = nil
-			sum[c.File] = &cp
-			order = append(order, c.File)
+		add, del := c.Stat()
+		if i, ok := idx[c.File]; ok {
+			out[i].Add += add
+			out[i].Del += del
+			continue
 		}
-		sum[c.File].Lines = append(sum[c.File].Lines, c.Lines...)
-	}
-	out := make([]*analysis.Change, len(order))
-	for i, f := range order {
-		out[i] = sum[f]
+		idx[c.File] = len(out)
+		out = append(out, NoiseFile{File: c.File, Noise: c.Noise, Kind: c.Kind, Add: add, Del: del})
 	}
 	return out
 }

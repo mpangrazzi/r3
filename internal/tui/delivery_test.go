@@ -222,6 +222,8 @@ func TestEditsAcceptedInAnEarlierSessionCanBeDeliveredOrDiscardedAndNewEditsBuil
 	s.Keys("D")
 	expect(t, s.Frame(), []string{"Edit 1 · Suggestion · accepted in an earlier session"}, nil)
 	s.Keys("X")
+	expect(t, s.Frame(), []string{"X again discards Edit 1"}, nil)
+	s.Keys("X")
 	expect(t, s.Frame(), []string{"Edit 1 discarded", "Deliver 0 accepted Edits"}, nil)
 	if f := prFile(t); !strings.Contains(f, "return 99") {
 		t.Errorf("discarding left the change in the PR worktree:\n%s", f)

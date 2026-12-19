@@ -5,6 +5,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/mpangrazzi/r3/internal/analysis"
 	"github.com/mpangrazzi/r3/internal/github"
 )
 
@@ -77,28 +78,86 @@ func (m *Model) cursorIn(v codeView, p *pos) cursorAt {
 	return cursorAt{line, row, v.threadAt(row), v.draftAt(row)}
 }
 
-// moveCursor moves the cursor d rows, staying between the first diff line
-// and the last row.
+type codeLayoutKey struct {
+	changeID string
+	paneW    int
+	side     bool
+	expand   int
+	full     bool
+	phase    phase
+	edit     int
+	replyOn  bool
+	inLen    int
+	draftLen int
+}
+
+type codeCache struct {
+	valid     bool
+	key       codeLayoutKey
+	rowOf     []int
+	totalRows int
+}
+
+func (m *Model) layoutKey(c *analysis.Change, paneW int) codeLayoutKey {
+	return codeLayoutKey{
+		changeID: c.ID,
+		paneW:    paneW,
+		side:     m.side && m.w >= sideMinWidth,
+		expand:   m.expand[c.ID],
+		full:     m.full[c.ID],
+		phase:    m.rv.phase,
+		edit:     m.rv.edit,
+		replyOn:  m.th.reply.on,
+		inLen:    len(m.rv.in.text),
+		draftLen: len(m.rv.draft.Comments),
+	}
+}
+
+func (m *Model) recordCodeLayout(c *analysis.Change, paneW int, rowOf []int, totalRows int) {
+	m.codeCache = codeCache{
+		valid:     true,
+		key:       m.layoutKey(c, paneW),
+		rowOf:     rowOf,
+		totalRows: totalRows,
+	}
+}
+
 func (m *Model) moveCursor(d int) {
 	c := m.change()
-	saved := m.vis
-	m.vis = [2]int{-1, -1}
-	v := m.codeRows(c)
-	m.vis = saved
+	paneW := panelInnerW(m.rightW())
+	var rowOf []int
+	var totalRows int
+	if m.codeCache.valid && m.codeCache.key == m.layoutKey(c, paneW) {
+		rowOf = m.codeCache.rowOf
+		totalRows = m.codeCache.totalRows
+	} else {
+		saved := m.vis
+		m.vis = [2]int{-1, -1}
+		v := m.codeRows(c)
+		m.vis = saved
+		rowOf = v.rowOf
+		totalRows = len(v.rows)
+	}
 	p := m.posOf(c.ID)
-	if len(v.rowOf) == 0 {
+	if len(rowOf) == 0 {
 		return
 	}
-	row := clamp(m.cursorIn(v, p).row+d, v.rowOf[0], len(v.rows)-1)
-	idx, exact := slices.BinarySearch(v.rowOf, row)
+	line := clamp(p.line, 0, len(rowOf)-1)
+	end := totalRows - 1
+	if line+1 < len(rowOf) {
+		end = rowOf[line+1] - 1
+	}
+	curRow := min(rowOf[line]+p.sub, end)
+	row := clamp(curRow+d, rowOf[0], totalRows-1)
+	idx, exact := slices.BinarySearch(rowOf, row)
 	if !exact && idx > 0 {
 		idx--
 	}
 	// When multiple lines share a rowOf (side-by-side pairings), keep the last matching entry.
-	for idx+1 < len(v.rowOf) && v.rowOf[idx+1] <= row {
+	for idx+1 < len(rowOf) && rowOf[idx+1] <= row {
 		idx++
 	}
-	p.line, p.sub = idx, row-v.rowOf[idx]
+	p.line, p.sub = idx, row-rowOf[idx]
 }
 
 // follow scrolls so the cursor is inside a pane of h rows, and reports

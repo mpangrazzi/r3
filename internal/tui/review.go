@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -39,7 +40,8 @@ type reviewState struct {
 	edit       int              // index in draft being edited, -1 for a new one
 	fromReview bool             // true when editing from the Pending Review screen
 	sel        int              // cursor on the pending-review screen
-	event      string           // verdict being submitted
+	top        int
+	event      string // verdict being submitted
 	err        error
 	note       string
 }
@@ -69,11 +71,21 @@ func (m *Model) syncDraft() {
 	m.rv.err = err
 }
 
-func (m *Model) saveDraft() {
+type draftSavedMsg struct{ err error }
+
+func (m *Model) saveDraft() tea.Cmd {
+	m.codeCache.valid = false
 	if m.rv.path == "" {
-		return
+		return nil
 	}
-	m.rv.err = app.SaveDraft(m.rv.path, m.rv.draft)
+	path := m.rv.path
+	snap := app.Draft{
+		Comments: slices.Clone(m.rv.draft.Comments),
+		Summary:  m.rv.draft.Summary,
+	}
+	return func() tea.Msg {
+		return draftSavedMsg{err: app.SaveDraft(path, snap)}
+	}
 }
 
 // selection is the inclusive line range being selected.
@@ -87,40 +99,58 @@ func (m *Model) targetFor(lo, hi int) (app.DraftComment, bool) {
 	return app.TargetFor(m.change(), lo, hi)
 }
 
-// draftsAt lists the drafts anchored to line i of c, by index into the Draft.
-func (m *Model) draftsAt(c *analysis.Change, i int) []int {
-	return app.DraftsAt(m.rv.draft, c, i)
+type draftKey struct {
+	side string
+	line int
 }
 
-// hasDraftsFor reports whether file has any saved draft comments or an active
-// inline draft editor, so codeRows can skip per-line draft scans when false.
-func (m *Model) hasDraftsFor(file string) bool {
-	if (m.rv.phase == composing || m.rv.phase == suggesting) && !m.rv.fromReview && m.rv.target.Path == file {
-		return true
-	}
+func (m *Model) draftIndex(file string) (map[draftKey][]int, bool) {
+	editingInline := (m.rv.phase == composing || m.rv.phase == suggesting) && !m.rv.fromReview && m.rv.target.Path == file
+	var idx map[draftKey][]int
 	for i := range m.rv.draft.Comments {
-		if m.rv.draft.Comments[i].Path == file {
-			return true
+		dc := m.rv.draft.Comments[i]
+		if dc.Path != file {
+			continue
 		}
+		if idx == nil {
+			idx = make(map[draftKey][]int)
+		}
+		k := draftKey{dc.Side, dc.Line}
+		idx[k] = append(idx[k], i)
 	}
-	return false
+	return idx, idx != nil || editingInline
 }
 
 // draftRows are the rows shown under line i of c: its drafts, and the editor
 // when a comment or suggestion is being composed there.
-func (m *Model) draftRows(c *analysis.Change, i int) (out []string, idx []int) {
+func (m *Model) draftRows(c *analysis.Change, i int, byPos map[draftKey][]int) (out []string, idx []int) {
 	w := panelInnerW(m.rightW())
 	editingInline := (m.rv.phase == composing || m.rv.phase == suggesting) && !m.rv.fromReview
-	for _, k := range m.draftsAt(c, i) {
-		if editingInline && m.rv.edit == k {
-			continue
+	l := c.Lines[i]
+	if byPos != nil {
+		if l.Old > 0 {
+			for _, k := range byPos[draftKey{"LEFT", l.Old}] {
+				if editingInline && m.rv.edit == k {
+					continue
+				}
+				for _, row := range draftLines(m.rv.draft.Comments[k], w) {
+					out, idx = append(out, row), append(idx, k)
+				}
+			}
 		}
-		for _, row := range draftLines(m.rv.draft.Comments[k], w) {
-			out, idx = append(out, row), append(idx, k)
+		if l.New > 0 {
+			for _, k := range byPos[draftKey{"RIGHT", l.New}] {
+				if editingInline && m.rv.edit == k {
+					continue
+				}
+				for _, row := range draftLines(m.rv.draft.Comments[k], w) {
+					out, idx = append(out, row), append(idx, k)
+				}
+			}
 		}
 	}
 	if !editingInline || m.rv.target.Path != c.File ||
-		app.NumOn(c.Lines[i], m.rv.target.Side) != m.rv.target.Line {
+		app.NumOn(l, m.rv.target.Side) != m.rv.target.Line {
 		return
 	}
 	switch m.rv.phase {
@@ -139,8 +169,23 @@ func (m *Model) draftRows(c *analysis.Change, i int) (out []string, idx []int) {
 				out, idx = append(out, pl), append(idx, -1)
 			}
 			label := accent.Render("      ✎ note: ")
-			out = append(out, label+m.rv.in.viewWidth(max(12, w-ansi.StringWidth(label))))
-			idx = append(idx, -1)
+			if strings.Contains(m.rv.in.text, "\n") {
+				out, idx = append(out, label), append(idx, -1)
+				for _, sl := range m.rv.in.viewLines(max(12, w-8)) {
+					out, idx = append(out, "        "+sl), append(idx, -1)
+				}
+			} else {
+				out = append(out, label+m.rv.in.viewWidth(max(12, w-ansi.StringWidth(label))))
+				idx = append(idx, -1)
+			}
+		} else if strings.Contains(m.rv.in.text, "\n") {
+			for li, sl := range m.rv.in.viewLines(max(12, w-8)) {
+				if li == 0 {
+					out, idx = append(out, dim.Render("      ✎ ")+sl), append(idx, -1)
+				} else {
+					out, idx = append(out, "        "+sl), append(idx, -1)
+				}
+			}
 		} else {
 			out, idx = append(out, dim.Render("      ✎ ")+m.rv.in.viewWidth(max(12, w-8))), append(idx, -1)
 		}
@@ -211,25 +256,30 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	m.syncDraft()
 	rv := &m.rv
 	switch msg := msg.(type) {
+	case draftSavedMsg:
+		if msg.err != nil {
+			rv.err = msg.err
+		}
+		return nil, true
 	case actedMsg:
+		var saveCmd tea.Cmd
 		if msg.approved {
 			rv.draft = app.Draft{}
-			m.saveDraft()
+			saveCmd = m.saveDraft()
 		}
 		if msg.err != nil {
 			rv.err = msg.err
-			return nil, true
+			return saveCmd, true
 		}
 		rv.note = msg.note
-		return m.loadThreads(), true
+		return tea.Batch(saveCmd, m.loadThreads()), true
 	case submittedMsg:
 		if msg.err != nil {
 			rv.phase, rv.err = reviewing, msg.err
 			return nil, true
 		}
 		rv.draft, rv.phase, rv.err, rv.note = app.Draft{}, reading, nil, "Review submitted."
-		m.saveDraft()
-		return m.loadThreads(), true
+		return tea.Batch(m.saveDraft(), m.loadThreads()), true
 	case tea.PasteMsg:
 		if rv.phase == composing || rv.phase == suggesting || rv.phase == summarising {
 			rv.in.insert(msg.Content)
@@ -237,6 +287,7 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		}
 	case tea.KeyPressMsg:
 		rv.note = ""
+		rv.err = nil
 		k := msg.String()
 		if k == "ctrl+c" {
 			return nil, false
@@ -254,12 +305,11 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 				rv.target.Suggestion = &code
 				if rv.fromReview && rv.edit >= 0 {
 					rv.draft.Comments[rv.edit] = rv.target
-					m.saveDraft()
 					rv.phase, rv.fromReview = reviewing, false
-				} else {
-					rv.in = input{on: true, text: rv.target.Body, allowEmpty: true}
-					rv.phase = composing
+					return m.saveDraft(), true
 				}
+				rv.in = input{on: true, text: rv.target.Body, multi: true, allowEmpty: true}
+				rv.phase = composing
 			}
 			return nil, true
 		case composing:
@@ -277,8 +327,8 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 				} else {
 					rv.draft.Comments = append(rv.draft.Comments, rv.target)
 				}
-				m.saveDraft()
 				rv.phase, rv.fromReview = m.afterCompose(), false
+				return m.saveDraft(), true
 			}
 			return nil, true
 		case reviewing:
@@ -392,7 +442,7 @@ func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 		if rv.phase == reading && at.draft >= 0 && at.draft < len(rv.draft.Comments) {
 			d := rv.draft.Comments[at.draft]
 			rv.target, rv.edit, rv.fromReview = d, at.draft, false
-			rv.in = input{on: true, text: d.Body, allowEmpty: d.Suggestion != nil}
+			rv.in = input{on: true, text: d.Body, multi: true, allowEmpty: d.Suggestion != nil}
 			rv.phase, rv.err = composing, nil
 			return nil, true
 		}
@@ -405,7 +455,7 @@ func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 			rv.err = fmt.Errorf("no line to comment on here")
 			return nil, true
 		}
-		rv.target, rv.edit, rv.fromReview, rv.in, rv.phase, rv.err = t, -1, false, input{on: true}, composing, nil
+		rv.target, rv.edit, rv.fromReview, rv.in, rv.phase, rv.err = t, -1, false, input{on: true, multi: true}, composing, nil
 	case k == "S":
 		at := m.cursorAt()
 		if rv.phase == reading && at.draft >= 0 && at.draft < len(rv.draft.Comments) {
@@ -437,10 +487,12 @@ func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 		rv.phase, rv.err = suggesting, nil
 	case rv.phase == reading && k == "X":
 		if at := m.cursorAt(); at.draft >= 0 && at.draft < len(rv.draft.Comments) {
+			if !m.twice("X", "deletes this Draft Comment") {
+				return nil, true
+			}
 			rv.draft.Comments = append(rv.draft.Comments[:at.draft:at.draft], rv.draft.Comments[at.draft+1:]...)
-			m.saveDraft()
 			rv.note = "Draft deleted."
-			return nil, true
+			return m.saveDraft(), true
 		}
 		return nil, false
 	default:
@@ -464,7 +516,7 @@ func (m *Model) reviewingKey(k string) (tea.Cmd, bool) {
 		if n > 0 {
 			d := rv.draft.Comments[rv.sel]
 			rv.target, rv.edit, rv.fromReview = d, rv.sel, true
-			rv.in = input{on: true, text: d.Body, allowEmpty: d.Suggestion != nil}
+			rv.in = input{on: true, text: d.Body, multi: true, allowEmpty: d.Suggestion != nil}
 			rv.phase = composing
 		}
 	case "S":
@@ -486,7 +538,7 @@ func (m *Model) reviewingKey(k string) (tea.Cmd, bool) {
 		if n > 0 {
 			rv.draft.Comments = append(rv.draft.Comments[:rv.sel:rv.sel], rv.draft.Comments[rv.sel+1:]...)
 			rv.sel = clamp(rv.sel, 0, max(0, len(rv.draft.Comments)-1))
-			m.saveDraft()
+			return m.saveDraft(), true
 		}
 	case "o":
 		return m.openEditor(), true
@@ -512,6 +564,7 @@ func (m *Model) summaryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		}, true
 	}
 	if _, cancel := rv.in.key(msg); cancel {
+		rv.draft.Summary = rv.in.text
 		rv.phase, rv.err = choosing, nil
 	}
 	return nil, true
@@ -531,25 +584,9 @@ func (m *Model) reviewStatus() string {
 		return keycap("enter", "Next") + keycap("ctrl+j", "Newline") + keycap("esc", "Cancel")
 	case rv.phase == composing:
 		if rv.target.Suggestion != nil {
-			return keycap("enter", "Save suggestion") + keycap("esc", "Cancel")
+			return keycap("enter", "Save suggestion") + keycap("ctrl+j", "Newline") + keycap("esc", "Cancel")
 		}
-		return keycap("enter", "Save comment") + keycap("esc", "Cancel")
+		return keycap("enter", "Save comment") + keycap("ctrl+j", "Newline") + keycap("esc", "Cancel")
 	}
 	return ""
-}
-
-// verdictCaps offers Y twice where GitHub takes the Reviewer's approval,
-// and M twice too when merge is set.
-func (m *Model) verdictCaps(merge bool) string {
-	if m.IsCommit() {
-		return ""
-	}
-	var s string
-	if !m.pr.ViewerDidAuthor {
-		s = hotcap("Y Y", "Approve")
-	}
-	if merge {
-		s += keycap("M M", "Merge")
-	}
-	return s
 }

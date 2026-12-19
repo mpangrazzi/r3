@@ -20,7 +20,33 @@ func (m *Model) leftW() int {
 		lo, hi := m.leftBounds()
 		return clamp(m.leftWidth, lo, hi)
 	}
+	if m.w < 80 {
+		if m.w < 50 {
+			return max(1, m.w/2)
+		}
+		return clamp(m.w*36/100, 18, max(18, m.w-32))
+	}
 	return clamp(m.w*36/100, 30, 56)
+}
+
+func (m *Model) headFileLines(file string) []string {
+	if m.wt.Path == "" {
+		return nil
+	}
+	key := m.wt.Path + "\x00" + file
+	if lines, ok := m.fileLines[key]; ok {
+		return lines
+	}
+	b, err := os.ReadFile(filepath.Join(m.wt.Path, filepath.FromSlash(file)))
+	if err != nil {
+		return nil
+	}
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if m.fileLines == nil {
+		m.fileLines = map[string][]string{}
+	}
+	m.fileLines[key] = lines
+	return lines
 }
 
 // context returns the file lines an expanded Change shows around and between
@@ -31,18 +57,9 @@ func (m *Model) context(c *analysis.Change) [][]analysis.Line {
 	if level == 0 || m.wt.Path == "" {
 		return nil
 	}
-	key := m.wt.Path + "\x00" + c.File
-	lines, ok := m.fileLines[key]
-	if !ok {
-		b, err := os.ReadFile(filepath.Join(m.wt.Path, c.File))
-		if err != nil {
-			return nil
-		}
-		lines = strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-		if m.fileLines == nil {
-			m.fileLines = map[string][]string{}
-		}
-		m.fileLines[key] = lines
+	lines := m.headFileLines(c.File)
+	if lines == nil {
+		return nil
 	}
 	return app.ContextSpansFromLines(lines, c, level)
 }
@@ -101,13 +118,13 @@ func (m *Model) sideRows(c *analysis.Change) codeView {
 	var owner []*github.Thread
 	var drafts []int
 	pl := m.place(c)
-	hasDrafts := m.hasDraftsFor(c.File)
+	dIdx, hasDrafts := m.draftIndex(c.File)
 	attach := func(i int) {
 		if ts := pl.At[i]; len(ts) > 0 {
 			out, owner = m.threadRows(out, owner, ts)
 		}
 		if hasDrafts {
-			if rows, ks := m.draftRows(c, i); len(rows) > 0 {
+			if rows, ks := m.draftRows(c, i, dIdx); len(rows) > 0 {
 				for len(drafts) < len(out) {
 					drafts = append(drafts, -1)
 				}
@@ -234,5 +251,6 @@ func (m *Model) sideRows(c *analysis.Change) codeView {
 		out = append(out, "", dim.Render("    elsewhere in "+c.File))
 		out, owner = m.threadRows(out, owner, pl.Elsewhere)
 	}
+	m.recordCodeLayout(c, paneW, rowOf, len(out))
 	return codeView{out, owner, drafts, rowOf}
 }

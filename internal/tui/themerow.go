@@ -17,7 +17,7 @@ func (m *Model) themeLabel(ti, w int) string {
 	if m.nav.open[ti] {
 		arrow = "▾ "
 	}
-	suffix := dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs))) + riskMark(m.review.Risky(t), "risk") + m.themeOver(t) + m.progressTag(t.ChangeIDs)
+	suffix := dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs))) + riskMark(m.themeRisky(ti), "risk") + m.themeOver(ti) + m.themeProgressTag(ti)
 	return arrow + ansi.Truncate(t.Title, max(1, w-2-ansi.StringWidth(suffix)), "…") + suffix
 }
 
@@ -26,8 +26,8 @@ func (m *Model) themeLabel(ti, w int) string {
 func (m *Model) noiseFiles(t analysis.Theme) []string {
 	files := app.NoiseFiles(m.review, t)
 	rows := make([]string, len(files))
-	for i, c := range files {
-		rows[i] = noiseSummary(c)
+	for i, f := range files {
+		rows[i] = fmt.Sprintf("%s · %s · %s +%d -%d", f.File, f.Noise, f.Kind, f.Add, f.Del)
 	}
 	return rows
 }

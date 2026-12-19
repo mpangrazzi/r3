@@ -182,6 +182,8 @@ func TestNoEditWorktreeOutlivesItsEdit(t *testing.T) {
 	runEdit(s, "discard me")
 	dir := editCalls(h)[0].Dir
 	s.Keys("E", "X")
+	expect(t, s.Frame(), []string{"X again discards Edit 1"}, nil)
+	s.Keys("X")
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("discarding left the worktree")
 	}

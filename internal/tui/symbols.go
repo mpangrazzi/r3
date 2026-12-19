@@ -22,11 +22,11 @@ func (m *Model) symbolsLoaded(msg symbolsMsg) tea.Cmd {
 	}
 	m.parsing = false
 	m.replaceReview(msg.review)
-	m.loadReviewed()
+	saveCmd := m.loadReviewed()
 	if len(m.review.Themes) == 0 {
-		return nil
+		return saveCmd
 	}
-	return m.startOverview(false)
+	return tea.Batch(saveCmd, m.startOverview(false))
 }
 
 const noWords = "\x1b[49m"
@@ -167,6 +167,18 @@ func tintLine(styled, lineBG string, width int) string {
 // width cells, re-applying bg after SGR resets while preserving 256-color
 // intraline word highlights and OSC hyperlinks.
 func applyBackground(s, bg string, width int) string {
+	if !strings.ContainsRune(s, '\x1b') && isASCII(s) {
+		pad := max(0, width-len(s))
+		var b strings.Builder
+		b.Grow(len(bg) + len(s) + pad + len(noWords))
+		b.WriteString(bg)
+		b.WriteString(s)
+		if pad > 0 {
+			b.WriteString(strings.Repeat(" ", pad))
+		}
+		b.WriteString(noWords)
+		return b.String()
+	}
 	pad := max(0, width-ansi.StringWidth(s))
 	var b strings.Builder
 	b.Grow(len(s) + pad + 24)

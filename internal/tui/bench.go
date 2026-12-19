@@ -140,10 +140,10 @@ func (m *Model) cancelInsights() {
 
 // benchLines renders a Bench run: the estimate while it runs, then the table
 // with significant regressions highlighted.
-func benchLines(r *run) []string {
+func benchLines(r *run, spin string) []string {
 	switch {
 	case r.state == running:
-		return []string{dim.Render("… Bench running: " + strings.Join(r.out, " "))}
+		return []string{dim.Render(spin + " Bench running: " + strings.Join(r.out, " "))}
 	case r.note != "" && len(r.bench.Results) == 0:
 		return []string{dim.Render("– Bench: " + r.note)}
 	}
