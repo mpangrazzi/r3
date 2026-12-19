@@ -200,6 +200,10 @@ func (b *Blobs) read(spec string) ([]byte, error) {
 	if _, err := io.WriteString(b.in, spec+"\n"); err != nil {
 		return nil, err
 	}
+	return b.readResp()
+}
+
+func (b *Blobs) readResp() ([]byte, error) {
 	hdr, err := b.out.ReadString('\n')
 	if err != nil {
 		return nil, err
@@ -223,6 +227,76 @@ func (b *Blobs) read(spec string) ([]byte, error) {
 		return nil, nil
 	}
 	return body[:size], nil
+}
+
+// GetMany fetches rev:path for all paths in one pipelined cat-file --batch
+// pass. Missing objects and paths containing newlines are omitted.
+func (b *Blobs) GetMany(rev string, paths []string) map[string][]byte {
+	out := make(map[string][]byte, len(paths))
+	b.batch(rev, paths, func(p string, body []byte) {
+		if body != nil {
+			out[p] = body
+		}
+	})
+	return out
+}
+
+func (b *Blobs) batch(rev string, paths []string, fn func(path string, body []byte)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.out == nil || len(paths) == 0 {
+		return
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		bw := bufio.NewWriter(b.in)
+		var werr error
+		for _, p := range paths {
+			if strings.Contains(p, "\n") {
+				continue
+			}
+			if _, werr = bw.WriteString(rev); werr != nil {
+				break
+			}
+			if werr = bw.WriteByte(':'); werr != nil {
+				break
+			}
+			if _, werr = bw.WriteString(p); werr != nil {
+				break
+			}
+			if werr = bw.WriteByte('\n'); werr != nil {
+				break
+			}
+		}
+		if werr == nil {
+			werr = bw.Flush()
+		}
+		if werr != nil {
+			_ = b.in.Close()
+		}
+		errCh <- werr
+	}()
+	var readErr error
+	for _, p := range paths {
+		if strings.Contains(p, "\n") {
+			continue
+		}
+		body, err := b.readResp()
+		if err != nil {
+			readErr = err
+			break
+		}
+		fn(p, body)
+	}
+	if readErr != nil {
+		b.out = nil
+		_ = b.in.Close()
+		<-errCh
+		return
+	}
+	if werr := <-errCh; werr != nil {
+		b.out = nil
+	}
 }
 
 // Close ends the cat-file process. Safe for concurrent and repeated calls.
@@ -249,22 +323,60 @@ func (b *Blobs) Close() error {
 // NoiseInput reads what Noise detection needs: the head's root .gitattributes
 // and the first lines of each changed file's head blob.
 func (r *Repo) NoiseInput(w Worktree, b *Blobs) (analysis.Input, error) {
-	in := analysis.Input{Heads: map[string]string{}}
-	// A missing .gitattributes is normal.
-	in.Attributes = string(b.Get(w.Head, ".gitattributes"))
 	names, err := gitRaw(r.Dir, "diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", w.Base, w.Head)
 	if err != nil {
-		return in, err
+		return analysis.Input{Heads: map[string]string{}}, err
 	}
+	var files []string
 	for f := range strings.SplitSeq(names, "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+	return r.NoiseInputFor(w, b, files, nil, nil), nil
+}
+
+// NoiseInputFor reads .gitattributes and the first lines of files at w.Head
+// in one pipelined cat-file --batch pass, reusing added heads already read
+// from the diff. If keepHead is non-nil, blobs for paths it receives are passed
+// along so a following symbol pass can avoid reading head blobs twice.
+func (r *Repo) NoiseInputFor(w Worktree, b *Blobs, files []string, added map[string]string, keepHead func(path string, body []byte)) analysis.Input {
+	in := analysis.Input{Heads: make(map[string]string, len(files)+len(added))}
+	for k, v := range added {
+		in.Heads[k] = v
+	}
+	query := make([]string, 1, len(files)+1)
+	query[0] = ".gitattributes"
+	attrsInFiles := false
+	for _, f := range files {
 		if f == "" {
 			continue
 		}
-		if body := b.Get(w.Head, f); body != nil {
-			in.Heads[f] = firstNLines(body, 5)
+		if f == ".gitattributes" {
+			attrsInFiles = true
+			continue
 		}
+		query = append(query, f)
 	}
-	return in, nil
+	b.batch(w.Head, query, func(p string, body []byte) {
+		if p == ".gitattributes" {
+			in.Attributes = string(body)
+			if attrsInFiles && body != nil {
+				in.Heads[p] = firstNLines(body, 5)
+				if keepHead != nil {
+					keepHead(p, body)
+				}
+			}
+			return
+		}
+		if body != nil {
+			in.Heads[p] = firstNLines(body, 5)
+			if keepHead != nil {
+				keepHead(p, body)
+			}
+		}
+	})
+	return in
 }
 
 // firstNLines returns the first n newline-delimited lines of b without

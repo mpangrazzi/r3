@@ -6,9 +6,13 @@
 package store
 
 import (
+	"bufio"
+	"encoding/gob"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Cache is the path of parts under the Cache root.
@@ -25,6 +29,15 @@ func under(root func() (string, error), parts []string) (string, error) {
 	return filepath.Join(append([]string{dir, "r3"}, parts...)...), nil
 }
 
+func isCachePath(path string) bool {
+	root, err := Cache()
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // ReadJSON decodes the file at path into v. A missing file is an error that
 // matches os.ErrNotExist.
 func ReadJSON(path string, v any) error {
@@ -37,12 +50,42 @@ func ReadJSON(path string, v any) error {
 
 // WriteJSON writes v to path atomically, through a temp file in the same
 // directory and a rename, creating the directory: a crash never leaves half
-// a file.
+// a file. Paths outside the Cache root are fsynced before rename.
 func WriteJSON(path string, v any) error {
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
+	return writeAtomic(path, func(w io.Writer) error {
+		_, err := w.Write(b)
+		return err
+	}, !isCachePath(path))
+}
+
+// ReadGob decodes a gob-encoded file at path into v. A missing file is an
+// error that matches os.ErrNotExist.
+func ReadGob(path string, v any) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return gob.NewDecoder(bufio.NewReader(f)).Decode(v)
+}
+
+// WriteGob writes v to path atomically as gob. Paths outside the Cache root
+// are fsynced before rename; cache paths skip fsync because they can be recomputed.
+func WriteGob(path string, v any) error {
+	return writeAtomic(path, func(w io.Writer) error {
+		bw := bufio.NewWriter(w)
+		if err := gob.NewEncoder(bw).Encode(v); err != nil {
+			return err
+		}
+		return bw.Flush()
+	}, !isCachePath(path))
+}
+
+func writeAtomic(path string, write func(io.Writer) error, sync bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -51,8 +94,8 @@ func WriteJSON(path string, v any) error {
 		return err
 	}
 	defer os.Remove(f.Name()) // a no-op after the rename
-	_, err = f.Write(b)
-	if err == nil {
+	err = write(f)
+	if err == nil && sync {
 		err = f.Sync()
 	}
 	if cerr := f.Close(); err == nil {

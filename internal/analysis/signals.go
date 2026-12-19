@@ -1,9 +1,8 @@
 package analysis
 
 import (
+	"bytes"
 	"path"
-	"slices"
-	"strings"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -29,7 +28,6 @@ type Metric struct {
 	Tool      string // the standard tool whose counting rules this follows
 	How       string // how it counts, as the help shows it
 	Source    string // where the threshold comes from, and whether the rule is on by default
-	count     func(fn *sitter.Node, src []byte) int
 }
 
 // MetricFor returns the registry row for file's language and metric name.
@@ -48,72 +46,267 @@ var (
 	goMetrics = []Metric{
 		{"cyclomatic", 15, "gocyclo",
 			"1, plus 1 for each if, for, range, non-default case, non-default select case, and each && or ||. else adds nothing. Closures count toward the enclosing function.",
-			"golangci-lint recommends 10-20 and defaults to 30; r3 uses 15. gocyclo is off by default in golangci-lint.", goCyclo},
+			"golangci-lint recommends 10-20 and defaults to 30; r3 uses 15. gocyclo is off by default in golangci-lint."},
 		{"cognitive", 15, "gocognit (SonarSource model)",
 			"if, switch, select, for add 1 plus the nesting level. else if and else add 1. A run of && or || adds 1 per change of operator. Labeled break/continue/goto add 1. Recursion adds 1. Function literals add nesting only.",
-			"SonarSource's recommended 15 (gocognit and golangci-lint default to 30). gocognit is off by default in golangci-lint.", goCognitive},
+			"SonarSource's recommended 15 (gocognit and golangci-lint default to 30). gocognit is off by default in golangci-lint."},
 		{"length", 60, "funlen",
 			"Lines strictly between the signature line and the closing brace, minus comments. Blank lines count.",
-			"funlen's default of 60 lines. funlen is off by default in golangci-lint.", goLines},
+			"funlen's default of 60 lines. funlen is off by default in golangci-lint."},
 		{"statements", 40, "funlen",
 			"Statements, nested ones included. An if, for, switch or select counts 1 plus its body only: statements in an else branch are not counted. Function literals count toward the parent.",
-			"funlen's default of 40 statements. funlen is off by default in golangci-lint.", goStatements},
+			"funlen's default of 40 statements. funlen is off by default in golangci-lint."},
 		{"nesting", 5, "revive max-control-nesting",
 			"Deepest nesting of if, for, switch and select. else if does not add a level. A function literal starts again at 0.",
-			"revive's default of 5. max-control-nesting is not in revive's default rule set.", goNesting},
+			"revive's default of 5. max-control-nesting is not in revive's default rule set."},
 		{"params", 8, "revive argument-limit",
 			"Named parameters. The receiver is excluded and unnamed parameters count 0.",
-			"revive's default of 8. argument-limit is not in revive's default rule set.", goParams},
+			"revive's default of 8. argument-limit is not in revive's default rule set."},
 	}
 	pyMetrics = []Metric{
 		{"cyclomatic", 10, "ruff C901",
 			"1, plus 1 for each if, elif, for, while, except, finally, try-else, match case (not the last if irrefutable) and nested def. and/or and comprehensions are not counted.",
-			"ruff's default of 10. C901 is not in ruff's default rule set.", pyCyclo},
+			"ruff's default of 10. C901 is not in ruff's default rule set."},
 		{"cognitive", 15, "SonarSource model (complexipy)",
 			"if, for, while, except, match, conditional expressions add 1 plus the nesting level. elif and else add 1. A run of and/or adds 1 per change of operator. Nested functions and lambdas add nesting only.",
-			"complexipy's default of 15. ruff and pylint have no cognitive complexity rule.", pyCognitive},
+			"complexipy's default of 15. ruff and pylint have no cognitive complexity rule."},
 		{"length", 50, "pylint max-statements",
 			"Statements, nested ones included: 1, plus each statement. if, elif and else count 1 each. try counts each handler, else and finally. Docstrings are not counted.",
-			"pylint's default of 50. Pylint's design checks run by default.", pyStatements},
+			"pylint's default of 50. Pylint's design checks run by default."},
 		{"nesting", 5, "pylint max-nested-blocks",
 			"Deepest nesting of if, for, while and try. elif does not add a level, and with does not count.",
-			"pylint's default of 5. Pylint's design checks run by default.", pyNesting},
+			"pylint's default of 5. Pylint's design checks run by default."},
 		{"params", 5, "pylint max-args",
 			"Positional-only, regular and keyword-only parameters. self, cls, *args, **kwargs and names starting with _, ignored_ or unused_ are not counted.",
-			"pylint's default of 5. Pylint's design checks run by default.", pyParams},
+			"pylint's default of 5. Pylint's design checks run by default."},
 	}
 	jsMetrics = []Metric{
 		{"cyclomatic", 20, "eslint complexity",
 			"1, plus 1 for each if, loop, catch, ?:, case with a test, &&, ||, ??, logical assignment, ?. and default parameter value. Nested functions are scored on their own.",
-			"eslint's default of 20. The complexity rule is off unless configured.", jsCyclo},
+			"eslint's default of 20. The complexity rule is off unless configured."},
 		{"cognitive", 15, "sonarjs cognitive-complexity",
 			"if, loops, switch, catch, ?: add 1 plus the nesting level. else if and else add 1. A run of &&, || or ?? adds 1 per change of operator. Labeled break/continue add 1. Nested functions add nesting and count toward the outer function.",
-			"sonarjs's default of 15. The rule is part of eslint-plugin-sonarjs, not eslint core.", jsCognitive},
+			"sonarjs's default of 15. The rule is part of eslint-plugin-sonarjs, not eslint core."},
 		{"length", 50, "eslint max-lines-per-function",
 			"Every line from the start of the function to its end, inclusive: signature and closing brace count, and so do blank lines and comments.",
-			"eslint's default of 50. The rule is off unless configured.", jsLines},
+			"eslint's default of 50. The rule is off unless configured."},
 		{"nesting", 4, "eslint max-depth",
 			"Deepest nesting of if (not else if), switch, try, loops and with. Nested functions are counted on their own.",
-			"eslint's default of 4. The rule is off unless configured.", jsNesting},
+			"eslint's default of 4. The rule is off unless configured."},
 		{"params", 3, "eslint max-params",
 			"The number of parameters, rest parameters included.",
-			"eslint's default of 3. The rule is off unless configured.", jsParams},
+			"eslint's default of 3. The rule is off unless configured."},
 	}
 )
 
-// --- tree helpers -----------------------------------------------------------
+type langIDs struct {
+	fName, fReceiver, fType, fValue, fBody, fOperator uint16
+	fGuard, fAlternative, fFunction, fLeft, fRight    uint16
+	fLabel, fConsequence, fParameters, fParameter     uint16
+	fPattern                                          uint16
 
-func set(kinds ...string) map[string]bool {
-	m := make(map[string]bool, len(kinds))
-	for _, k := range kinds {
-		m[k] = true
+	variableDeclarator, exportStmt uint16
+	funcDecl, methodDecl, funcDef  uint16
+	genFuncDecl, methodDef         uint16
+	identifier, comment, parenExpr uint16
+	binaryExpr, booleanOp          uint16
+	ifStmt, forStmt, forInStmt     uint16
+	whileStmt, doStmt, elseClause  uint16
+	breakStmt, continueStmt        uint16
+	callExpr                       uint16
+
+	exprCase, typeCase, commCase, defaultCase uint16
+	exprSwitch, typeSwitch, selectStmt        uint16
+	funcLit, gotoStmt, stmtList, block        uint16
+	shortVarDecl, assignStmt                  uint16
+	goStmt, deferStmt, exprList               uint16
+
+	elifClause, exceptClause, exceptGroupClause, finallyClause uint16
+	tryStmt, matchStmt, caseClause, casePattern                uint16
+	condExpr, lambda, classDef, exprStmt, stringLit            uint16
+	typedParam, defaultParam, typedDefaultParam                uint16
+
+	catchClause, ternaryExpr, switchCase, switchStmt uint16
+	optChain, assignPat, objAssignPat                uint16
+	reqParam, optParam, augAssignExpr                uint16
+	withStmt, thisNode                               uint16
+	jsFnVal                                          []bool
+	jsFunc                                           []bool
+
+	logicKind uint16
+	logicOps  []string
+}
+
+func kindID(l *sitter.Language, name string) uint16 {
+	return l.IdForNodeKind(name, true)
+}
+
+func kindMask(l *sitter.Language, names ...string) []bool {
+	m := make([]bool, l.NodeKindCount()+1)
+	for _, name := range names {
+		if id := kindID(l, name); id != 0 && int(id) < len(m) {
+			m[id] = true
+		}
 	}
 	return m
 }
 
+func (ids *langIDs) isJSFnVal(id uint16) bool {
+	return int(id) < len(ids.jsFnVal) && ids.jsFnVal[id]
+}
+
+func (ids *langIDs) isJSFunc(id uint16) bool {
+	return int(id) < len(ids.jsFunc) && ids.jsFunc[id]
+}
+
+func newGoIDs(l *sitter.Language) langIDs {
+	return langIDs{
+		fName:        l.FieldIdForName("name"),
+		fReceiver:    l.FieldIdForName("receiver"),
+		fType:        l.FieldIdForName("type"),
+		fBody:        l.FieldIdForName("body"),
+		fOperator:    l.FieldIdForName("operator"),
+		fAlternative: l.FieldIdForName("alternative"),
+		fFunction:    l.FieldIdForName("function"),
+		fLeft:        l.FieldIdForName("left"),
+		fRight:       l.FieldIdForName("right"),
+		fConsequence: l.FieldIdForName("consequence"),
+		fParameters:  l.FieldIdForName("parameters"),
+
+		funcDecl:     kindID(l, "function_declaration"),
+		methodDecl:   kindID(l, "method_declaration"),
+		identifier:   kindID(l, "identifier"),
+		comment:      kindID(l, "comment"),
+		parenExpr:    kindID(l, "parenthesized_expression"),
+		binaryExpr:   kindID(l, "binary_expression"),
+		ifStmt:       kindID(l, "if_statement"),
+		forStmt:      kindID(l, "for_statement"),
+		breakStmt:    kindID(l, "break_statement"),
+		continueStmt: kindID(l, "continue_statement"),
+		callExpr:     kindID(l, "call_expression"),
+
+		exprCase:     kindID(l, "expression_case"),
+		typeCase:     kindID(l, "type_case"),
+		commCase:     kindID(l, "communication_case"),
+		defaultCase:  kindID(l, "default_case"),
+		exprSwitch:   kindID(l, "expression_switch_statement"),
+		typeSwitch:   kindID(l, "type_switch_statement"),
+		selectStmt:   kindID(l, "select_statement"),
+		funcLit:      kindID(l, "func_literal"),
+		gotoStmt:     kindID(l, "goto_statement"),
+		stmtList:     kindID(l, "statement_list"),
+		block:        kindID(l, "block"),
+		shortVarDecl: kindID(l, "short_var_declaration"),
+		assignStmt:   kindID(l, "assignment_statement"),
+		goStmt:       kindID(l, "go_statement"),
+		deferStmt:    kindID(l, "defer_statement"),
+		exprList:     kindID(l, "expression_list"),
+
+		logicKind: kindID(l, "binary_expression"),
+		logicOps:  []string{"&&", "||"},
+	}
+}
+
+func newPyIDs(l *sitter.Language) langIDs {
+	return langIDs{
+		fName:       l.FieldIdForName("name"),
+		fBody:       l.FieldIdForName("body"),
+		fOperator:   l.FieldIdForName("operator"),
+		fGuard:      l.FieldIdForName("guard"),
+		fLeft:       l.FieldIdForName("left"),
+		fRight:      l.FieldIdForName("right"),
+		fParameters: l.FieldIdForName("parameters"),
+
+		funcDef:    kindID(l, "function_definition"),
+		identifier: kindID(l, "identifier"),
+		comment:    kindID(l, "comment"),
+		parenExpr:  kindID(l, "parenthesized_expression"),
+		booleanOp:  kindID(l, "boolean_operator"),
+		ifStmt:     kindID(l, "if_statement"),
+		forStmt:    kindID(l, "for_statement"),
+		whileStmt:  kindID(l, "while_statement"),
+		elseClause: kindID(l, "else_clause"),
+		block:      kindID(l, "block"),
+
+		elifClause:        kindID(l, "elif_clause"),
+		exceptClause:      kindID(l, "except_clause"),
+		exceptGroupClause: kindID(l, "except_group_clause"),
+		finallyClause:     kindID(l, "finally_clause"),
+		tryStmt:           kindID(l, "try_statement"),
+		matchStmt:         kindID(l, "match_statement"),
+		caseClause:        kindID(l, "case_clause"),
+		casePattern:       kindID(l, "case_pattern"),
+		condExpr:          kindID(l, "conditional_expression"),
+		lambda:            kindID(l, "lambda"),
+		classDef:          kindID(l, "class_definition"),
+		exprStmt:          kindID(l, "expression_statement"),
+		stringLit:         kindID(l, "string"),
+		typedParam:        kindID(l, "typed_parameter"),
+		defaultParam:      kindID(l, "default_parameter"),
+		typedDefaultParam: kindID(l, "typed_default_parameter"),
+
+		logicKind: kindID(l, "boolean_operator"),
+		logicOps:  []string{"and", "or"},
+	}
+}
+
+func newJSIDs(l *sitter.Language) langIDs {
+	return langIDs{
+		fName:       l.FieldIdForName("name"),
+		fValue:      l.FieldIdForName("value"),
+		fBody:       l.FieldIdForName("body"),
+		fOperator:   l.FieldIdForName("operator"),
+		fLeft:       l.FieldIdForName("left"),
+		fRight:      l.FieldIdForName("right"),
+		fLabel:      l.FieldIdForName("label"),
+		fParameters: l.FieldIdForName("parameters"),
+		fParameter:  l.FieldIdForName("parameter"),
+		fPattern:    l.FieldIdForName("pattern"),
+
+		variableDeclarator: kindID(l, "variable_declarator"),
+		exportStmt:         kindID(l, "export_statement"),
+		funcDecl:           kindID(l, "function_declaration"),
+		genFuncDecl:        kindID(l, "generator_function_declaration"),
+		methodDef:          kindID(l, "method_definition"),
+		comment:            kindID(l, "comment"),
+		parenExpr:          kindID(l, "parenthesized_expression"),
+		binaryExpr:         kindID(l, "binary_expression"),
+		ifStmt:             kindID(l, "if_statement"),
+		forStmt:            kindID(l, "for_statement"),
+		forInStmt:          kindID(l, "for_in_statement"),
+		whileStmt:          kindID(l, "while_statement"),
+		doStmt:             kindID(l, "do_statement"),
+		elseClause:         kindID(l, "else_clause"),
+		breakStmt:          kindID(l, "break_statement"),
+		continueStmt:       kindID(l, "continue_statement"),
+		tryStmt:            kindID(l, "try_statement"),
+
+		catchClause:   kindID(l, "catch_clause"),
+		ternaryExpr:   kindID(l, "ternary_expression"),
+		switchCase:    kindID(l, "switch_case"),
+		switchStmt:    kindID(l, "switch_statement"),
+		optChain:      kindID(l, "optional_chain"),
+		assignPat:     kindID(l, "assignment_pattern"),
+		objAssignPat:  kindID(l, "object_assignment_pattern"),
+		reqParam:      kindID(l, "required_parameter"),
+		optParam:      kindID(l, "optional_parameter"),
+		augAssignExpr: kindID(l, "augmented_assignment_expression"),
+		withStmt:      kindID(l, "with_statement"),
+		thisNode:      kindID(l, "this"),
+		jsFnVal:       kindMask(l, "arrow_function", "function_expression", "function", "generator_function"),
+		jsFunc: kindMask(l,
+			"function_declaration", "function_expression", "function", "arrow_function",
+			"generator_function", "generator_function_declaration", "method_definition",
+		),
+
+		logicKind: kindID(l, "binary_expression"),
+		logicOps:  []string{"&&", "||", "??"},
+	}
+}
+
 // forEachChild calls f for every direct child of n via a TreeCursor, avoiding
 // slice allocations and repeated index lookups. f returns false to stop early.
-func forEachChild(n *sitter.Node, f func(child *sitter.Node, field string) bool) {
+func forEachChild(n *sitter.Node, f func(child *sitter.Node, field uint16) bool) {
 	if n == nil {
 		return
 	}
@@ -123,7 +316,7 @@ func forEachChild(n *sitter.Node, f func(child *sitter.Node, field string) bool)
 		return
 	}
 	for {
-		if !f(cur.Node(), cur.FieldName()) {
+		if !f(cur.Node(), cur.FieldId()) {
 			return
 		}
 		if !cur.GotoNextSibling() {
@@ -132,60 +325,246 @@ func forEachChild(n *sitter.Node, f func(child *sitter.Node, field string) bool)
 	}
 }
 
-// each calls f for every descendant of n (not n itself) using a single
-// TreeCursor; f returns false to skip a node's children.
-func each(n *sitter.Node, f func(*sitter.Node) bool) {
-	if n == nil {
-		return
+func nodeBytes(n *sitter.Node, src []byte) []byte {
+	s, e := n.ByteRange()
+	return src[s:e]
+}
+
+func opBytes(n *sitter.Node, fOperator uint16, src []byte) []byte {
+	if o := n.ChildByFieldId(fOperator); o != nil {
+		return nodeBytes(o, src)
 	}
-	cur := n.Walk()
+	return nil
+}
+
+func (ids *langIDs) logicOp(n *sitter.Node, src []byte) string {
+	if n.KindId() != ids.logicKind {
+		return ""
+	}
+	b := opBytes(n, ids.fOperator, src)
+	for _, want := range ids.logicOps {
+		if len(b) == len(want) && string(b) == want {
+			return want
+		}
+	}
+	return ""
+}
+
+func unparen(n *sitter.Node, parenKind uint16) *sitter.Node {
+	for n != nil && n.KindId() == parenKind && n.NamedChildCount() == 1 {
+		n = n.NamedChild(0)
+	}
+	return n
+}
+
+func logicChanges(ids *langIDs, n *sitter.Node, src []byte) int {
+	c := 0
+	prev := ""
+	var flatten func(n *sitter.Node)
+	flatten = func(n *sitter.Node) {
+		n = unparen(n, ids.parenExpr)
+		if n == nil {
+			return
+		}
+		o := ids.logicOp(n, src)
+		if o == "" {
+			return
+		}
+		flatten(n.ChildByFieldId(ids.fLeft))
+		if o != prev {
+			c++
+			prev = o
+		}
+		flatten(n.ChildByFieldId(ids.fRight))
+	}
+	flatten(n)
+	return c
+}
+
+func rows(n *sitter.Node) int { return int(n.EndPosition().Row) - int(n.StartPosition().Row) }
+
+type goStmtMode uint8
+
+const (
+	goStmtOff goStmtMode = iota
+	goStmtList
+	goStmtFuncLit
+	goStmtOnlyBody
+	goStmtOnlyConseq
+	goStmtOnlyUnnamed
+	goStmtOnlyRight
+	goStmtCallFirst
+	goStmtOnlyFunc
+)
+
+func measureGo(ids *langIDs, fn *sitter.Node, src []byte) []int {
+	cyclo, cog, lines, stmts, maxNest := 1, 0, rows(fn)-1, 0, 0
+	var recName []byte
+	recursed := false
+	if name := fn.ChildByFieldId(ids.fName); name != nil {
+		recName = nodeBytes(name, src)
+	}
+	cur := fn.Walk()
 	defer cur.Close()
-	var walk func()
-	walk = func() {
+	var walk func(parentKind uint16, cogNest, nestD int, inLogic bool, mode goStmtMode)
+	walk = func(parentKind uint16, cogNest, nestD int, inLogic bool, mode goStmtMode) {
 		if !cur.GotoFirstChild() {
 			return
 		}
+		namedSeen := false
 		for {
-			if f(cur.Node()) {
-				walk()
+			n := cur.Node()
+			k := n.KindId()
+			field := cur.FieldId()
+			childCog, childNest, childLogic := cogNest, nestD, false
+
+			if k == ids.comment {
+				lines--
 			}
+
+			if parentKind == ids.ifStmt && field == ids.fAlternative {
+				cog++
+				if k == ids.ifStmt {
+					cyclo++
+				}
+			} else {
+				switch k {
+				case ids.ifStmt:
+					cyclo++
+					cog += 1 + cogNest
+					childCog++
+					childNest++
+					maxNest = max(maxNest, childNest)
+				case ids.forStmt:
+					cyclo++
+					cog += 1 + cogNest
+					childCog++
+					childNest++
+					maxNest = max(maxNest, childNest)
+				case ids.exprSwitch, ids.typeSwitch, ids.selectStmt:
+					cog += 1 + cogNest
+					childCog++
+					childNest++
+					maxNest = max(maxNest, childNest)
+				case ids.exprCase, ids.typeCase, ids.commCase:
+					cyclo++
+				case ids.funcLit:
+					childCog++
+					childNest = 0
+				case ids.gotoStmt:
+					cog++
+				case ids.breakStmt, ids.continueStmt:
+					if n.NamedChildCount() > 0 {
+						cog++
+					}
+				case ids.callExpr:
+					if len(recName) > 0 && !recursed {
+						if f := n.ChildByFieldId(ids.fFunction); f != nil && f.KindId() == ids.identifier && bytes.Equal(nodeBytes(f, src), recName) {
+							recursed = true
+							cog++
+						}
+					}
+				case ids.binaryExpr:
+					if o := opBytes(n, ids.fOperator, src); string(o) == "&&" || string(o) == "||" {
+						cyclo++
+						if !inLogic {
+							cog += logicChanges(ids, n, src)
+						}
+						childLogic = true
+					}
+				case ids.parenExpr:
+					childLogic = inLogic
+				}
+			}
+
+			m := mode
+			switch mode {
+			case goStmtOnlyBody:
+				if field == ids.fBody {
+					m = goStmtList
+				} else {
+					m = goStmtOff
+				}
+			case goStmtOnlyConseq:
+				if field == ids.fConsequence {
+					m = goStmtList
+				} else {
+					m = goStmtOff
+				}
+			case goStmtOnlyUnnamed:
+				if field == 0 {
+					m = goStmtList
+				} else {
+					m = goStmtOff
+				}
+			case goStmtOnlyRight:
+				if field == ids.fRight {
+					m = goStmtFuncLit
+				} else {
+					m = goStmtOff
+				}
+			case goStmtOnlyFunc:
+				if field == ids.fFunction {
+					m = goStmtFuncLit
+				} else {
+					m = goStmtOff
+				}
+			}
+
+			childMode := goStmtOff
+			switch m {
+			case goStmtList:
+				if k != ids.comment && n.IsNamed() {
+					switch k {
+					case ids.stmtList, ids.block:
+						childMode = goStmtList
+					case ids.ifStmt:
+						stmts++
+						childMode = goStmtOnlyConseq
+					case ids.forStmt:
+						stmts++
+						childMode = goStmtOnlyBody
+					case ids.exprSwitch, ids.typeSwitch, ids.selectStmt:
+						stmts++
+						childMode = goStmtList
+					case ids.exprCase, ids.typeCase, ids.commCase, ids.defaultCase:
+						stmts++
+						childMode = goStmtOnlyUnnamed
+					case ids.shortVarDecl, ids.assignStmt:
+						stmts++
+						childMode = goStmtOnlyRight
+					case ids.goStmt, ids.deferStmt:
+						stmts++
+						childMode = goStmtCallFirst
+					default:
+						stmts++
+					}
+				}
+			case goStmtFuncLit:
+				if k == ids.funcLit {
+					childMode = goStmtOnlyBody
+				} else if k == ids.exprList {
+					childMode = goStmtFuncLit
+				}
+			case goStmtCallFirst:
+				if !namedSeen && n.IsNamed() {
+					namedSeen = true
+					childMode = goStmtOnlyFunc
+				}
+			}
+
+			walk(k, childCog, childNest, childLogic, childMode)
 			if !cur.GotoNextSibling() {
 				break
 			}
 		}
 		cur.GotoParent()
 	}
-	walk()
+	walk(ids.funcDecl, 0, 0, false, goStmtOnlyBody)
+	return []int{cyclo, cog, max(lines, 0), stmts, maxNest, goParams(ids, fn)}
 }
 
-func op(n *sitter.Node, src []byte) string {
-	if o := n.ChildByFieldName("operator"); o != nil {
-		return o.Utf8Text(src)
-	}
-	return ""
-}
-
-func rows(n *sitter.Node) int { return int(n.EndPosition().Row) - int(n.StartPosition().Row) }
-
-// --- cyclomatic -------------------------------------------------------------
-
-func goCyclo(fn *sitter.Node, src []byte) int {
-	c := 1
-	each(fn, func(n *sitter.Node) bool {
-		switch n.Kind() {
-		case "if_statement", "for_statement", "expression_case", "type_case", "communication_case":
-			c++
-		case "binary_expression":
-			if o := op(n, src); o == "&&" || o == "||" {
-				c++
-			}
-		}
-		return true
-	})
-	return c
-}
-
-func isCaptureIdent(s string) bool {
+func isCaptureIdent(s []byte) bool {
 	if len(s) == 0 || !(s[0] >= 'a' && s[0] <= 'z' || s[0] >= 'A' && s[0] <= 'Z' || s[0] == '_') {
 		return false
 	}
@@ -197,46 +576,16 @@ func isCaptureIdent(s string) bool {
 	return true
 }
 
-func pyCyclo(fn *sitter.Node, src []byte) int {
-	c := 1
-	each(fn, func(n *sitter.Node) bool {
-		switch n.Kind() {
-		case "if_statement", "elif_clause", "for_statement", "while_statement",
-			"except_clause", "except_group_clause", "finally_clause", "function_definition":
-			c++
-		case "else_clause":
-			if parentIs(n, "try_statement") {
-				c++
-			}
-		case "match_statement":
-			var cases []*sitter.Node
-			each(n, func(m *sitter.Node) bool {
-				k := m.Kind()
-				if k == "case_clause" {
-					cases = append(cases, m)
-				}
-				return k == "block"
-			})
-			c += len(cases)
-			if len(cases) > 0 && irrefutable(cases[len(cases)-1], src) {
-				c--
-			}
-		}
-		return true
-	})
-	return c
-}
-
 // irrefutable reports a `case _:` or `case name:` without a guard.
-func irrefutable(c *sitter.Node, src []byte) bool {
-	if c.ChildByFieldName("guard") != nil {
+func irrefutable(ids *langIDs, c *sitter.Node, src []byte) bool {
+	if c.ChildByFieldId(ids.fGuard) != nil {
 		return false
 	}
 	res := false
-	forEachChild(c, func(k *sitter.Node, _ string) bool {
-		if k.Kind() == "case_pattern" {
-			t := k.Utf8Text(src)
-			res = isCaptureIdent(t) && t != "None" && t != "True" && t != "False"
+	forEachChild(c, func(k *sitter.Node, _ uint16) bool {
+		if k.KindId() == ids.casePattern {
+			t := nodeBytes(k, src)
+			res = isCaptureIdent(t) && string(t) != "None" && string(t) != "True" && string(t) != "False"
 			return false
 		}
 		return true
@@ -244,431 +593,248 @@ func irrefutable(c *sitter.Node, src []byte) bool {
 	return res
 }
 
-var jsFuncs = set("function_declaration", "function_expression", "function", "arrow_function",
-	"generator_function", "generator_function_declaration", "method_definition")
-
-func jsCyclo(fn *sitter.Node, src []byte) int {
-	c := 1
-	each(fn, func(n *sitter.Node) bool {
-		k := n.Kind()
-		if jsFuncs[k] {
-			return false
-		}
-		switch k {
-		case "if_statement", "for_statement", "for_in_statement", "while_statement", "do_statement",
-			"catch_clause", "ternary_expression", "switch_case", "optional_chain",
-			"assignment_pattern", "object_assignment_pattern":
-			c++
-		case "required_parameter", "optional_parameter":
-			if n.ChildByFieldName("value") != nil {
-				c++
-			}
-		case "binary_expression":
-			if o := op(n, src); o == "&&" || o == "||" || o == "??" {
-				c++
-			}
-		case "augmented_assignment_expression":
-			if o := op(n, src); o == "&&=" || o == "||=" || o == "??=" {
-				c++
-			}
-		}
-		return true
-	})
-	return c
-}
-
-// --- cognitive (SonarSource) ------------------------------------------------
-
-// cogLang is what the cognitive walk needs to know about a grammar.
-type cogLang struct {
-	structural, funcs map[string]bool
-	// flat reports an else if / else, which adds 1 and no nesting.
-	flat func(n *sitter.Node) bool
-	// logic names the operator of a logical expression, or "".
-	logic func(n *sitter.Node, src []byte) string
-	// jump reports a labeled break/continue or a goto.
-	jump func(n *sitter.Node) bool
-	// recursive is the name of the function whose self-calls count, or "".
-	recursive string
-}
-
-func parentIs(n *sitter.Node, kind string) bool {
-	p := n.Parent()
-	return p != nil && p.Kind() == kind
-}
-
-func isAlt(n *sitter.Node, parent string) bool {
-	p := n.Parent()
-	if p == nil || p.Kind() != parent {
-		return false
-	}
-	a := p.ChildByFieldName("alternative")
-	return a != nil && a.Id() == n.Id()
-}
-
-func (l cogLang) score(fn *sitter.Node, src []byte) int {
-	if fn == nil {
-		return 0
-	}
-	total, recursed := 0, false
-	cur := fn.Walk()
+func pyMatchDelta(ids *langIDs, match *sitter.Node, src []byte) int {
+	var lastCase *sitter.Node
+	count := 0
+	cur := match.Walk()
 	defer cur.Close()
-	var walk func(nest int)
-	walk = func(nest int) {
+	var walk func()
+	walk = func() {
 		if !cur.GotoFirstChild() {
 			return
 		}
 		for {
-			n := cur.Node()
-			k := n.Kind()
-			childNest := nest
-			switch {
-			case l.flat(n):
-				total++
-			case l.structural[k]:
-				total += 1 + nest
-				childNest++
-			case l.funcs[k]:
-				childNest++
-			case l.jump != nil && l.jump(n):
-				total++
-			case k == "call_expression" && l.recursive != "" && !recursed:
-				if f := n.ChildByFieldName("function"); f != nil && f.Kind() == "identifier" && f.Utf8Text(src) == l.recursive {
-					recursed = true
-					total++
-				}
+			m := cur.Node()
+			k := m.KindId()
+			if k == ids.caseClause {
+				lastCase = m
+				count++
 			}
-			if (k == "binary_expression" || k == "boolean_operator") && l.logic(n, src) != "" && !l.inSequence(n, src) {
-				total += changes(l, n, src)
+			if k == ids.block {
+				walk()
 			}
-			walk(childNest)
 			if !cur.GotoNextSibling() {
 				break
 			}
 		}
 		cur.GotoParent()
 	}
-	walk(0)
-	return total
+	walk()
+	if lastCase != nil && irrefutable(ids, lastCase, src) {
+		count--
+	}
+	return count
 }
 
-// unparen skips redundant parentheses, which the Sonar model sees through.
-func unparen(n *sitter.Node) *sitter.Node {
-	for n != nil && n.Kind() == "parenthesized_expression" && n.NamedChildCount() == 1 {
-		n = n.NamedChild(0)
-	}
-	return n
+func isDocstring(ids *langIDs, st *sitter.Node) bool {
+	return st.KindId() == ids.exprStmt && st.NamedChildCount() == 1 && st.NamedChild(0).KindId() == ids.stringLit
 }
 
-// inSequence reports that n is an operand of a logical expression, so the
-// expression above it already counted the whole run.
-func (l cogLang) inSequence(n *sitter.Node, src []byte) bool {
-	p := n.Parent()
-	for p != nil && p.Kind() == "parenthesized_expression" {
-		p = p.Parent()
-	}
-	return p != nil && l.logic(p, src) != ""
-}
-
-// changes counts the runs of one operator in the flattened expression n.
-func changes(l cogLang, n *sitter.Node, src []byte) int {
-	c := 0
-	prev := ""
-	var flatten func(n *sitter.Node)
-	flatten = func(n *sitter.Node) {
-		n = unparen(n)
-		if n == nil {
-			return
-		}
-		o := l.logic(n, src)
-		if o == "" {
-			return
-		}
-		flatten(n.ChildByFieldName("left"))
-		if o != prev {
-			c++
-			prev = o
-		}
-		flatten(n.ChildByFieldName("right"))
-	}
-	flatten(n)
-	return c
-}
-
-func binLogic(ops ...string) func(*sitter.Node, []byte) string {
-	return func(n *sitter.Node, src []byte) string {
-		if k := n.Kind(); k == "binary_expression" || k == "boolean_operator" {
-			v := op(n, src)
-			if slices.Contains(ops, v) {
-				return v
-			}
-		}
-		return ""
-	}
-}
-
-var (
-	goCog = cogLang{
-		structural: set("if_statement", "for_statement", "expression_switch_statement", "type_switch_statement", "select_statement"),
-		funcs:      set("func_literal"),
-		flat:       func(n *sitter.Node) bool { return isAlt(n, "if_statement") },
-		logic:      binLogic("&&", "||"),
-		jump: func(n *sitter.Node) bool {
-			switch n.Kind() {
-			case "goto_statement":
-				return true
-			case "break_statement", "continue_statement":
-				return n.NamedChildCount() > 0
-			}
-			return false
-		},
-	}
-	pyCog = cogLang{
-		structural: set("if_statement", "for_statement", "while_statement", "except_clause", "except_group_clause", "match_statement", "conditional_expression"),
-		funcs:      set("function_definition", "lambda"),
-		flat: func(n *sitter.Node) bool {
-			return (n.Kind() == "elif_clause" || n.Kind() == "else_clause") && parentIs(n, "if_statement")
-		},
-		logic: binLogic("and", "or"),
-	}
-	jsCog = cogLang{
-		structural: set("if_statement", "for_statement", "for_in_statement", "while_statement", "do_statement", "switch_statement", "catch_clause", "ternary_expression"),
-		funcs:      jsFuncs,
-		flat: func(n *sitter.Node) bool {
-			switch n.Kind() {
-			case "else_clause":
-				return n.NamedChildCount() == 1 && n.NamedChild(0).Kind() != "if_statement"
-			case "if_statement":
-				return parentIs(n, "else_clause")
-			}
-			return false
-		},
-		logic: binLogic("&&", "||", "??"),
-		jump: func(n *sitter.Node) bool {
-			return (n.Kind() == "break_statement" || n.Kind() == "continue_statement") && n.ChildByFieldName("label") != nil
-		},
-	}
-)
-
-func goCognitive(fn *sitter.Node, src []byte) int {
-	l := goCog
-	if name := fn.ChildByFieldName("name"); name != nil {
-		l.recursive = name.Utf8Text(src)
-	}
-	return l.score(fn, src)
-}
-func pyCognitive(fn *sitter.Node, src []byte) int { return pyCog.score(fn, src) }
-func jsCognitive(fn *sitter.Node, src []byte) int { return jsCog.score(fn, src) }
-
-// --- length -----------------------------------------------------------------
-
-// goLines follows funlen with golangci-lint's ignore-comments: the lines
-// between signature and closing brace, less one per comment.
-func goLines(fn *sitter.Node, src []byte) int {
-	n := rows(fn) - 1
-	each(fn, func(c *sitter.Node) bool {
-		if c.Kind() == "comment" {
-			n--
-		}
-		return true
-	})
-	return max(n, 0)
-}
-
-// goStatements follows funlen's statement count, including its quirk of
-// ignoring else branches.
-func goStatements(fn *sitter.Node, src []byte) int {
-	body := fn.ChildByFieldName("body")
-	if body == nil {
-		return 0
-	}
-	return goStmts(body)
-}
-
-// goStmts counts the statements directly under n.
-func goStmts(n *sitter.Node) int {
-	if n == nil {
-		return 0
-	}
-	c := 0
-	forEachChild(n, func(s *sitter.Node, _ string) bool {
-		if s.IsNamed() && s.Kind() != "comment" {
-			c += goStmt(s)
-		}
-		return true
-	})
-	return c
-}
-
-func goStmt(s *sitter.Node) int {
-	switch s.Kind() {
-	case "statement_list", "block":
-		return goStmts(s)
-	case "if_statement":
-		return 1 + goStmts(s.ChildByFieldName("consequence"))
-	case "for_statement":
-		return 1 + goStmts(s.ChildByFieldName("body"))
-	case "expression_switch_statement", "type_switch_statement", "select_statement":
-		return 1 + goStmts(s)
-	case "expression_case", "type_case", "communication_case", "default_case":
-		c := 1
-		forEachChild(s, func(k *sitter.Node, field string) bool {
-			if k.IsNamed() && k.Kind() != "comment" && field == "" {
-				c += goStmt(k)
-			}
-			return true
-		})
-		return c
-	case "short_var_declaration", "assignment_statement":
-		return 1 + funcLits(s.ChildByFieldName("right"))
-	case "go_statement", "defer_statement":
-		c := 1
-		if call := s.NamedChild(0); call != nil {
-			c += funcLits(call.ChildByFieldName("function"))
-		}
-		return c
-	}
-	return 1
-}
-
-// funcLits counts the statements of function literals directly in n.
-func funcLits(n *sitter.Node) int {
-	if n == nil {
-		return 0
-	}
-	if n.Kind() == "func_literal" {
-		return goStmts(n.ChildByFieldName("body"))
-	}
-	c := 0
-	if n.Kind() == "expression_list" {
-		forEachChild(n, func(k *sitter.Node, _ string) bool {
-			c += funcLits(k)
-			return true
-		})
-	}
-	return c
-}
-
-// pyStatements follows pylint's max-statements.
-func pyStatements(fn *sitter.Node, src []byte) int {
-	c := 1
-	each(fn, func(s *sitter.Node) bool {
-		k := s.Kind()
-		switch k {
-		case "block":
-			idx := 0
-			forEachChild(s, func(st *sitter.Node, _ string) bool {
-				if st.IsNamed() && st.Kind() != "comment" && st.Kind() != "try_statement" && !(idx == 0 && isDocstring(st)) {
-					c++
-				}
-				idx++
-				return true
-			})
-		case "elif_clause", "except_clause", "except_group_clause", "finally_clause":
-			c++
-		case "else_clause": // of an if or a try, but not of a loop
-			if !parentIs(s, "for_statement") && !parentIs(s, "while_statement") {
-				c++
-			}
-		}
-		return k != "function_definition" && k != "class_definition"
-	})
-	return c
-}
-
-func isDocstring(st *sitter.Node) bool {
-	return st.Kind() == "expression_statement" && st.NamedChildCount() == 1 && st.NamedChild(0).Kind() == "string"
-}
-
-func jsLines(fn *sitter.Node, src []byte) int { return rows(fn) + 1 }
-
-// --- nesting ----------------------------------------------------------------
-
-type nestLang struct {
-	blocks map[string]bool
-	// flat reports an else if, which adds no level.
-	flat func(n *sitter.Node) bool
-	// funcs: nested functions. reset starts them again at 0 (counting toward
-	// the result); otherwise they are skipped.
-	funcs map[string]bool
-	reset bool
-}
-
-func (l nestLang) depth(fn *sitter.Node) int {
-	if fn == nil {
-		return 0
-	}
-	best := 0
+func measurePy(ids *langIDs, fn *sitter.Node, src []byte) []int {
+	cyclo, cog, stmts, maxNest := 1, 0, 1, 0
 	cur := fn.Walk()
 	defer cur.Close()
-	var walk func(d int)
-	walk = func(d int) {
+	var walk func(parentKind uint16, cogNest, nestD int, inLogic, countStmt bool)
+	walk = func(parentKind uint16, cogNest, nestD int, inLogic, countStmt bool) {
+		if !cur.GotoFirstChild() {
+			return
+		}
+		first := true
+		for {
+			n := cur.Node()
+			k := n.KindId()
+			childCog, childNest, childLogic, childStmt := cogNest, nestD, false, countStmt
+
+			if countStmt {
+				if parentKind == ids.block && k != ids.comment && k != ids.tryStmt && n.IsNamed() && !(first && isDocstring(ids, n)) {
+					stmts++
+				}
+				switch k {
+				case ids.elifClause, ids.exceptClause, ids.exceptGroupClause, ids.finallyClause:
+					stmts++
+				case ids.elseClause:
+					if parentKind != ids.forStmt && parentKind != ids.whileStmt {
+						stmts++
+					}
+				case ids.funcDef, ids.classDef:
+					childStmt = false
+				}
+			}
+
+			switch k {
+			case ids.ifStmt:
+				cyclo++
+				cog += 1 + cogNest
+				childCog++
+				if nestD >= 0 {
+					childNest++
+					maxNest = max(maxNest, childNest)
+				}
+			case ids.elifClause:
+				cyclo++
+				if parentKind == ids.ifStmt {
+					cog++
+				}
+			case ids.elseClause:
+				if parentKind == ids.tryStmt {
+					cyclo++
+				}
+				if parentKind == ids.ifStmt {
+					cog++
+				}
+			case ids.forStmt, ids.whileStmt:
+				cyclo++
+				cog += 1 + cogNest
+				childCog++
+				if nestD >= 0 {
+					childNest++
+					maxNest = max(maxNest, childNest)
+				}
+			case ids.tryStmt:
+				if nestD >= 0 {
+					childNest++
+					maxNest = max(maxNest, childNest)
+				}
+			case ids.exceptClause, ids.exceptGroupClause:
+				cyclo++
+				cog += 1 + cogNest
+				childCog++
+			case ids.finallyClause:
+				cyclo++
+			case ids.matchStmt:
+				cyclo += pyMatchDelta(ids, n, src)
+				cog += 1 + cogNest
+				childCog++
+			case ids.condExpr:
+				cog += 1 + cogNest
+				childCog++
+			case ids.funcDef:
+				cyclo++
+				childCog++
+				childNest = -1
+			case ids.lambda:
+				childCog++
+			case ids.booleanOp:
+				if o := opBytes(n, ids.fOperator, src); string(o) == "and" || string(o) == "or" {
+					if !inLogic {
+						cog += logicChanges(ids, n, src)
+					}
+					childLogic = true
+				}
+			case ids.parenExpr:
+				childLogic = inLogic
+			}
+
+			walk(k, childCog, childNest, childLogic, childStmt)
+			first = false
+			if !cur.GotoNextSibling() {
+				break
+			}
+		}
+		cur.GotoParent()
+	}
+	walk(ids.funcDef, 0, 0, false, true)
+	return []int{cyclo, cog, stmts, maxNest, pyParams(ids, fn, src)}
+}
+
+func measureJS(ids *langIDs, fn *sitter.Node, src []byte) []int {
+	cyclo, cog, lines, maxNest := 1, 0, rows(fn)+1, 0
+	cur := fn.Walk()
+	defer cur.Close()
+	var walk func(parentKind uint16, cogNest, nestD int, inLogic, inNestedFn bool)
+	walk = func(parentKind uint16, cogNest, nestD int, inLogic, inNestedFn bool) {
 		if !cur.GotoFirstChild() {
 			return
 		}
 		for {
 			n := cur.Node()
-			k := n.Kind()
-			childD := d
-			skip := false
-			switch {
-			case l.funcs[k]:
-				if !l.reset {
-					skip = true
+			k := n.KindId()
+			childCog, childNest, childLogic, childNestedFn := cogNest, nestD, false, inNestedFn
+			isNestedFunc := ids.isJSFunc(k)
+
+			if isNestedFunc {
+				childNestedFn = true
+				childCog++
+			} else if !inNestedFn {
+				switch k {
+				case ids.ifStmt, ids.forStmt, ids.forInStmt, ids.whileStmt, ids.doStmt,
+					ids.catchClause, ids.ternaryExpr, ids.switchCase, ids.optChain,
+					ids.assignPat, ids.objAssignPat:
+					cyclo++
+				case ids.reqParam, ids.optParam:
+					if n.ChildByFieldId(ids.fValue) != nil {
+						cyclo++
+					}
+				case ids.augAssignExpr:
+					if o := opBytes(n, ids.fOperator, src); string(o) == "&&=" || string(o) == "||=" || string(o) == "??=" {
+						cyclo++
+					}
+				}
+				if parentKind != ids.elseClause {
+					switch k {
+					case ids.ifStmt, ids.switchStmt, ids.tryStmt, ids.whileStmt, ids.doStmt, ids.forStmt, ids.forInStmt, ids.withStmt:
+						childNest++
+						maxNest = max(maxNest, childNest)
+					}
+				}
+			}
+
+			switch k {
+			case ids.elseClause:
+				if n.NamedChildCount() == 1 && n.NamedChild(0).KindId() != ids.ifStmt {
+					cog++
+				}
+			case ids.ifStmt:
+				if parentKind == ids.elseClause {
+					cog++
 				} else {
-					childD = 0
+					cog += 1 + cogNest
+					childCog++
 				}
-			case l.flat != nil && l.flat(n):
-			case l.blocks[k]:
-				childD++
-				best = max(best, childD)
+			case ids.forStmt, ids.forInStmt, ids.whileStmt, ids.doStmt, ids.switchStmt, ids.catchClause, ids.ternaryExpr:
+				cog += 1 + cogNest
+				childCog++
+			case ids.breakStmt, ids.continueStmt:
+				if n.ChildByFieldId(ids.fLabel) != nil {
+					cog++
+				}
+			case ids.binaryExpr:
+				if o := opBytes(n, ids.fOperator, src); string(o) == "&&" || string(o) == "||" || string(o) == "??" {
+					if !inNestedFn {
+						cyclo++
+					}
+					if !inLogic {
+						cog += logicChanges(ids, n, src)
+					}
+					childLogic = true
+				}
+			case ids.parenExpr:
+				childLogic = inLogic
 			}
-			if !skip {
-				walk(childD)
-			}
+
+			walk(k, childCog, childNest, childLogic, childNestedFn)
 			if !cur.GotoNextSibling() {
 				break
 			}
 		}
 		cur.GotoParent()
 	}
-	walk(0)
-	return best
+	walk(ids.funcDecl, 0, 0, false, false)
+	return []int{cyclo, cog, lines, maxNest, jsParams(ids, fn, src)}
 }
-
-var (
-	goNest = nestLang{
-		blocks: set("if_statement", "for_statement", "expression_switch_statement", "type_switch_statement", "select_statement"),
-		flat:   func(n *sitter.Node) bool { return isAlt(n, "if_statement") },
-		funcs:  set("func_literal"), reset: true,
-	}
-	pyNest = nestLang{
-		blocks: set("if_statement", "for_statement", "while_statement", "try_statement"),
-		funcs:  set("function_definition"),
-	}
-	jsNest = nestLang{
-		blocks: set("if_statement", "switch_statement", "try_statement", "while_statement", "do_statement", "for_statement", "for_in_statement", "with_statement"),
-		flat:   func(n *sitter.Node) bool { return parentIs(n, "else_clause") },
-		funcs:  jsFuncs,
-	}
-)
-
-func goNesting(fn *sitter.Node, src []byte) int { return goNest.depth(fn) }
-func pyNesting(fn *sitter.Node, src []byte) int { return pyNest.depth(fn) }
-func jsNesting(fn *sitter.Node, src []byte) int { return jsNest.depth(fn) }
 
 // --- parameters -------------------------------------------------------------
 
 // goParams follows revive's argument-limit: names, not declarations.
-func goParams(fn *sitter.Node, src []byte) int {
-	ps := fn.ChildByFieldName("parameters")
+func goParams(ids *langIDs, fn *sitter.Node) int {
+	ps := fn.ChildByFieldId(ids.fParameters)
 	if ps == nil {
 		return 0
 	}
 	c := 0
-	forEachChild(ps, func(d *sitter.Node, _ string) bool {
-		forEachChild(d, func(k *sitter.Node, _ string) bool {
-			if k.Kind() == "identifier" {
+	forEachChild(ps, func(d *sitter.Node, _ uint16) bool {
+		forEachChild(d, func(k *sitter.Node, _ uint16) bool {
+			if k.KindId() == ids.identifier {
 				c++
 			}
 			return true
@@ -678,37 +844,37 @@ func goParams(fn *sitter.Node, src []byte) int {
 	return c
 }
 
-func isIgnoredArg(s string) bool {
-	return strings.HasPrefix(s, "_") || strings.HasPrefix(s, "ignored_") || strings.HasPrefix(s, "unused_")
+func isIgnoredArg(s []byte) bool {
+	return bytes.HasPrefix(s, []byte("_")) || bytes.HasPrefix(s, []byte("ignored_")) || bytes.HasPrefix(s, []byte("unused_"))
 }
 
 // pyParams follows pylint's max-args.
-func pyParams(fn *sitter.Node, src []byte) int {
-	ps := fn.ChildByFieldName("parameters")
+func pyParams(ids *langIDs, fn *sitter.Node, src []byte) int {
+	ps := fn.ChildByFieldId(ids.fParameters)
 	if ps == nil {
 		return 0
 	}
 	c := 0
 	firstParam := true
-	forEachChild(ps, func(p *sitter.Node, _ string) bool {
+	forEachChild(ps, func(p *sitter.Node, _ uint16) bool {
 		var name *sitter.Node
-		switch p.Kind() {
-		case "identifier":
+		switch p.KindId() {
+		case ids.identifier:
 			name = p
-		case "typed_parameter":
-			if p.NamedChildCount() > 0 && p.NamedChild(0).Kind() == "identifier" {
+		case ids.typedParam:
+			if p.NamedChildCount() > 0 && p.NamedChild(0).KindId() == ids.identifier {
 				name = p.NamedChild(0)
 			}
-		case "default_parameter", "typed_default_parameter":
-			name = p.ChildByFieldName("name")
+		case ids.defaultParam, ids.typedDefaultParam:
+			name = p.ChildByFieldId(ids.fName)
 		}
 		if name == nil {
 			return true
 		}
 		isFirst := firstParam
 		firstParam = false
-		t := name.Utf8Text(src)
-		if isIgnoredArg(t) || isFirst && (t == "self" || t == "cls") {
+		t := nodeBytes(name, src)
+		if isIgnoredArg(t) || isFirst && (string(t) == "self" || string(t) == "cls") {
 			return true
 		}
 		c++
@@ -718,20 +884,20 @@ func pyParams(fn *sitter.Node, src []byte) int {
 }
 
 // jsParams follows eslint's max-params, which counts a TS `this: void` out.
-func jsParams(fn *sitter.Node, src []byte) int {
-	if p := fn.ChildByFieldName("parameter"); p != nil {
+func jsParams(ids *langIDs, fn *sitter.Node, src []byte) int {
+	if p := fn.ChildByFieldId(ids.fParameter); p != nil {
 		return 1
 	}
-	ps := fn.ChildByFieldName("parameters")
+	ps := fn.ChildByFieldId(ids.fParameters)
 	if ps == nil {
 		return 0
 	}
 	c := 0
-	forEachChild(ps, func(p *sitter.Node, _ string) bool {
-		if !p.IsNamed() || p.Kind() == "comment" {
+	forEachChild(ps, func(p *sitter.Node, _ uint16) bool {
+		if !p.IsNamed() || p.KindId() == ids.comment {
 			return true
 		}
-		if pat := p.ChildByFieldName("pattern"); pat != nil && pat.Kind() == "this" && strings.Contains(p.Utf8Text(src), "void") {
+		if pat := p.ChildByFieldId(ids.fPattern); pat != nil && pat.KindId() == ids.thisNode && bytes.Contains(nodeBytes(p, src), []byte("void")) {
 			return true
 		}
 		c++
@@ -744,24 +910,18 @@ func jsParams(fn *sitter.Node, src []byte) int {
 
 // funcNode is the node whose body the metrics measure, or nil for symbols
 // that are not functions.
-func funcNode(n *sitter.Node) *sitter.Node {
-	switch n.Kind() {
-	case "function_declaration", "method_declaration", "function_definition",
-		"generator_function_declaration", "method_definition":
-		return n
-	case "variable_declarator": // const f = () => …
-		return n.ChildByFieldName("value")
+func funcNode(ids *langIDs, n *sitter.Node, kid uint16) *sitter.Node {
+	switch kid {
+	case ids.funcDecl, ids.methodDecl, ids.funcDef, ids.genFuncDecl, ids.methodDef:
+		if kid != 0 {
+			return n
+		}
+	case ids.variableDeclarator:
+		if kid != 0 {
+			return n.ChildByFieldId(ids.fValue)
+		}
 	}
 	return nil
-}
-
-// measure counts every metric of language g for function node fn.
-func (g *grammar) measure(fn *sitter.Node, src []byte) []int {
-	out := make([]int, len(g.metrics))
-	for i, m := range g.metrics {
-		out[i] = m.count(fn, src)
-	}
-	return out
 }
 
 // signals compares the before and after measures of a modified or added

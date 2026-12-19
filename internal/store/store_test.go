@@ -48,3 +48,40 @@ func TestReadJSONMissingAndCorrupt(t *testing.T) {
 		t.Error("expected error on corrupt JSON")
 	}
 }
+
+func TestWriteAndReadGobRoundTrip(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	path, err := Cache("reviews", "acme", "widgets", "v1-a-b.gob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type payload struct {
+		Name  string
+		Items []int
+	}
+	want := payload{Name: "review", Items: []int{1, 2, 3}}
+	if err := WriteGob(path, want); err != nil {
+		t.Fatalf("WriteGob: %v", err)
+	}
+	if !isCachePath(path) {
+		t.Errorf("isCachePath(%q) = false, want true", path)
+	}
+	if isCachePath(filepath.Join(t.TempDir(), "state.json")) {
+		t.Errorf("temp dir outside cache reported as cache path")
+	}
+	var got payload
+	if err := ReadGob(path, &got); err != nil {
+		t.Fatalf("ReadGob: %v", err)
+	}
+	if got.Name != want.Name || len(got.Items) != len(want.Items) || got.Items[2] != 3 {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "v1-a-b.gob" {
+		t.Errorf("leftover temp files after atomic rename: %v", entries)
+	}
+}

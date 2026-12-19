@@ -19,21 +19,40 @@ import (
 )
 
 // namer names a symbol node; "" means the node is not a symbol after all.
-type namer func(n *sitter.Node, src []byte) string
+type namer func(g *grammar, n *sitter.Node, src []byte) string
 
 // grammar is everything symbol extraction knows about one language.
 type grammar struct {
-	lang *sitter.Language
-	// symbols maps the node kinds that can enclose a Change to their namer.
-	symbols map[string]namer
+	lang      *sitter.Language
+	symbolsID []namer
 	// doc lists the prefixes of lines (comments, decorators) that belong to
 	// the symbol directly below them.
 	doc [][]byte
 	// exported says whether a symbol is public API in this language. name is
 	// qualified by its parents; nested says it has any.
-	exported func(n *sitter.Node, name string, nested bool) bool
+	exported func(name string, nested, inExport bool) bool
 	// metrics is the registry for the language's functions.
 	metrics []Metric
+	ids     langIDs
+	measure func(ids *langIDs, fn *sitter.Node, src []byte) []int
+}
+
+func newGrammar(lang *sitter.Language, symbols map[string]namer, doc [][]byte, exported func(string, bool, bool) bool, metrics []Metric, initIDs func(*sitter.Language) langIDs, measure func(*langIDs, *sitter.Node, []byte) []int) *grammar {
+	symbolsID := make([]namer, lang.NodeKindCount()+1)
+	for kind, fn := range symbols {
+		if id := lang.IdForNodeKind(kind, true); id != 0 && int(id) < len(symbolsID) {
+			symbolsID[id] = fn
+		}
+	}
+	return &grammar{
+		lang:      lang,
+		symbolsID: symbolsID,
+		doc:       doc,
+		exported:  exported,
+		metrics:   metrics,
+		ids:       initIDs(lang),
+		measure:   measure,
+	}
 }
 
 var (
@@ -52,11 +71,11 @@ var (
 	})
 	jsDoc = [][]byte{[]byte("//"), []byte("/*"), []byte("*"), []byte("@")}
 
-	golang     = &grammar{sitter.NewLanguage(tsgo.Language()), map[string]namer{"function_declaration": byName, "method_declaration": goMethod, "type_spec": byName}, [][]byte{[]byte("//")}, goExported, goMetrics}
-	python     = &grammar{sitter.NewLanguage(tspy.Language()), map[string]namer{"function_definition": byName, "class_definition": byName}, [][]byte{[]byte("#"), []byte("@")}, pyExported, pyMetrics}
-	javascript = &grammar{sitter.NewLanguage(tsjs.Language()), jsSymbols, jsDoc, jsExported, jsMetrics}
-	typescript = &grammar{sitter.NewLanguage(tsts.LanguageTypescript()), tsSymbols, jsDoc, jsExported, jsMetrics}
-	tsx        = &grammar{sitter.NewLanguage(tsts.LanguageTSX()), tsSymbols, jsDoc, jsExported, jsMetrics}
+	golang     = newGrammar(sitter.NewLanguage(tsgo.Language()), map[string]namer{"function_declaration": byName, "method_declaration": goMethod, "type_spec": byName}, [][]byte{[]byte("//")}, goExported, goMetrics, newGoIDs, measureGo)
+	python     = newGrammar(sitter.NewLanguage(tspy.Language()), map[string]namer{"function_definition": byName, "class_definition": byName}, [][]byte{[]byte("#"), []byte("@")}, pyExported, pyMetrics, newPyIDs, measurePy)
+	javascript = newGrammar(sitter.NewLanguage(tsjs.Language()), jsSymbols, jsDoc, jsExported, jsMetrics, newJSIDs, measureJS)
+	typescript = newGrammar(sitter.NewLanguage(tsts.LanguageTypescript()), tsSymbols, jsDoc, jsExported, jsMetrics, newJSIDs, measureJS)
+	tsx        = newGrammar(sitter.NewLanguage(tsts.LanguageTSX()), tsSymbols, jsDoc, jsExported, jsMetrics, newJSIDs, measureJS)
 
 	// grammars is keyed by file extension.
 	grammars = map[string]*grammar{
@@ -75,21 +94,21 @@ func merge(a, b map[string]namer) map[string]namer {
 	return out
 }
 
-func byName(n *sitter.Node, src []byte) string {
-	if name := n.ChildByFieldName("name"); name != nil {
+func byName(g *grammar, n *sitter.Node, src []byte) string {
+	if name := n.ChildByFieldId(g.ids.fName); name != nil {
 		return name.Utf8Text(src)
 	}
 	return ""
 }
 
 // goMethod names a method after its receiver type, as Go does: (*T).M or T.M.
-func goMethod(n *sitter.Node, src []byte) string {
-	name := byName(n, src)
-	recv := n.ChildByFieldName("receiver")
+func goMethod(g *grammar, n *sitter.Node, src []byte) string {
+	name := byName(g, n, src)
+	recv := n.ChildByFieldId(g.ids.fReceiver)
 	if recv == nil || recv.NamedChildCount() == 0 {
 		return name
 	}
-	t := recv.NamedChild(0).ChildByFieldName("type")
+	t := recv.NamedChild(0).ChildByFieldId(g.ids.fType)
 	if t == nil {
 		return name
 	}
@@ -102,35 +121,25 @@ func goMethod(n *sitter.Node, src []byte) string {
 }
 
 // jsFunctionValue names `const f = () => …` and `const f = function …`.
-func jsFunctionValue(n *sitter.Node, src []byte) string {
-	if v := n.ChildByFieldName("value"); v != nil {
-		switch v.Kind() {
-		case "arrow_function", "function_expression", "function", "generator_function":
-			return byName(n, src)
-		}
+func jsFunctionValue(g *grammar, n *sitter.Node, src []byte) string {
+	if v := n.ChildByFieldId(g.ids.fValue); v != nil && g.ids.isJSFnVal(v.KindId()) {
+		return byName(g, n, src)
 	}
 	return ""
 }
 
-func goExported(_ *sitter.Node, name string, _ bool) bool {
+func goExported(name string, _, _ bool) bool {
 	name = name[strings.LastIndex(name, ".")+1:]
 	r, _ := utf8.DecodeRuneInString(name)
 	return unicode.IsUpper(r)
 }
 
-func pyExported(_ *sitter.Node, name string, nested bool) bool {
+func pyExported(name string, nested, _ bool) bool {
 	return !nested && !strings.HasPrefix(name, "_")
 }
 
 // jsExported: the symbol, or a class around it, sits in an export statement.
-func jsExported(n *sitter.Node, _ string, _ bool) bool {
-	for ; n != nil; n = n.Parent() {
-		if n.Kind() == "export_statement" {
-			return true
-		}
-	}
-	return false
-}
+func jsExported(_ string, _, inExport bool) bool { return inExport }
 
 // symbol is a named range of 1-based lines.
 type symbol struct {
@@ -255,32 +264,41 @@ func parseSymbols(pp **sitter.Parser, file string, src []byte, touched []lineSpa
 	var funcs []*sitter.Node
 	cur := tree.Walk()
 	defer cur.Close()
-	var walk func(parent string)
-	walk = func(parent string) {
+	var walk func(parent string, inExport bool)
+	walk = func(parent string, inExport bool) {
 		n := cur.Node()
-		if name := g.symbols[n.Kind()]; name != nil {
-			if s := name(n, src); s != "" {
-				if parent != "" {
-					s = parent + "." + s
+		kid := n.KindId()
+		if g.ids.exportStmt != 0 && kid == g.ids.exportStmt {
+			inExport = true
+		}
+		if int(kid) < len(g.symbolsID) {
+			if name := g.symbolsID[kid]; name != nil {
+				if s := name(g, n, src); s != "" {
+					if parent != "" {
+						s = parent + "." + s
+					}
+					sym := symbol{name: s, start: int(n.StartPosition().Row) + 1, end: int(n.EndPosition().Row) + 1}
+					sym.decl, sym.sigEnd = sym.start, sym.end
+					fn := n
+					if g.ids.variableDeclarator != 0 && kid == g.ids.variableDeclarator {
+						if v := n.ChildByFieldId(g.ids.fValue); v != nil {
+							fn = v
+						}
+					}
+					if b := fn.ChildByFieldId(g.ids.fBody); b != nil {
+						sym.sigEnd = int(b.StartPosition().Row) + 1
+					}
+					sym.start = expandDocStart(src, int(n.StartByte()), sym.start, g.doc)
+					sym.exported = g.exported(s, parent != "", inExport)
+					out = append(out, sym)
+					funcs = append(funcs, funcNode(&g.ids, n, kid))
+					parent = s
 				}
-				sym := symbol{name: s, start: int(n.StartPosition().Row) + 1, end: int(n.EndPosition().Row) + 1}
-				sym.decl, sym.sigEnd = sym.start, sym.end
-				fn := n
-				if v := n.ChildByFieldName("value"); v != nil && n.Kind() == "variable_declarator" {
-					fn = v
-				}
-				if b := fn.ChildByFieldName("body"); b != nil {
-					sym.sigEnd = int(b.StartPosition().Row) + 1
-				}
-				sym.exported = g.exported(n, s, parent != "")
-				out = append(out, sym)
-				funcs = append(funcs, funcNode(n))
-				parent = s
 			}
 		}
 		if cur.GotoFirstChild() {
 			for {
-				walk(parent)
+				walk(parent, inExport)
 				if !cur.GotoNextSibling() {
 					break
 				}
@@ -288,20 +306,34 @@ func parseSymbols(pp **sitter.Parser, file string, src []byte, touched []lineSpa
 			cur.GotoParent()
 		}
 	}
-	walk("")
+	walk("", false)
 
-	if len(out) > 0 {
-		srcLines := bytes.Split(src, []byte("\n"))
-		for i := range out {
-			for out[i].start > 1 && hasAnyPrefix(bytes.TrimSpace(srcLines[out[i].start-2]), g.doc) {
-				out[i].start--
-			}
-			if mf := funcs[i]; mf != nil && (overlapsAny(out[i].start, out[i].end, touched) || extraNames[out[i].name]) {
-				out[i].measures = g.measure(mf, src)
-			}
+	for i := range out {
+		if mf := funcs[i]; mf != nil && (overlapsAny(out[i].start, out[i].end, touched) || extraNames[out[i].name]) {
+			out[i].measures = g.measure(&g.ids, mf, src)
 		}
 	}
 	return buildSymbols(out)
+}
+
+func expandDocStart(src []byte, startByte, startLine int, prefixes [][]byte) int {
+	if startLine <= 1 {
+		return startLine
+	}
+	if startByte > len(src) {
+		startByte = len(src)
+	}
+	lineStart := bytes.LastIndexByte(src[:startByte], '\n') + 1
+	for startLine > 1 && lineStart > 0 {
+		lineEnd := lineStart - 1
+		prevStart := bytes.LastIndexByte(src[:lineEnd], '\n') + 1
+		if !hasAnyPrefix(bytes.TrimSpace(src[prevStart:lineEnd]), prefixes) {
+			break
+		}
+		startLine--
+		lineStart = prevStart
+	}
+	return startLine
 }
 
 func hasAnyPrefix(b []byte, prefixes [][]byte) bool {
@@ -316,7 +348,7 @@ func hasAnyPrefix(b []byte, prefixes [][]byte) bool {
 // fileChanges splits one file's diff into Changes: one per symbol its edits
 // touch, gathered across hunks, plus one per hunk for the edits outside any
 // symbol. Without a grammar or blobs every hunk is one Change.
-func fileChanges(f *gitdiff.File, blob func(Side, string) []byte, pp **sitter.Parser) []*Change {
+func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) []byte, pp **sitter.Parser) []*Change {
 	file, kind := f.NewName, "modified"
 	switch {
 	case f.IsNew:
@@ -381,7 +413,16 @@ func fileChanges(f *gitdiff.File, blob func(Side, string) []byte, pp **sitter.Pa
 		if frag.Comment != "" {
 			hunkName[hunk] += " " + frag.Comment
 		}
-		ls := lines(frag)
+		var ls []Line
+		if cachedLines != nil {
+			ls = cachedLines[i]
+			if ls == nil {
+				ls = lines(frag)
+				cachedLines[i] = ls
+			}
+		} else {
+			ls = lines(frag)
+		}
 		keys := make([]string, len(ls))
 		for j, l := range ls {
 			switch l.Kind {

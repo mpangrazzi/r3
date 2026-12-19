@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"math/bits"
 	"path"
 	"slices"
 	"strings"
@@ -234,43 +235,100 @@ func quoted(words ...string) (out []string) {
 	return
 }
 
-func riskOf(c *Change) string {
-	lowFile := strings.ToLower(c.File)
-	sym := strings.ToLower(c.Symbol)
-	firstContentRule := -1
+type contentNeedle struct {
+	rule int
+	sub  string
+}
+
+var (
+	firstContentRule int
+	contentRules     []struct {
+		label, glob, symbol string
+		content             []string
+	}
+	contentNeedles   []contentNeedle
+	contentFirstByte [256]uint64
+	contentRuleMask  []uint64
+)
+
+func init() {
 	for i, r := range riskRules {
 		if len(r.content) > 0 {
 			firstContentRule = i
+			contentRules = riskRules[i:]
 			break
 		}
-		if r.symbol != "" && strings.Contains(sym, r.symbol) {
-			return r.label
+	}
+	for ri, r := range contentRules {
+		for _, sub := range r.content {
+			idx := len(contentNeedles)
+			if idx >= 64 {
+				panic("riskRules content needles exceed uint64 bitmask")
+			}
+			contentNeedles = append(contentNeedles, contentNeedle{rule: ri, sub: sub})
+			contentFirstByte[sub[0]] |= uint64(1) << idx
 		}
-		if r.glob != "" {
-			for seg := range strings.SplitSeq(lowFile, "/") {
-				if ok, _ := path.Match(r.glob, seg); ok {
-					return r.label
+	}
+	contentRuleMask = make([]uint64, len(contentRules)+1)
+	for r := range contentRuleMask {
+		var mask uint64
+		for i, nd := range contentNeedles {
+			if nd.rule < r {
+				mask |= uint64(1) << i
+			}
+		}
+		contentRuleMask[r] = mask
+	}
+}
+
+func firstGlobMatch(file string) int {
+	segs := strings.Split(strings.ToLower(file), "/")
+	for i := range firstContentRule {
+		if g := riskRules[i].glob; g != "" {
+			for _, seg := range segs {
+				if ok, _ := path.Match(g, seg); ok {
+					return i
 				}
 			}
 		}
 	}
-	if firstContentRule < 0 {
+	return len(riskRules)
+}
+
+func riskOf(c *Change, globHit int) string {
+	sym := strings.ToLower(c.Symbol)
+	for i := range firstContentRule {
+		r := riskRules[i]
+		if r.symbol != "" && strings.Contains(sym, r.symbol) {
+			return r.label
+		}
+		if i == globHit {
+			return r.label
+		}
+	}
+	if len(contentRules) == 0 {
 		return ""
 	}
-	contentRules := riskRules[firstContentRule:]
 	best := len(contentRules)
+	active := contentRuleMask[best]
 	for _, l := range c.Lines {
 		if l.Kind != '+' {
 			continue
 		}
-		for ri := range best {
-			for _, sub := range contentRules[ri].content {
-				if strings.Contains(l.Text, sub) {
-					best = ri
+		text := l.Text
+		for i := range len(text) {
+			m := contentFirstByte[text[i]] & active
+			for m != 0 {
+				idx := bits.TrailingZeros64(m)
+				m &= m - 1
+				nd := contentNeedles[idx]
+				if nd.rule < best && strings.HasPrefix(text[i:], nd.sub) {
+					best = nd.rule
 					if best == 0 {
 						return contentRules[0].label
 					}
-					break
+					active = contentRuleMask[best]
+					m &= active
 				}
 			}
 		}
@@ -282,9 +340,16 @@ func riskOf(c *Change) string {
 }
 
 func applyRisk(r *Review) {
+	globCache := make(map[string]int, len(r.Themes)*2)
 	for _, c := range r.Changes {
-		if c.Noise == "" {
-			c.Risk = riskOf(c)
+		if c.Noise != "" {
+			continue
 		}
+		hit, ok := globCache[c.File]
+		if !ok {
+			hit = firstGlobMatch(c.File)
+			globCache[c.File] = hit
+		}
+		c.Risk = riskOf(c, hit)
 	}
 }

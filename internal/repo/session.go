@@ -80,18 +80,27 @@ type Fix struct{ Subject, Patch string }
 
 // Fixes are the commits made in the session worktree at dir, oldest first.
 func Fixes(dir string) ([]Fix, error) {
-	log, err := git(dir, append([]string{"log", "--reverse", "--format=%H %s"}, notShared...)...)
-	if err != nil || log == "" {
+	const marker = "\x00R3FIX\x00"
+	args := append([]string{
+		"log", "-p", "--reverse", "--binary", "--no-color", "--no-ext-diff",
+		"--src-prefix=a/", "--dst-prefix=b/",
+		"--format=%x00R3FIX%x00%s%x00",
+	}, notShared...)
+	raw, err := gitRaw(dir, args...)
+	if err != nil || raw == "" {
 		return nil, err
 	}
+	rest, ok := strings.CutPrefix(raw, marker)
+	if !ok {
+		return nil, nil
+	}
 	var out []Fix
-	for l := range strings.SplitSeq(log, "\n") {
-		sha, subject, _ := strings.Cut(l, " ")
-		patch, err := gitRaw(dir, "show", "--format=", "--binary", "--no-color", "--no-ext-diff",
-			"--src-prefix=a/", "--dst-prefix=b/", sha)
-		if err != nil {
-			return nil, err
+	for entry := range strings.SplitSeq(rest, marker) {
+		subject, patch, ok := strings.Cut(entry, "\x00")
+		if !ok {
+			continue
 		}
+		patch = strings.TrimPrefix(strings.TrimPrefix(patch, "\n"), "\n")
 		out = append(out, Fix{Subject: subject, Patch: patch})
 	}
 	return out, nil

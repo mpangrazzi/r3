@@ -113,15 +113,93 @@ type Input struct {
 	Blob func(side Side, path string) []byte
 }
 
+// ParsedDiff caches gitdiff parsing and per-fragment word diffs so a
+// two-pass review (hunks then symbols) does both once.
+type ParsedDiff struct {
+	files []*gitdiff.File
+	lines [][][]Line
+}
+
+// ParseDiff parses a git patch once for reuse across hunk and symbol passes.
+func ParseDiff(diff string) (*ParsedDiff, error) {
+	files, _, err := gitdiff.Parse(strings.NewReader(diff))
+	if err != nil {
+		return nil, fmt.Errorf("parsing diff: %w", err)
+	}
+	return &ParsedDiff{
+		files: files,
+		lines: make([][][]Line, len(files)),
+	}, nil
+}
+
+// HeadFiles returns the non-deleted paths whose head blob NoiseInput must
+// inspect, plus the first 5 lines of newly added text files read straight
+// from the parsed diff.
+func (d *ParsedDiff) HeadFiles() (fetch []string, added map[string]string) {
+	added = map[string]string{}
+	for _, f := range d.files {
+		if f.IsDelete {
+			continue
+		}
+		if f.IsNew {
+			if len(f.TextFragments) > 0 && f.TextFragments[0].NewPosition == 1 {
+				var b strings.Builder
+				n := 0
+				for _, l := range f.TextFragments[0].Lines {
+					if l.Op != gitdiff.OpAdd {
+						continue
+					}
+					if n > 0 {
+						b.WriteByte('\n')
+					}
+					b.WriteString(strings.TrimSuffix(l.Line, "\n"))
+					n++
+					if n == 5 {
+						break
+					}
+				}
+				added[f.NewName] = b.String()
+			}
+			continue
+		}
+		fetch = append(fetch, f.NewName)
+	}
+	return fetch, added
+}
+
+// SymbolPaths returns the base and head paths for which Analyze will request
+// blobs when computing symbols (files with a tree-sitter grammar and hunks).
+func (d *ParsedDiff) SymbolPaths() (base, head []string) {
+	for _, f := range d.files {
+		if len(f.TextFragments) == 0 {
+			continue
+		}
+		if !f.IsNew && grammars[path.Ext(f.OldName)] != nil {
+			base = append(base, f.OldName)
+		}
+		if !f.IsDelete && grammars[path.Ext(f.NewName)] != nil {
+			head = append(head, f.NewName)
+		}
+	}
+	return base, head
+}
+
 // Analyze builds a Review from a git patch. Each Change is a symbol the diff
 // touches, or a hunk where none encloses the edit, and each directory is a
 // Theme. A file with no hunks (binary, mode-only, pure rename) is one Change
 // with no lines, so that nothing goes unlisted. Files are parsed in parallel.
 func Analyze(diff string, in Input) (*Review, error) {
-	files, _, err := gitdiff.Parse(strings.NewReader(diff))
+	d, err := ParseDiff(diff)
 	if err != nil {
-		return nil, fmt.Errorf("parsing diff: %w", err)
+		return nil, err
 	}
+	return d.Analyze(in), nil
+}
+
+// Analyze builds a Review from d, populating and reusing cached fragment lines
+// (including word diffs) across calls.
+func (d *ParsedDiff) Analyze(in Input) *Review {
+	files := d.files
 	r := &Review{Changes: make(map[string]*Change, len(files))}
 	byDir := make(map[string]*Theme)
 	add := func(c *Change) {
@@ -159,7 +237,12 @@ func Analyze(diff string, in Input) (*Review, error) {
 					if i >= len(files) {
 						return
 					}
-					perFile[i] = fileChanges(files[i], in.Blob, &p)
+					cached := d.lines[i]
+					if cached == nil && len(files[i].TextFragments) > 0 {
+						cached = make([][]Line, len(files[i].TextFragments))
+						d.lines[i] = cached
+					}
+					perFile[i] = fileChanges(files[i], cached, in.Blob, &p)
 				}
 			})
 		}
@@ -180,7 +263,7 @@ func Analyze(diff string, in Input) (*Review, error) {
 	GroupSimilarThemes(r)
 	Order(r)
 	BuildGraph(r)
-	return r, nil
+	return r
 }
 
 func rawLines(frag *gitdiff.TextFragment) []Line {

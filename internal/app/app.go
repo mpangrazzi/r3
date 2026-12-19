@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -219,11 +220,54 @@ func RefreshPR(r *repo.Repo, pr github.PR, wt repo.Worktree) (github.PR, repo.Wo
 	return nextPR, wt, nil
 }
 
+const (
+	reviewCacheVersion = 1
+	reviewCacheMaxAge  = 7 * 24 * time.Hour
+)
+
+type cachedReview struct {
+	Version int
+	Review  *analysis.Review
+}
+
+func reviewCachePath(r *repo.Repo, wt repo.Worktree) (string, error) {
+	key := fmt.Sprintf("v%d-%s-%s", reviewCacheVersion, wt.Base, wt.Head)
+	return store.Cache("reviews", r.Owner, r.Name, key+".gob")
+}
+
+func pruneReviews(r *repo.Repo, maxAge time.Duration) {
+	dir, err := store.Cache("reviews", r.Owner, r.Name)
+	if err != nil {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	prefix := fmt.Sprintf("v%d-", reviewCacheVersion)
+	cutoff := time.Now().Add(-maxAge)
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".gob") {
+			continue
+		}
+		stale := !strings.HasPrefix(e.Name(), prefix)
+		if !stale {
+			if fi, err := e.Info(); err == nil && fi.ModTime().Before(cutoff) {
+				stale = true
+			}
+		}
+		if stale {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
 // Prune removes cached worktrees and LastOpen records of merged/closed PRs,
-// keeping keep (the PR currently open) untouched, and commit-review
-// worktrees not opened for a day.
+// keeping keep (the PR currently open) untouched, stale review caches, and
+// commit-review worktrees not opened for a day.
 func Prune(r *repo.Repo, keep int) {
 	r.PruneCommits(24 * time.Hour)
+	pruneReviews(r, reviewCacheMaxAge)
 	nums, err := r.Cached()
 	nums = slices.DeleteFunc(nums, func(n int) bool { return n == keep })
 	if err != nil || len(nums) == 0 {
@@ -233,9 +277,19 @@ func Prune(r *repo.Repo, keep int) {
 	if err != nil {
 		return
 	}
+	var keepPath string
+	if lo, ok := LoadLastOpen(r, keep); ok {
+		keepPath, _ = reviewCachePath(r, lo.WT)
+	}
 	r.Prune(closed)
 	for _, n := range closed {
 		if p, err := LastOpenPath(r, n); err == nil {
+			var lo LastOpen
+			if store.ReadJSON(p, &lo) == nil && lo.WT.Base != "" && lo.WT.Head != "" {
+				if rp, err := reviewCachePath(r, lo.WT); err == nil && rp != keepPath {
+					os.Remove(rp)
+				}
+			}
 			os.Remove(p)
 		}
 	}
@@ -245,39 +299,74 @@ func Prune(r *repo.Repo, keep int) {
 // and closing the shared git cat-file blob reader.
 type SymbolPass func() *analysis.Review
 
-// LoadReview runs the fast hunk-level analysis first and returns a SymbolPass
-// function that upgrades it to the symbol-level Review.
+// LoadReview returns a cached symbol-level Review with a nil SymbolPass when
+// available, or runs the fast hunk-level analysis first and returns a
+// SymbolPass that upgrades it and populates the gob cache.
 func LoadReview(r *repo.Repo, wt repo.Worktree) (*analysis.Review, SymbolPass, error) {
+	var cachePath string
+	if wt.Base != "" && wt.Head != "" {
+		if p, err := reviewCachePath(r, wt); err == nil {
+			cachePath = p
+			var cr cachedReview
+			if store.ReadGob(cachePath, &cr) == nil && cr.Version == reviewCacheVersion && cr.Review != nil {
+				if cr.Review.Changes == nil {
+					cr.Review.Changes = map[string]*analysis.Change{}
+				}
+				return cr.Review, nil, nil
+			}
+		}
+	}
 	blobs, err := r.Blobs()
 	if err != nil {
 		return nil, nil, err
 	}
-	var diff string
-	var diffErr error
-	done := make(chan struct{})
-	go func() {
-		diff, diffErr = r.Diff(wt)
-		close(done)
-	}()
-	var hunks *analysis.Review
-	in, err := r.NoiseInput(wt, blobs)
-	<-done
-	if err = cmp.Or(err, diffErr); err == nil {
-		hunks, err = analysis.Analyze(diff, in)
-	}
+	diff, err := r.Diff(wt)
 	if err != nil {
 		blobs.Close()
 		return nil, nil, err
 	}
-	in.Blob = func(side analysis.Side, path string) []byte {
-		if side == analysis.Base {
-			return blobs.Get(wt.Base, path)
-		}
-		return blobs.Get(wt.Head, path)
+	parsed, err := analysis.ParseDiff(diff)
+	if err != nil {
+		blobs.Close()
+		return nil, nil, err
 	}
+	fetch, added := parsed.HeadFiles()
+	basePaths, headPaths := parsed.SymbolPaths()
+	wantHead := make(map[string]bool, len(headPaths))
+	for _, p := range headPaths {
+		wantHead[p] = true
+	}
+	headBlobs := make(map[string][]byte, len(headPaths))
+	in := r.NoiseInputFor(wt, blobs, fetch, added, func(p string, body []byte) {
+		if wantHead[p] && len(body) <= 1<<20 {
+			headBlobs[p] = body
+		}
+	})
+	hunks := parsed.Analyze(in)
 	pass := func() *analysis.Review {
-		defer blobs.Close()
-		review, _ := analysis.Analyze(diff, in)
+		baseBlobs := blobs.GetMany(wt.Base, basePaths)
+		var missingHead []string
+		for _, p := range headPaths {
+			if _, ok := headBlobs[p]; !ok {
+				missingHead = append(missingHead, p)
+			}
+		}
+		if len(missingHead) > 0 {
+			for p, body := range blobs.GetMany(wt.Head, missingHead) {
+				headBlobs[p] = body
+			}
+		}
+		blobs.Close()
+		in.Blob = func(side analysis.Side, path string) []byte {
+			if side == analysis.Base {
+				return baseBlobs[path]
+			}
+			return headBlobs[path]
+		}
+		review := parsed.Analyze(in)
+		if cachePath != "" {
+			_ = store.WriteGob(cachePath, cachedReview{Version: reviewCacheVersion, Review: review})
+		}
 		return review
 	}
 	return hunks, pass, nil

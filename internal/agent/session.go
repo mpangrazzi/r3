@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -445,16 +447,40 @@ var progressCache = struct {
 	m map[string]progressEntry
 }{m: map[string]progressEntry{}}
 
+type progressTask struct{ Subject, Status, Active string }
+
 type progressEntry struct {
-	size int64
-	mod  time.Time
-	p    Progress
+	size   int64
+	mod    time.Time
+	ino    uint64
+	offset int64
+	tasks  []*progressTask
+	last   string
+	p      Progress
+}
+
+func fileIno(fi os.FileInfo) uint64 {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return st.Ino
+	}
+	return 0
+}
+
+func cloneTasks(src []*progressTask) []*progressTask {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make([]*progressTask, len(src))
+	for i, t := range src {
+		cp := *t
+		dst[i] = &cp
+	}
+	return dst
 }
 
 // Progress reads s's transcript, at ~/.claude/projects/*/<sessionId>.jsonl.
 // That file is Claude Code's own, not a published format: what r3 cannot
 // read there just shows no progress.
-// ponytail: rereads the whole transcript when it grows; read from the last offset if a long session makes polling slow.
 func (s Session) Progress() Progress {
 	home, err := os.UserHomeDir()
 	if err != nil || s.SessionID == "" {
@@ -464,55 +490,71 @@ func (s Session) Progress() Progress {
 	if len(paths) == 0 {
 		return Progress{}
 	}
-	fi, err := os.Stat(paths[0])
+	path := paths[0]
+	fi, err := os.Stat(path)
 	if err != nil {
 		return Progress{}
 	}
+	ino := fileIno(fi)
+	size, mod := fi.Size(), fi.ModTime()
+
 	progressCache.Lock()
-	e, ok := progressCache.m[paths[0]]
+	e, ok := progressCache.m[path]
 	progressCache.Unlock()
-	if ok && e.size == fi.Size() && e.mod.Equal(fi.ModTime()) {
+
+	if ok && e.ino == ino && e.size == size && e.mod.Equal(mod) {
 		return e.p
 	}
-	p := readProgress(paths[0])
+
+	var startOffset int64
+	var tasks []*progressTask
+	var last string
+	if ok && e.ino == ino && size > e.size && !mod.Before(e.mod) && e.offset <= size {
+		startOffset = e.offset
+		tasks = cloneTasks(e.tasks)
+		last = e.last
+	}
+	next := readProgress(path, startOffset, tasks, last)
+	next.size, next.mod, next.ino = size, mod, ino
+
 	progressCache.Lock()
-	progressCache.m[paths[0]] = progressEntry{fi.Size(), fi.ModTime(), p}
+	progressCache.m[path] = next
 	progressCache.Unlock()
-	return p
+	return next.p
 }
 
-func readProgress(path string) Progress {
+func readProgress(path string, offset int64, tasks []*progressTask, last string) progressEntry {
 	f, err := os.Open(path)
 	if err != nil {
-		return Progress{}
+		return progressEntry{}
 	}
 	defer f.Close()
-	type task struct{ Subject, Status, Active string }
-	var tasks []*task // TaskCreate numbers tasks 1, 2, ... in order
-	var last string
-	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, 64<<20)
-	for sc.Scan() {
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return readProgress(path, 0, nil, "")
+		}
+	}
+	applyLine := func(line []byte, ts []*progressTask, lst string) ([]*progressTask, string) {
 		var e struct {
 			Type    string
 			Message struct {
 				Content json.RawMessage
 			}
 		}
-		if json.Unmarshal(sc.Bytes(), &e) != nil || e.Type != "assistant" {
-			continue
+		if json.Unmarshal(line, &e) != nil || e.Type != "assistant" {
+			return ts, lst
 		}
 		var blocks []struct {
 			Type, Name, Text string
 			Input            json.RawMessage
 		}
 		if json.Unmarshal(e.Message.Content, &blocks) != nil {
-			continue
+			return ts, lst
 		}
 		for _, b := range blocks {
 			if b.Type == "text" {
 				if l := firstLine(b.Text); l != "" {
-					last = l
+					lst = l
 				}
 				continue
 			}
@@ -528,30 +570,60 @@ func readProgress(path string) Progress {
 			json.Unmarshal(b.Input, &in)
 			switch b.Name {
 			case "TaskCreate":
-				tasks = append(tasks, &task{in.Subject, "pending", in.ActiveForm})
+				ts = append(ts, &progressTask{in.Subject, "pending", in.ActiveForm})
 			case "TaskUpdate":
 				var i int
-				if _, err := fmt.Sscan(in.TaskID, &i); err == nil && i >= 1 && i <= len(tasks) {
-					t := tasks[i-1]
+				if _, err := fmt.Sscan(in.TaskID, &i); err == nil && i >= 1 && i <= len(ts) {
+					t := ts[i-1]
 					t.Status = cmp.Or(in.Status, t.Status)
 					t.Subject = cmp.Or(in.Subject, t.Subject)
 					t.Active = cmp.Or(in.ActiveForm, t.Active)
 				}
 			case "TodoWrite":
-				tasks = tasks[:0]
+				ts = ts[:0]
 				for _, td := range in.Todos {
-					tasks = append(tasks, &task{td.Content, td.Status, td.ActiveForm})
+					ts = append(ts, &progressTask{td.Content, td.Status, td.ActiveForm})
 				}
 			default:
-				last = b.Name
+				lst = b.Name
 				if in.Description != "" {
-					last = in.Description
+					lst = in.Description
 				} else if d := cmp.Or(firstLine(in.Command), in.FilePath, in.Pattern, in.Query, in.URL, firstLine(in.Prompt)); d != "" {
-					last += " " + d
+					lst += " " + d
 				}
 			}
 		}
+		return ts, lst
 	}
+
+	br := bufio.NewReader(f)
+	committedOffset := offset
+	var trailing []byte
+	for {
+		line, err := br.ReadBytes('\n')
+		if err == nil {
+			committedOffset += int64(len(line))
+			tasks, last = applyLine(line, tasks, last)
+			continue
+		}
+		if len(line) > 0 {
+			trailing = line
+		}
+		break
+	}
+	viewTasks, viewLast := tasks, last
+	if len(trailing) > 0 {
+		viewTasks, viewLast = applyLine(trailing, cloneTasks(tasks), last)
+	}
+	return progressEntry{
+		offset: committedOffset,
+		tasks:  tasks,
+		last:   last,
+		p:      buildProgress(viewTasks, viewLast),
+	}
+}
+
+func buildProgress(tasks []*progressTask, last string) Progress {
 	p := Progress{Last: last}
 	for _, t := range tasks {
 		if t.Status == "deleted" {

@@ -110,3 +110,58 @@ func TestProgressFollowsTheSessionsTaskListAndLastStep(t *testing.T) {
 		t.Errorf("TodoWrite progress = %+v, want 1/2 and nothing in progress", p)
 	}
 }
+
+func TestProgressIncrementalAppendPartialLineAndReplace(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	s := Session{SessionID: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"}
+	dir := filepath.Join(home, ".claude", "projects", "-inc-worktree")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	use := func(name, input string) string {
+		return `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"` + name + `","input":` + input + `}]}}`
+	}
+	path := filepath.Join(dir, s.SessionID+".jsonl")
+	writeAppend := func(data string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(data); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+
+	writeAppend(use("TaskCreate", `{"subject":"One","activeForm":"Doing one"}`) + "\n")
+	if p := s.Progress(); p.Total != 1 || p.Done != 0 {
+		t.Fatalf("after create: %+v", p)
+	}
+
+	full := use("TaskUpdate", `{"taskId":"1","status":"completed"}`) + "\n"
+	writeAppend(full[:20])
+	if p := s.Progress(); p.Total != 1 || p.Done != 0 {
+		t.Fatalf("with partial line: %+v", p)
+	}
+	writeAppend(full[20:])
+	if p := s.Progress(); p.Total != 1 || p.Done != 1 {
+		t.Fatalf("after completing partial line: %+v", p)
+	}
+
+	tmp := path + ".new"
+	replacement := use("TaskCreate", `{"subject":"Fresh A","activeForm":"A"}`) + "\n" +
+		use("TaskCreate", `{"subject":"Fresh B","activeForm":"B"}`) + "\n" +
+		use("TaskCreate", `{"subject":"Fresh C","activeForm":"C"}`) + "\n"
+	if err := os.WriteFile(tmp, []byte(replacement), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+	if p := s.Progress(); p.Total != 3 || p.Done != 0 || p.Tasks[0].Subject != "Fresh A" {
+		t.Fatalf("after inode replace: %+v", p)
+	}
+}
