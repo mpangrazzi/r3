@@ -28,30 +28,32 @@ Each invariant prevents a specific harm to the reviewer.
 
 ## Coverage record
 
-`sync_commit: 392b27d`
+`sync_commit: e21fb1b`
 
 Covered files and functions:
 
-- `internal/tui/tui.go`: `Model.Update`, `Model.resetForPR`, `Model.status`, `Model.statusWith`
+- `internal/tui/tui.go`: `Model.Update`, `Model.disarm`, `Model.resetForPR`, `Model.status`, `Model.statusWith`, `Model.overlayStatus`
 - `internal/tui/keys.go`: `Model.twice`, `Model.viewKey`
 - `internal/tui/review.go`: `Model.reviewUpdate`, `Model.approve`, `Model.merge`, `Model.readingKey`, `Model.reviewStatus`
+- `internal/tui/review_view.go`: `Model.reviewView`
+- `internal/tui/inbox.go`: `Model.inboxView`
 - `internal/tui/refresh.go`: `Model.refreshed`
-- `internal/tui/agents.go`: `Model.agentsUpdate`, `Model.agentsKey`, `Model.changed`
+- `internal/tui/agents.go`: `Model.agentsUpdate`, `Model.agentsKey`, `Model.changed`, `Model.agentsOff`
 - `internal/tui/session_page.go`: `Model.pageUpdate`, `Model.pageKey`, `Model.send`
 - `internal/tui/edit.go`: `Model.editUpdate`, `Model.acceptEdit`, `Model.stopEdits`
-- `internal/tui/delivery.go`: `Model.deliveryUpdate`, `Model.adoptLeftovers`, `Model.deliverKey`, `Model.takeOut`
+- `internal/tui/delivery.go`: `Model.deliveryUpdate`, `Model.adoptLeftovers`, `Model.deliverKey`, `Model.takeOut`, `Model.deliver`, `Model.push`
 - `internal/tui/threads.go`: `Model.threadUpdate`, `Model.threadStatus`
 
 ## Bounds and what is not covered
 
-The checker explores this fixed world with `verifyMaxDepth = 8` and `verifyMaxStates = 20000`. At `sync_commit: 392b27d`, the search finishes all 8 levels without hitting the state cap (11,496 states and 72,756 transitions in 1.20s, all 5 invariants passing).
+The checker explores this fixed world with `verifyMaxDepth = 8` and `verifyMaxStates = 20000`. At `sync_commit: e21fb1b`, the search finishes all 8 levels without hitting the state cap (13,698 states and 93,343 transitions in 1.34s, and 10.58s under `-race`, all 5 invariants passing).
 
 World model:
 
-- Two non-author PRs: PR #1 with heads `h1` and `h2`, and PR #2 with head `h9`.
+- Two non-author PRs on a local clone (`Bare: false`): PR #1 with heads `h1` and `h2`, and PR #2 with head `h9`.
 - One Agent Session `s1` on PR #1 with one Finding decided `comment` (unsent), plus optional in-flight `sessionSentMsg` carrying one comment, one summary, and one fix.
-- One Edit `e1` on PR #1 starting in `ready`, optional in-flight `editAppliedMsg` and `editRevertedMsg` dispatched via real `a` and `D`, `X`, `X` keys, plus an in-flight `leftoversMsg` from `h1`.
-- Error and background inputs: `c` on a line with no comment target, `draftSavedMsg` error, `threadsMsg` error, `refreshedMsg` (same head, moved head `h2`, and error), `sessionsMsg` moving `s1` from `working` to `done`, and `stackSwitchMsg` switching to PR #2 followed by `loadedMsg`.
+- One Edit `e1` on PR #1 starting in `ready`, optional in-flight `editAppliedMsg` and `editRevertedMsg` dispatched via real `a` and `D`, `X`, `X` keys with captured `applyHead`/`revertHead` (exploring both `h1` and `h2` edit transitions plus stale `h1 -> h2` deliveries), plus an in-flight `leftoversMsg` from `h1`.
+- Error and background inputs: `c` on a line with no comment target, `draftSavedMsg` error, `threadsMsg` error, `noteMsg("background update")`, `refreshedMsg` (same head, moved head `h2`, and error), `sessionsMsg` moving `s1` from `working` to `done`, and `stackSwitchMsg` switching to PR #2 followed by `loadedMsg`.
 
 Not covered:
 
@@ -64,16 +66,16 @@ Not covered:
 
 A pass covers only this world and bound, not the entire application.
 
-## Verified baseline at `sync_commit: 392b27d`
+## Verified baseline at `sync_commit: e21fb1b`
 
-All five invariants pass across all 11,496 states and 72,756 transitions at `392b27d`. When first run against `b170f8c`, the checker caught four real bugs that `392b27d` fixed: `resetForPR` leaving `m.armed` set across PR switches, `refreshed` leaving `m.armed` set on error, `editAppliedMsg`, `adoptLeftovers`, and `sessionSentMsg` replacing `m.note` without disarming `m.armed`, and `editAppliedMsg` and `editRevertedMsg` lacking `wt.Head` checks across same-PR head moves.
+All five invariants pass across all 13,698 states and 93,343 transitions at `e21fb1b`, including under `go test -race`. When first run against `b170f8c`, the checker caught four real bugs fixed in `392b27d`, and `e21fb1b` separated `m.armedNote` from `m.note`, added `m.disarm()`, added `pr` and `head` guards on `deliveredSugsMsg` and `pushedMsg`, and proved two scratch breaks fail on the green baseline.
 
 ## Check a change
 
 1. Inspect whether your diff touches any covered file:
 
 ```sh
-git diff 392b27d -- internal/tui/tui.go internal/tui/keys.go internal/tui/review.go internal/tui/refresh.go internal/tui/agents.go internal/tui/session_page.go internal/tui/edit.go internal/tui/delivery.go internal/tui/threads.go
+git diff e21fb1b -- internal/tui/tui.go internal/tui/keys.go internal/tui/review.go internal/tui/review_view.go internal/tui/inbox.go internal/tui/refresh.go internal/tui/agents.go internal/tui/session_page.go internal/tui/edit.go internal/tui/delivery.go internal/tui/threads.go
 ```
 
 2. If the diff is empty, you can skip the check unless you changed a helper those functions call (such as `app.Draft` or `app.SessionReview`).
