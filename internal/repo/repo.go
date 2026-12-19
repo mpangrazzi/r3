@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -22,10 +23,11 @@ import (
 	"github.com/mpangrazzi/r3/internal/store"
 )
 
-// Repo is a local clone of a GitHub repository.
+// Repo is a local clone or cached bare clone of a GitHub repository.
 type Repo struct {
 	Dir         string
 	Owner, Name string
+	Bare        bool
 }
 
 // Worktree is a PR checked out at its head in r3's cache.
@@ -49,7 +51,58 @@ func Check() error {
 	return nil
 }
 
-var originRe = regexp.MustCompile(`github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$`)
+var (
+	originRe = regexp.MustCompile(`github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$`)
+	slugRe   = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.-]*$`)
+)
+
+// ValidName reports whether s is a safe GitHub owner or repository name with
+// no path separators, traversal segments, leading dash, or whitespace.
+func ValidName(s string) bool {
+	return s != "" && s != "." && s != ".." && slugRe.MatchString(s)
+}
+
+// OpenCached opens or initializes a bare git repository in r3's cache for
+// owner/name, configured to authenticate HTTPS fetches through gh.
+func OpenCached(owner, name string) (*Repo, error) {
+	if !ValidName(owner) || !ValidName(name) {
+		return nil, fmt.Errorf("invalid GitHub repository %q/%q", owner, name)
+	}
+	dir, err := store.Cache("clones", owner, name+".git")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err == nil {
+		return &Repo{Dir: dir, Owner: owner, Name: name, Bare: true}, nil
+	}
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp(parent, ".init-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	origin := "https://github.com/" + owner + "/" + name + ".git"
+	if _, err := git(tmp, "init", "--bare", "--quiet"); err != nil {
+		return nil, err
+	}
+	if _, err := git(tmp, "remote", "add", "origin", origin); err != nil {
+		return nil, err
+	}
+	if _, err := git(tmp, "config", "--local", "credential.https://github.com.helper", "!gh auth git-credential"); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(tmp, dir); err != nil {
+		// Another r3 process may have finished initializing dir first.
+		if _, serr := os.Stat(filepath.Join(dir, "HEAD")); serr == nil {
+			return &Repo{Dir: dir, Owner: owner, Name: name, Bare: true}, nil
+		}
+		return nil, err
+	}
+	return &Repo{Dir: dir, Owner: owner, Name: name, Bare: true}, nil
+}
 
 // Find returns the clone containing dir and the GitHub repo its origin names.
 func Find(dir string) (*Repo, error) {
@@ -64,7 +117,7 @@ func Find(dir string) (*Repo, error) {
 	top, err := git(dir, "rev-parse", "--show-toplevel")
 	<-done
 	if err != nil {
-		return nil, errors.New("not inside a git clone. Run r3 from a clone of the PR's repository")
+		return nil, errors.New("not inside a git clone. Run r3 from a clone, or pass a PR URL: r3 https://github.com/owner/repo/pull/123")
 	}
 	if urlErr != nil {
 		return nil, errors.New("this clone has no origin remote")
@@ -93,7 +146,22 @@ func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
 		_, err := git(r.Dir, append(append(args, "origin"), refspecs...)...)
 		return err
 	}
-	if err := fetch(); err != nil {
+	initialFetch := r.Bare
+	if initialFetch {
+		_, err := git(r.Dir, "rev-parse", "--verify", "--quiet", ns+"head")
+		initialFetch = err != nil
+	}
+	if initialFetch {
+		if err := fetch("--depth=50"); err != nil {
+			msg := strings.ToLower(err.Error())
+			if !strings.Contains(msg, "shallow") && !strings.Contains(msg, "dumb") {
+				return Worktree{}, err
+			}
+			if err := fetch(); err != nil {
+				return Worktree{}, err
+			}
+		}
+	} else if err := fetch(); err != nil {
 		return Worktree{}, err
 	}
 	head, err := git(r.Dir, "rev-parse", ns+"head")

@@ -37,7 +37,27 @@ type LastOpen struct {
 	WT repo.Worktree
 }
 
-var prURL = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)(?:/.*)?$`)
+var (
+	prURL       = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)(?:[/?#].*)?$`)
+	prShorthand = regexp.MustCompile(`^([^/\s]+)/([^/\s]+)#(\d+)$`)
+)
+
+// ParseRemotePR parses a GitHub PR URL or owner/repo#N shorthand, validating
+// owner, name, and PR number at the boundary.
+func ParseRemotePR(arg string) (owner, name string, number int, ok bool) {
+	m := prURL.FindStringSubmatch(arg)
+	if m == nil {
+		m = prShorthand.FindStringSubmatch(arg)
+	}
+	if m == nil || !repo.ValidName(m[1]) || !repo.ValidName(m[2]) {
+		return "", "", 0, false
+	}
+	n, err := strconv.Atoi(m[3])
+	if err != nil || n <= 0 {
+		return "", "", 0, false
+	}
+	return m[1], m[2], n, true
+}
 
 // OpenRepo checks git and locates the clone containing dir.
 func OpenRepo(dir string) (*repo.Repo, error) {
@@ -47,17 +67,18 @@ func OpenRepo(dir string) (*repo.Repo, error) {
 	return repo.Find(dir)
 }
 
-// ParsePRArg resolves a PR number or GitHub PR URL against r's origin.
+// ParsePRArg resolves a PR number, GitHub PR URL, or owner/repo#N shorthand
+// against r's origin.
 func ParsePRArg(r *repo.Repo, arg string) (int, error) {
-	n, err := strconv.Atoi(arg)
-	if m := prURL.FindStringSubmatch(arg); m != nil {
-		if !strings.EqualFold(m[1], r.Owner) || !strings.EqualFold(m[2], r.Name) {
-			return 0, fmt.Errorf("%s is a PR in %s/%s, but this clone's origin is %s/%s", arg, m[1], m[2], r.Owner, r.Name)
+	if owner, name, n, ok := ParseRemotePR(arg); ok {
+		if !strings.EqualFold(owner, r.Owner) || !strings.EqualFold(name, r.Name) {
+			return 0, fmt.Errorf("%s is a PR in %s/%s, but this clone's origin is %s/%s", arg, owner, name, r.Owner, r.Name)
 		}
-		n, err = strconv.Atoi(m[3])
+		return n, nil
 	}
+	n, err := strconv.Atoi(arg)
 	if err != nil || n <= 0 {
-		return 0, errors.New("usage: r3 <number|url>")
+		return 0, errors.New("usage: r3 <number|url|owner/repo#number>")
 	}
 	return n, nil
 }
@@ -136,10 +157,27 @@ func IsCommit(pr github.PR) bool {
 }
 
 // OpenPR resolves the repo and target for arg (a PR number, GitHub PR URL,
-// or local git commit ref / base..head range). A cached PR or local commit
-// returns its worktree immediately with no network call.
+// owner/repo#N shorthand, or local git commit ref / base..head range). A URL
+// or shorthand for a repo other than dir's clone uses a cached bare clone.
+// A cached PR or local commit returns its worktree immediately with no network call.
 func OpenPR(dir, arg string) (*repo.Repo, github.PR, repo.Worktree, bool, error) {
-	r, err := OpenRepo(dir)
+	if err := repo.Check(); err != nil {
+		return nil, github.PR{}, repo.Worktree{}, false, err
+	}
+	if owner, name, n, ok := ParseRemotePR(arg); ok {
+		r, err := repo.Find(dir)
+		if err != nil || !strings.EqualFold(r.Owner, owner) || !strings.EqualFold(r.Name, name) {
+			if r, err = repo.OpenCached(owner, name); err != nil {
+				return nil, github.PR{}, repo.Worktree{}, false, err
+			}
+		}
+		pr, wt, cached, err := OpenPRNumber(r, n)
+		return r, pr, wt, cached, err
+	}
+	if strings.HasPrefix(arg, "https://github.com/") {
+		return nil, github.PR{}, repo.Worktree{}, false, fmt.Errorf("invalid GitHub PR URL %q; expected https://github.com/<owner>/<repo>/pull/<number>", arg)
+	}
+	r, err := repo.Find(dir)
 	if err != nil {
 		return nil, github.PR{}, repo.Worktree{}, false, err
 	}
@@ -151,13 +189,11 @@ func OpenPR(dir, arg string) (*repo.Repo, github.PR, repo.Worktree, bool, error)
 			}
 		}
 		return r, pr, wt, cached, err
-	} else if prURL.MatchString(arg) {
-		return nil, github.PR{}, repo.Worktree{}, false, perr
 	}
 	// Try resolving arg as a local git commit or commit range (no gh needed).
 	pr, wt, cerr := OpenCommitTarget(r, arg)
 	if cerr != nil {
-		return nil, github.PR{}, repo.Worktree{}, false, errors.New("usage: r3 <number|url|commit>")
+		return nil, github.PR{}, repo.Worktree{}, false, errors.New("usage: r3 <number|url|owner/repo#number|commit>")
 	}
 	return r, pr, wt, true, nil
 }

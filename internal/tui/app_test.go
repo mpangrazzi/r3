@@ -125,6 +125,37 @@ func TestOpensAPRByURL(t *testing.T) {
 	expect(t, s.Frame(), []string{"#7 Add widget sizes", "Large"}, nil)
 }
 
+func TestOpensAPRByURLAndShorthandWithoutLocalClone(t *testing.T) {
+	h := apptest.New(t, widgets)
+	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(gitconfig, []byte("[url \"file://"+filepath.Dir(h.Clone)+"/\"]\n\tinsteadOf = https://github.com/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bareHEAD := filepath.Join(cache, "r3", "clones", "acme", "widgets.git", "HEAD")
+
+	for _, arg := range []string{"https://github.com/acme/widgets/pull/7", "acme/widgets#7"} {
+		s, err := h.StartIn(t.TempDir(), arg, 100, 30)
+		if err != nil {
+			t.Fatalf("r3 %s outside clone: %v", arg, err)
+		}
+		s.Settle()
+		s.Keys("tab")
+		expect(t, s.Frame(), []string{"#7 Add widget sizes", "Large"}, nil)
+		if _, err := os.Stat(bareHEAD); err != nil {
+			t.Fatalf("cached bare clone missing for %s: %v", arg, err)
+		}
+	}
+	if n := strings.Count(h.Git(h.Clone, "worktree", "list", "--porcelain"), "worktree "); n != 1 {
+		t.Errorf("local clone should be untouched, got %d worktrees", n)
+	}
+}
+
 func TestRefusesToOpen(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -132,9 +163,9 @@ func TestRefusesToOpen(t *testing.T) {
 		want  string
 	}{
 		{"outside a clone", func(h *apptest.Harness) (string, string) { return t.TempDir(), "7" }, "not inside a git clone"},
-		{"a PR of another repo", func(h *apptest.Harness) (string, string) {
-			return h.Clone, "https://github.com/other/thing/pull/7"
-		}, "other/thing"},
+		{"a malformed GitHub URL", func(h *apptest.Harness) (string, string) {
+			return h.Clone, "https://github.com/acme/widgets/issues/7"
+		}, "invalid GitHub PR URL"},
 		{"without git", func(h *apptest.Harness) (string, string) { h.Remove("git"); return h.Clone, "7" }, "git is not installed. Fix: "},
 		{"without gh", func(h *apptest.Harness) (string, string) { h.Remove("gh"); return h.Clone, "7" }, "gh is not installed. Fix: "},
 		{"with gh logged out", func(h *apptest.Harness) (string, string) {
