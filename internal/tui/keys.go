@@ -92,10 +92,10 @@ var keyTable = sync.OnceValue(func() []keyDef {
 // costs money or acts on GitHub. The first press says what the second does.
 func (m *Model) twice(k, what string) bool {
 	if m.armed == k {
-		m.armed = ""
+		m.disarm()
 		return true
 	}
-	m.armed, m.note = k, k+" again "+what
+	m.armed, m.armedNote = k, k+" again "+what
 	return false
 }
 

@@ -142,8 +142,8 @@ func TestRepoPresetsTrustBaseAndEnforcePrecedence(t *testing.T) {
 	}
 
 	os.Remove(seeded)
-	if got, ok := PresetFor(r, repo.Worktree{}, "security"); !ok || got.Source != "repo" || got.Text != "Check auth and SQL on base." {
-		t.Errorf("HEAD fallback PresetFor(security) = (%+v, %v)", got, ok)
+	if got, ok := PresetFor(r, repo.Worktree{}, "security"); ok {
+		t.Errorf("empty wt.Base must not fall back to local HEAD: got (%+v, %v)", got, ok)
 	}
 
 	if _, ok := PresetFor(nil, wtLink, "security"); ok {

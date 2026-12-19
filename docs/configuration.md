@@ -16,7 +16,7 @@ r3 has no config file. It reads flags, environment variables, and the settings y
 
 A Preset is a Markdown file named `<name>.md`, where `<name>` uses lowercase letters, digits, `-`, and `_` (up to 40 characters). Personal Presets live in the State root's `presets` folder. Team Presets live directly in `.r3/presets/` in the repository.
 
-r3 reads repo Presets from the PR's trusted base commit, or local `HEAD` when no PR is open. It never reads them from an untrusted PR head commit. It reads only regular files directly under `.r3/presets/` (up to 64 files, 64 KiB each) and ignores subdirectories and symlinks. Precedence runs from user State, to repo `.r3/presets/`, to the built-in Preset (`deep`).
+r3 reads repo Presets strictly from the PR's base commit, never from local `HEAD` or the PR head commit. It reads only regular files directly under `.r3/presets/` (up to 64 files, 64 KiB each) and ignores subdirectories and symlinks. Precedence runs from user State, to repo `.r3/presets/`, to the built-in Preset (`deep`).
 
 Press `A` then `e` or `n` to open a Preset in `$EDITOR`. Pressing `e` on a repo Preset copies it into your user State folder and opens that copy, so editing never changes the repository. The same panel edits `comment-style.md` (how Findings are worded as comments) and `fix-instructions.md` (how a session fixes the Findings you pick). Agent Sessions run on `claude` with your Claude Code defaults for model, effort, and permissions, whatever `--provider` and `--model` say.
 

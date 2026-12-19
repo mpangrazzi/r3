@@ -43,13 +43,7 @@ func trustedPresetRev(r *repo.Repo, wt repo.Worktree) string {
 	if r == nil {
 		return ""
 	}
-	if wt.Base != "" {
-		return wt.Base
-	}
-	if !r.Bare {
-		return "HEAD"
-	}
-	return ""
+	return wt.Base
 }
 
 func repoPresets(r *repo.Repo, wt repo.Worktree) map[string]string {

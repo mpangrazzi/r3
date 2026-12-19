@@ -42,12 +42,6 @@ This installs the [latest release](https://github.com/mpangrazzi/r3/releases/lat
 curl -fsSL https://mpangrazzi.github.io/r3/install.sh | R3_VERSION=v0.2.0 bash
 ```
 
-Or install with Homebrew on macOS or Linux:
-
-```sh
-brew install --formula https://github.com/mpangrazzi/r3/releases/latest/download/r3.rb
-```
-
 For direct downloads, `go install`, and building from source, see [Install r3](docs/install.md).
 
 r3 also needs:

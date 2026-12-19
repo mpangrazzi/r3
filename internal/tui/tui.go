@@ -54,6 +54,7 @@ type nav struct {
 
 type Model struct {
 	armed     string // the key pressed once of a twice key (see twice)
+	armedNote string
 	repo      *repo.Repo
 	pr        github.PR
 	review    *analysis.Review // nil until the head is fetched and analysed
@@ -105,6 +106,10 @@ type Model struct {
 }
 
 func (m *Model) IsCommit() bool { return app.IsCommit(m.pr) }
+
+func (m *Model) disarm() {
+	m.armed, m.armedNote = "", ""
+}
 
 // Open checks the environment, finds the clone containing dir and reads the
 // metadata of the PR that arg (a number or a GitHub PR URL) names. The PR
@@ -194,7 +199,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		m.clearSelection()
 		if msg.String() != m.armed {
-			m.armed = "" // any other key disarms a twice key
+			m.disarm() // any other key disarms a twice key
 		}
 	case tea.MouseClickMsg:
 		return m, m.handleMouseClick(msg)
@@ -470,7 +475,8 @@ func (m *Model) cursorRow(rs []row) int {
 // resetForPR clears all PR-scoped state before loading a new PR or commit.
 func (m *Model) resetForPR(pr github.PR, wt repo.Worktree) tea.Cmd {
 	m.Close()
-	m.pr, m.wt, m.review, m.err, m.note, m.armed = pr, wt, nil, nil, "", ""
+	m.pr, m.wt, m.review, m.err, m.note = pr, wt, nil, nil, ""
+	m.disarm()
 	m.screen = reviewScreen
 	m.th = threadState{}
 	m.invalidateThreads()
@@ -843,6 +849,9 @@ func (m *Model) recordCodeLines(rowOf []int, top, ih int) {
 
 func (m *Model) overlayStatus() string {
 	p := currentPalette
+	if m.armed != "" && m.armedNote != "" {
+		return barLine(dim.Render(" "+m.armedNote), m.w, p.footerBG)
+	}
 	if m.note != "" {
 		return barLine(dim.Render(" "+m.note), m.w, p.footerBG)
 	}
@@ -887,11 +896,11 @@ func fitKeycaps(primary, secondary, tail []string, w int) string {
 
 func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 	p := currentPalette
+	if m.armed != "" && m.armedNote != "" {
+		return barLine(dim.Render(" "+m.armedNote), m.w, p.footerBG)
+	}
 	if s := m.editStatus(); s != "" {
 		return barLine(s, m.w, p.footerBG)
-	}
-	if m.armed != "" && m.note != "" {
-		return barLine(dim.Render(" "+m.note), m.w, p.footerBG)
 	}
 	if s := m.reviewStatus(); s != "" {
 		return barLine(s, m.w, p.footerBG)

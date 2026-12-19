@@ -30,7 +30,7 @@ func (m *Model) refresh() tea.Cmd {
 // refreshed takes GitHub's view in. When the head moved, the Review is
 // reloaded in place, keeping the cursor where it can.
 func (m *Model) refreshed(msg refreshedMsg) tea.Cmd {
-	m.armed = ""
+	m.disarm()
 	if msg.err != nil {
 		m.note = "Showing the PR as last opened: " + msg.err.Error()
 		return nil

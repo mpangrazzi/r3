@@ -206,7 +206,7 @@ func (m *Model) pageUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		if msg.err != nil {
 			notes = append(notes, "Sending: "+msg.err.Error())
 		}
-		m.armed = ""
+		m.disarm()
 		m.note = strings.Join(notes, " · ")
 		return saveCmd, true
 	case fixStartedMsg:

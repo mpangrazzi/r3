@@ -1,10 +1,12 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/mpangrazzi/r3/internal/agent"
@@ -180,6 +182,25 @@ func checkLLM(o Options) DoctorCheck {
 	if o.NoLLM {
 		c.Status = CheckOK
 		c.Detail = "disabled (--no-llm)"
+		return c
+	}
+	validNames := make([]string, len(agent.Providers))
+	for i, p := range agent.Providers {
+		validNames[i] = p.Name
+	}
+	rawProv := strings.TrimSpace(cmp.Or(o.Provider, os.Getenv("R3_PROVIDER")))
+	rawModel := strings.TrimSpace(cmp.Or(o.Model, os.Getenv("R3_MODEL")))
+	checkProv := rawProv
+	if checkProv == "" {
+		if p, _, ok := strings.Cut(rawModel, ":"); ok {
+			checkProv = strings.TrimSpace(p)
+		}
+	}
+	if checkProv != "" && !slices.Contains(validNames, strings.ToLower(checkProv)) {
+		c.Status = CheckFail
+		c.Required = true
+		c.Detail = fmt.Sprintf("unknown provider %q", checkProv)
+		c.Fix = "use one of: " + strings.Join(validNames, ", ")
 		return c
 	}
 	spec := agent.ResolveModel(o.Provider, o.Model)

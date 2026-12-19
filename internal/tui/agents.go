@@ -134,6 +134,9 @@ func (m *Model) presetPrompt(name string) string {
 
 // agentsOff is why Agent Sessions cannot run, or "".
 func (m *Model) agentsOff() string {
+	if m.repo != nil && m.repo.Bare {
+		return "Agent Sessions need a local clone: Claude Code requires workspace trust on the clone"
+	}
 	if m.llm.opts.NoLLM {
 		return "Agent Sessions are off with --no-llm"
 	}

@@ -45,8 +45,10 @@ type deliverState struct {
 type messageMsg struct{ text string }
 
 type pushedMsg struct {
-	sha string
-	err error
+	pr   int
+	head string
+	sha  string
+	err  error
 }
 
 type leftoversMsg struct {
@@ -63,6 +65,8 @@ type editRevertedMsg struct {
 }
 
 type deliveredSugsMsg struct {
+	pr     int
+	head   string
 	done   []*edit
 	failed *edit
 	err    error
@@ -98,7 +102,7 @@ func (m *Model) adoptLeftovers(msg leftoversMsg) {
 		e.via = bySuggestion
 	}
 	m.ed.list = append(m.ed.list, e)
-	m.armed = ""
+	m.disarm()
 	m.note = fmt.Sprintf("Edit %d, accepted in an earlier session, is still in the PR worktree: D delivers or discards it", e.n)
 }
 
@@ -137,7 +141,7 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		if msg.head != m.wt.Head || !slices.Contains(m.ed.list, msg.e) {
 			return nil, true
 		}
-		m.armed = ""
+		m.disarm()
 		if msg.err != nil {
 			m.note = fmt.Sprintf("Edit %d cannot come out of the PR worktree, a later Edit builds on it: %v", msg.e.n, msg.err)
 			return nil, true
@@ -147,6 +151,10 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 	case deliveredSugsMsg:
 		delete(m.ag.busy, "deliver-sugs")
+		if m.screen != reviewScreen || m.pr.Number != msg.pr || m.wt.Head != msg.head {
+			return nil, true
+		}
+		m.disarm()
 		var saveCmd tea.Cmd
 		if len(msg.done) > 0 {
 			m.syncDraft()
@@ -172,6 +180,13 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		return nil, true
 	case pushedMsg:
+		if m.screen != reviewScreen || m.pr.Number != msg.pr || m.wt.Head != msg.head {
+			if m.screen == reviewScreen && m.pr.Number == msg.pr {
+				d.busy, d.commit = "", nil
+			}
+			return nil, true
+		}
+		m.disarm()
 		var mv *repo.MovedError
 		switch {
 		case errors.As(msg.err, &mv):
@@ -316,16 +331,16 @@ func (m *Model) deliver(es []*edit) tea.Cmd {
 		return nil
 	}
 	m.setBusy("deliver-sugs", "converting")
-	r, wt := m.repo, m.wt
+	r, wt, prNum := m.repo, m.wt, m.pr.Number
 	return tea.Batch(m.ensureSpinner(), func() tea.Msg {
 		var done []*edit
 		for _, e := range sugs {
 			if err := r.Revert(wt, e.diff); err != nil {
-				return deliveredSugsMsg{done: done, failed: e, err: err, commit: commit}
+				return deliveredSugsMsg{pr: prNum, head: wt.Head, done: done, failed: e, err: err, commit: commit}
 			}
 			done = append(done, e)
 		}
-		return deliveredSugsMsg{done: done, commit: commit}
+		return deliveredSugsMsg{pr: prNum, head: wt.Head, done: done, commit: commit}
 	})
 }
 
@@ -367,7 +382,7 @@ func (m *Model) push() tea.Cmd {
 	r, wt, pr := m.repo, m.wt, m.pr
 	return func() tea.Msg {
 		sha, err := r.Push(wt, pr.Number, pr.HeadRepo, pr.HeadRef, msg)
-		return pushedMsg{sha, err}
+		return pushedMsg{pr: pr.Number, head: wt.Head, sha: sha, err: err}
 	}
 }
 

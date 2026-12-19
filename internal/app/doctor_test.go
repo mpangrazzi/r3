@@ -195,3 +195,35 @@ func TestRunDoctorNoLLMAndHTTPProviders(t *testing.T) {
 		t.Errorf("ollama: %+v", got)
 	}
 }
+
+func TestRunDoctorInvalidProvider(t *testing.T) {
+	setupDoctorEnv(t, map[string]string{
+		"git": "echo 'git version 2.47.1'",
+		"gh":  "exit 0",
+	})
+	checks := RunDoctor(Options{Provider: "anthropci"})
+	if DoctorOK(checks) {
+		t.Fatalf("expected DoctorOK=false for unknown provider: %+v", checks)
+	}
+	got := checkByName(t, checks, "llm")
+	if got.Status != CheckFail || !got.Required || !strings.Contains(got.Detail, "anthropci") || !strings.Contains(got.Fix, "anthropic") || !strings.Contains(got.Fix, "claude") {
+		t.Errorf("unknown --provider: %+v", got)
+	}
+	out := FormatDoctor(checks, false)
+	if !strings.Contains(out, "anthropci") || !strings.Contains(out, "openai-compat") {
+		t.Errorf("unexpected doctor output:\n%s", out)
+	}
+
+	checks = RunDoctor(Options{Model: "anthropci:sonnet"})
+	if DoctorOK(checks) {
+		t.Fatalf("expected DoctorOK=false for unknown model prefix: %+v", checks)
+	}
+	if got = checkByName(t, checks, "llm"); got.Status != CheckFail || !got.Required || !strings.Contains(got.Detail, "anthropci") {
+		t.Errorf("unknown --model prefix: %+v", got)
+	}
+
+	checks = RunDoctor(Options{Provider: "ollama", Model: "qwen2.5-coder:14b"})
+	if !DoctorOK(checks) {
+		t.Fatalf("valid ollama model tag failed doctor: %+v", checks)
+	}
+}

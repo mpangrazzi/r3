@@ -129,8 +129,8 @@ func (m *Model) reviewView() string {
 		curEnd = len(lines) - 1
 		footer = dim.Render(" " + m.spinFrame() + " Submitting review…")
 	}
-	if m.armed != "" && m.note != "" {
-		footer = dim.Render(" " + m.note)
+	if m.armed != "" && m.armedNote != "" {
+		footer = dim.Render(" " + m.armedNote)
 	} else if rv.err != nil {
 		footer = delSty.Render(" " + rv.err.Error())
 	} else if m.note != "" {

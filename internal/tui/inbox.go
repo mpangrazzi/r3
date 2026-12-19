@@ -414,7 +414,9 @@ func (m *Model) inboxView() string {
 		tabLabel = "Pull Requests"
 	}
 	var footerContent string
-	if m.note != "" {
+	if m.armed != "" && m.armedNote != "" {
+		footerContent = dim.Render(" " + m.armedNote)
+	} else if m.note != "" {
 		footerContent = dim.Render(" " + m.note)
 	} else {
 		footerContent = fitKeycaps(

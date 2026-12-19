@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,6 +19,9 @@ const sessionPrefix = "r3-pr"
 // SessionDir makes a new, empty directory for an Agent Session running
 // preset on PR number, and keeps it out of the clone's git status.
 func (r *Repo) SessionDir(number int, preset string) (string, error) {
+	if r.Bare {
+		return "", errors.New("Agent Sessions need a local clone")
+	}
 	dir := r.SessionsDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err

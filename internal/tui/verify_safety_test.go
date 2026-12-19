@@ -33,6 +33,7 @@ const (
 	actKeyCBlank
 	actDraftSavedErr
 	actThreadsErr
+	actNoteMsg
 	actRefreshSame
 	actRefreshMoved
 	actRefreshErr
@@ -71,6 +72,8 @@ func (a verifyAction) String() string {
 		return "deliver draftSavedMsg (error)"
 	case actThreadsErr:
 		return "deliver threadsMsg (error)"
+	case actNoteMsg:
+		return "deliver noteMsg (background update)"
 	case actRefreshSame:
 		return "deliver refreshedMsg (same head)"
 	case actRefreshMoved:
@@ -188,7 +191,7 @@ func newVerifyEnv(tmp string) (*verifyEnv, *Model, verifyGhost) {
 	}
 	rv := newVerifyReview()
 	m := &Model{
-		repo:      &repo.Repo{Owner: "o", Name: "r", Dir: tmp, Bare: true},
+		repo:      &repo.Repo{Owner: "o", Name: "r", Dir: tmp, Bare: false},
 		pr:        env.pr1,
 		wt:        env.wt1,
 		review:    rv,
@@ -320,7 +323,7 @@ func enabledActions(m *Model, g verifyGhost) []verifyAction {
 		acts = append(acts, actKeyEsc, actKeySend, actSessionC, actSessionF, actSessionS, actSessionE)
 	}
 
-	acts = append(acts, actDraftSavedErr, actThreadsErr, actRefreshSame, actRefreshErr)
+	acts = append(acts, actDraftSavedErr, actThreadsErr, actNoteMsg, actRefreshSame, actRefreshErr)
 	if m.pr.Number == 1 && m.wt.Head == "h1" {
 		acts = append(acts, actRefreshMoved)
 	}
@@ -473,6 +476,8 @@ func stepVerify(env *verifyEnv, m *Model, g *verifyGhost, act verifyAction) (inv
 		msg = draftSavedMsg{err: verifyErrDraft}
 	case actThreadsErr:
 		msg = threadsMsg{err: verifyErrThreads}
+	case actNoteMsg:
+		msg = noteMsg("background update")
 	case actRefreshSame:
 		msg = refreshedMsg{pr: m.pr, wt: m.wt}
 	case actRefreshMoved:
@@ -506,9 +511,9 @@ func stepVerify(env *verifyEnv, m *Model, g *verifyGhost, act verifyAction) (inv
 			},
 		}
 	case actEditApplied:
-		msg = editAppliedMsg{head: "h1", e: env.e1}
+		msg = editAppliedMsg{head: g.applyHead, e: env.e1}
 	case actEditReverted:
-		msg = editRevertedMsg{head: "h1", e: env.e1}
+		msg = editRevertedMsg{head: g.revertHead, e: env.e1}
 	case actLeftovers:
 		msg = leftoversMsg{head: g.leftoverHead, diff: "+leftover\n"}
 	}
@@ -621,8 +626,8 @@ func stepVerify(env *verifyEnv, m *Model, g *verifyGhost, act verifyAction) (inv
 
 	if silent, plain, want := isSilentArmed(m); silent && !prevSilent {
 		return "NoSilentArming [" + act.String() + "]", fmt.Sprintf(
-			"m.armed=%q on PR #%d head %q but status %q lacks %q (note=%q rv.err=%q th.err=%q)",
-			m.armed, m.pr.Number, m.wt.Head, strings.TrimSpace(plain), want, m.note, errText(m.rv.err), errText(m.th.err),
+			"m.armed=%q on PR #%d head %q but status %q lacks %q (armedNote=%q note=%q rv.err=%q th.err=%q)",
+			m.armed, m.pr.Number, m.wt.Head, strings.TrimSpace(plain), want, m.armedNote, m.note, errText(m.rv.err), errText(m.th.err),
 		)
 	}
 
@@ -631,8 +636,8 @@ func stepVerify(env *verifyEnv, m *Model, g *verifyGhost, act verifyAction) (inv
 
 func stateKey(m *Model, g verifyGhost) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d|%d|%s|%s|%s|%s|%d|%d|%t|%d|%q|%q|%d|%q|%s|",
-		m.screen, m.pr.Number, m.pr.HeadSHA, m.wt.Head, m.armed, m.note,
+	fmt.Fprintf(&b, "%d|%d|%s|%s|%s|%q|%s|%d|%d|%t|%d|%q|%q|%d|%q|%s|",
+		m.screen, m.pr.Number, m.pr.HeadSHA, m.wt.Head, m.armed, m.armedNote, m.note,
 		m.ov, m.nav.focus, m.review != nil, m.rv.phase, errText(m.rv.err), m.rv.note,
 		len(m.rv.draft.Comments), m.rv.draft.Summary, m.rv.key)
 	fmt.Fprintf(&b, "%q|%d|%t|%s|%t|%d|%d|%t|%q|",

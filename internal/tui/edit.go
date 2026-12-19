@@ -218,7 +218,7 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		if msg.head != m.wt.Head || !slices.Contains(m.ed.list, e) {
 			return m.release(e), true
 		}
-		m.armed = ""
+		m.disarm()
 		switch {
 		case errors.Is(msg.err, repo.ErrConflict):
 			e.step = conflict

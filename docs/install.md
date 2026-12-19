@@ -44,15 +44,9 @@ cd r3
 go build -o r3 .
 ```
 
-## Install with Homebrew
+## Homebrew
 
-Install the formula attached to the latest release on macOS or Linux:
-
-```sh
-brew install --formula https://github.com/mpangrazzi/r3/releases/latest/download/r3.rb
-```
-
-Every release publishes `r3.rb` alongside the tarballs and checksums. The formula installs both `r3` and `gh`.
+Every release publishes `r3.rb` (installing both `r3` and `gh`) alongside the tarballs and checksums, and `.github/workflows/release.yml` is wired to push `Formula/r3.rb` to `mpangrazzi/homebrew-tap` once `HOMEBREW_TAP_TOKEN` is configured. Homebrew installation is not published yet because modern Homebrew rejects installing formulas directly from a URL or standalone file outside a tap.
 
 ## Update r3
 
