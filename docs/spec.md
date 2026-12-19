@@ -22,7 +22,7 @@ The deterministic structure appears at once. The LLM-written Overview (the Goal,
 
 ### Opening and navigating
 
-1. As a Reviewer, I want to run `r3 <number|url>` inside my clone, so that a PR opens without visiting GitHub. `r3 <commit>` (a SHA or a range) opens local commits the same way, read-only.
+1. As a Reviewer, I want to run `r3 <number|url|owner/repo#number>`, so that a PR opens without visiting GitHub. Outside a matching clone, a URL or `owner/repo#number` opens through a cached bare clone. `r3 <commit>` (a SHA or a range) opens local commits the same way, read-only.
 2. As a Reviewer, I want to run `r3` with no arguments and see an inbox with sections for "Requested from you", "Requested from your teams" and "Your PRs", so that I can pick what to review next. A second tab (`tab`) lists recent local commits.
 3. As a Reviewer, I want to fuzzy-filter the inbox, so that I can jump to a PR by title, author or number.
 4. As a Reviewer, I want the PR's structure on screen within 200 ms of opening a PR whose head is already fetched, so that the tool never feels slower than my thoughts.
@@ -121,7 +121,7 @@ The deterministic structure appears at once. The LLM-written Overview (the Goal,
 
 ### Presets and Agent Sessions
 
-74. As a Reviewer, I want to save my own review instructions as named Presets (Markdown files that may name my skills as `/name`), so that my favourite way of reviewing is one key away.
+74. As a Reviewer, I want to save my own review instructions as named Presets (Markdown files that may name my skills as `/name`), so that my favourite way of reviewing is one key away. Repositories may also check team Presets into `.r3/presets/`, read only from the trusted base commit (or local `HEAD` when no PR is open) and never from an untrusted PR head. Precedence is user State, then repo `.r3/presets/`, then built-in defaults.
 75. As a Reviewer, I want `A` on an open PR to show a Preset's prompt, let me edit it or add instructions for this PR only, and start it as a Claude Code background session in a worktree of its own, so that a long review runs on several PRs at once and survives quitting r3.
 76. As a Reviewer, I want to see each session's state and progress (its task list, what it is doing now) in the panel, every PR's sessions in one view (`tab`, or `ctrl+a` in the Inbox) with the ones that need me first, a notice when one finishes or needs me, and `a` to attach to one, so that I can keep track of reviews on many PRs and answer them without leaving r3.
 77. As a Reviewer, I want a session's page that takes it from review to delivery in four visible steps (Review, Decide, Fix, Send), with each Finding worded as a human-sounding comment in my comment style and shown with its code, so that I always know where a session stands and what key moves it on.
@@ -150,7 +150,7 @@ The deterministic structure appears at once. The LLM-written Overview (the Goal,
 3. **Analysis** (pure, the core): takes a diff plus base and head blobs and returns the deterministic **Review model**: Changes (symbol identity, kind, lines with word-level spans, content hash), Signals per Change, Noise classification, risk markers, fallback Code Areas (by package/directory) and deterministic order (public API > logic > tests > config/docs > Noise, size as tiebreak). Parses in parallel; results can stream.
 4. **Agent**: owns `claude -p`. Three job kinds: *Overview* (Goal + Code Areas from a digest), *Insight* (Findings for a selection), *Edit* (instruction + scope → changes in a temporary worktree). Handles isolation flags, schemas, cost and turn caps, cancellation, and unavailability (degraded mode).
 5. **Insights**: the catalog and its runners live in `internal/agent` (`Insights`, `InsightJob`, `LintPlan`/`RunLinters`, `FindTests`, Bench); the TUI only dispatches on each entry's typed `Backend`. LLM-backed (Explain, Impact, Risks, Ask, the LLM half of Perf and Style) through Agent. Command-backed (Style and Perf linters on changed lines, Tests run, Bench via `go test -bench -count=10` on base and head, then benchstat CSV) behind the run-PR-code consent (ADR 0007). All return Findings anchored to file and line.
-6. **Store**: two roots. *Cache* (`~/Library/Caches/r3`, XDG on Linux): Overview by head SHA, Insight results by (Insight, Change content hash, provider), Bench by (base SHA, head SHA), highlight cache by blob SHA, PR worktrees. *State* (`~/Library/Application Support/r3`, `~/.config/r3` on Linux): Reviewed marks by content hash, unsent Draft Comments and Suggestions, consent records, each PR's Review History, and the analysis settings (`settings.json`, edited with `G`). State is never auto-deleted.
+6. **Store**: two roots. *Cache* (`~/Library/Caches/r3`, XDG on Linux): cached bare clones (`clones/<owner>/<repo>.git`), PR worktrees, cached symbol-level Reviews (`reviews/<owner>/<repo>/`), Overview by head SHA, Insight results by (Insight, Change content hash, provider), Bench by (base SHA, head SHA), and highlight cache by blob SHA. *State* (`~/Library/Application Support/r3`, `~/.config/r3` on Linux): Reviewed marks by content hash, unsent Draft Comments and Suggestions, consent records, each PR's Review History, and the analysis settings (`settings.json`, edited with `G`). State is never auto-deleted.
 7. **TUI**: Bubble Tea app with two screens. *Inbox* (PRs and local commits). *Review* with two tabs: the *Map* (Code Areas and how they connect) and the *Diff* in the Split layout: header + Goal bar; left Code Area → Change tree; right code pane; bottom Insight/Edit drawer; status line; plus help overlay, command palette, side-by-side toggle, Edit queue indicator. `internal/app` holds the use cases the TUI calls (open a PR, Overview, drafts, Reviewed marks, consent, settings), so the TUI stays rendering and keys.
 
 ### Contracts
@@ -211,7 +211,7 @@ Plus:
 
 ## Out of Scope (v1)
 
-- Forges other than GitHub (GitLab, Bitbucket). Running without a local clone.
+- Forges other than GitHub (GitLab, Bitbucket).
 - A config file and repo-specific threshold overrides from linter configs (planned for v2).
 - Coverage of changed lines (planned for v2, from CI uploads).
 - Bench for languages other than Go.
@@ -231,9 +231,9 @@ Plus:
 
 - The Review History records a Finding as commented once its Draft Comment is in the pending Review, and as fixed once its Fix is an accepted Edit. It does not follow the Draft Comment to submission or the Edit to delivery, so a comment deleted in `P` or an Edit discarded still counts. A later session re-checks commented and fixed Findings against the code, which bounds the harm.
 - No test discovery for TypeScript or JavaScript: the Tests Insight finds Go and Python tests only.
-- Symbols arrive in one pass. The hunk-level tree shows first, then the whole symbol-level Review replaces it; parsing does not stream per file.
+- On a cold open, symbols arrive in one pass. The hunk-level tree shows first, then the whole symbol-level Review replaces it; parsing does not stream per file. A warm reopen for the same base and head commits loads the cached symbol-level Review directly.
 - Side-by-side view places a thread after the paired block of lines it belongs to, not under its exact row. It ignores `+` expansion, highlights every line of the Change rather than only the visible ones, and has no `v` range selection.
-- Reviewed marks are keyed by symbol-level content hashes, so `x`, `n`/`N` and `u` wait for the symbol pass: about 450 ms after first paint on the 1,000-file fixture (measured 440 to 475 ms).
+- Reviewed marks are keyed by symbol-level content hashes, so on a cold open `x`, `n`/`N` and `u` wait for the symbol pass (about 450 ms after first paint on the 1,000-file fixture, measured 440 to 475 ms). A warm reopen for the same base and head commits loads the cached symbol-level Review directly and skips the symbol pass.
 - The highlight cache is per line of text, not per blob SHA. It is emptied when another PR opens from the Inbox and dropped whole when it passes 20,000 lines; the large-PR heap test (64 MiB ceiling) checks it.
 - Agent Session Findings take their line numbers from the PR worktree at the current head, not from the session's worktree, which may hold its own fixes. They are read once per session and cached; if the head moved since, one can sit on the wrong line: read the Draft Comments in `P` before submitting.
 - A fix is matched to its Finding by the `Fix N: ` its commit subject starts with; a commit the session words otherwise does not show on the page. Fixes are applied to the PR worktree in Finding order on `S`; one made on top of another the Reviewer did not send may not apply.

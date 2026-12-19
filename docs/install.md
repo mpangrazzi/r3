@@ -44,15 +44,35 @@ cd r3
 go build -o r3 .
 ```
 
+## Install with Homebrew
+
+Install the formula attached to the latest release on macOS or Linux:
+
+```sh
+brew install --formula https://github.com/mpangrazzi/r3/releases/latest/download/r3.rb
+```
+
+Every release publishes `r3.rb` alongside the tarballs and checksums. The formula installs both `r3` and `gh`.
+
 ## Update r3
 
 Run the install command again. When a newer release is out, r3 says so in its header at launch and again when you quit. The check asks GitHub through `gh` and never delays the start. Development builds and direct reviews of local commits skip it. Set `R3_NO_UPDATE_CHECK=1` to skip it for PRs and the inbox too.
 
 ## Check the requirements
 
+Run `r3 doctor` from any directory to check your setup. It verifies these items:
+
+- `git` (required). Installed and able to report its version.
+- `gh` (required). Installed and logged in to `github.com`.
+- `storage` (required). The Cache and State directories are writable.
+- `llm` (optional). The active CLI provider is on `PATH`, or the required HTTP provider variables (`R3_BASE_URL` and API key) are set. Respects `--provider`, `--model`, `--no-llm`, and saved settings.
+- `insights` (optional). `golangci-lint`, `ruff`, `eslint`, `pytest`, and `benchstat` on `PATH`.
+
+`r3 doctor` exits `0` when all required checks pass, and `1` otherwise.
+
 r3 needs:
 
-- `git`, and a local clone of the repository with its `origin` on github.com. r3 runs inside that clone and never changes its working tree or current branch.
+- `git`. Opening a PR by URL or `owner/repo#N` works from any directory without a local clone, through a cached bare clone. The inbox, PR numbers, and local commits need a local clone with its `origin` on github.com. r3 never changes your clone's working tree or current branch.
 - [`gh`](https://cli.github.com), logged in with `gh auth login`. r3 makes every GitHub call through `gh`, so it uses the same account.
 - An agent CLI, logged in, for the LLM features: [`claude`](https://code.claude.com) (the default) or `codex`, which can both make Edits, or `agy`. You can skip it: use an [HTTP provider](configuration.md#llm-providers), or run with `--no-llm` to keep the view without the LLM features.
 

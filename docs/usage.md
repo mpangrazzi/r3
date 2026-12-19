@@ -45,14 +45,18 @@ Press `x` to mark that Change as reviewed and `n` to move to `Pipeline.stream`. 
 
 ## Open a review
 
-Run r3 inside a clone of the repository:
+Run r3 inside a clone of the repository, or pass a PR URL, `owner/repo#N`, or `doctor` from any directory:
 
 ```sh
-r3                 # inbox: PRs waiting on you or your teams, and your own PRs
-r3 1234            # open PR #1234
-r3 https://github.com/owner/repo/pull/1234
-r3 a1b2c3d         # review a local commit or a commit range, read-only
+r3                                        # inbox: PRs waiting on you or your teams, and your own PRs
+r3 1234                                   # open PR #1234 in the current clone
+r3 https://github.com/owner/repo/pull/123 # open any PR without a local clone
+r3 owner/repo#123                         # shorthand for the same PR
+r3 a1b2c3d                                # review a local commit or a commit range, read-only
+r3 doctor                                 # check git, gh, storage, LLM, and optional insight tools
 ```
+
+If you pass a PR URL or `owner/repo#N` outside a matching clone, r3 fetches the PR into a cached bare clone under the Cache root. Inside a matching clone, r3 reuses your clone.
 
 In the inbox, `tab` switches to local commits and `ctrl+a` opens every PR's Agent Sessions. Bot PRs carry a `[bot]` tag. The `+N -M` size goes from dim through amber to bold red as the PR grows, so big PRs stand out.
 
@@ -72,9 +76,9 @@ Flags can go before or after the argument:
 
 A Preset is how you like to review, saved as a Markdown file that tells an agent how to review a whole PR, naming your skills as `/name`. r3 ships one, `deep`, that runs a code review, an over-engineering pass, a dead-code check, a test review and a security pass. A review only reports: you decide what gets fixed.
 
-Press `A` on an open PR to open the Agent Sessions panel. It lists this PR's sessions, your Presets, and two settings: the comment style and the fix instructions.
+Press `A` on an open PR to open the Agent Sessions panel. It lists this PR's sessions, your Presets (from user State, repo `.r3/presets/` on the trusted base commit, and the built-in `deep`), and two settings. Those settings are the comment style and the fix instructions.
 
-- `enter` on a Preset shows the prompt the session will start with. There, `e` edits the Preset in `$EDITOR` (saved for next time), `i` adds instructions for this PR only, and `enter` starts it as a Claude Code background session in a new worktree of the PR head, inside your clone. The first time for each head commit, r3 asks before the agent may run the PR's code.
+- `enter` on a Preset shows the prompt the session will start with. Repo Presets show a `repo` tag in the list, and their preview notes `.r3/presets/<name>.md on base`. There, `e` edits the Preset in `$EDITOR` (copying a repo Preset into your user State folder first so the clone stays untouched), `i` adds instructions for this PR only, and `enter` starts it as a Claude Code background session in a new worktree of the PR head, inside your clone. The first time for each head commit, r3 asks before the agent may run the PR's code.
 - r3 checks that every skill a Preset, the comment style or the fix instructions name is available to the session: installed, and its plugin turned on. A missing one shows as `✗ missing /name`, and starting a Preset with one takes a second `enter`.
 - `enter` on a session opens its page. `a` attaches to it (`claude attach`) so you can answer or steer it; press `←` with the prompt empty, then `esc`, to come back. `x` asks first, saying what goes; `x` again removes the session for good: it stops it, takes it off `claude agents`, and deletes its worktree (fixes included), its Claude Code conversation and task list, and its Findings. The PR's Review History stays. Any other key keeps it.
 
@@ -120,15 +124,15 @@ The main keys:
 | `u` | Show only unreviewed Changes |
 | `/` | Search symbols, paths, and diff text |
 | `+`, `s`, `z` | Show more context, side-by-side diff, full-width code |
-| `c`, `S`, `v` | Draft Comment, suggested change, select lines |
+| `c`, `S`, `v`, `X` twice | Draft Comment, suggested change, select lines, delete the Draft Comment at the cursor in code |
 | `r` `R`, `>` | Reply to or resolve a thread, go to the next open thread |
-| `P` | Pending Review: edit, delete, open in `$EDITOR` (`o`), or submit with a verdict |
+| `P` | Pending Review: edit, delete (`x`), open in `$EDITOR` (`o`), or submit with a verdict |
 | `Y` twice | Approve the PR on GitHub, with your pending Review's Draft Comments and summary. GitHub does not let you approve your own PR. |
 | `M` twice | Approve, then merge with your default merge method for the repository. r3 merges only if the PR's head is still the one you see. On your own PR, r3 merges without approving, so submit your Draft Comments with `P` first. |
 | `space`, `1`-`8`, `w` | Open the Insight drawer, run an Insight, widen its scope |
 | `[` `]`, `f`, `C` | Step through Findings, turn one into an Edit or a Draft Comment |
-| `e`, `E`, `a`, `X`, `t` | Start an Edit, show the next one, accept, discard, retry |
-| `D` | Send accepted Edits as suggestions or as one pushed commit |
+| `e`, `E`, `a`, `X` twice, `t` | Start an Edit, show the next one, accept, discard (press `X` twice in the Edit preview or Deliver pane), retry |
+| `D` | Send accepted Edits as suggestions or as one pushed commit, or press `X` twice to discard one |
 | `A` | Presets and Agent Sessions (`ctrl+a` in the inbox) |
 | `{` `}` | Previous or next PR in a stack |
 | `o`, `O` | Open the current diff file and line in `$EDITOR` (or `$VISUAL`), open the PR on GitHub |

@@ -28,7 +28,7 @@ Work through the Code Areas top down, mark each Change as reviewed, and stop whe
 
 From any Change or Code Area you can also ask an LLM to explain it or look for risks, turn what it finds into review comments, or have an agent make an edit you send back as a suggestion. You submit the review without leaving the terminal.
 
-Save how you like to review as a Preset, and start it on several PRs at once as Claude Code background sessions. When one finishes, r3 turns what it found into Draft Comments for you to read and submit.
+Save how you like to review as a personal Preset, or share team Presets checked into `.r3/presets/`. Start a Preset on several PRs at once as Claude Code background Agent Sessions. When one finishes, r3 turns what it found into Draft Comments for you to read and submit.
 
 ## Install
 
@@ -42,21 +42,32 @@ This installs the [latest release](https://github.com/mpangrazzi/r3/releases/lat
 curl -fsSL https://mpangrazzi.github.io/r3/install.sh | R3_VERSION=v0.2.0 bash
 ```
 
+Or install with Homebrew on macOS or Linux:
+
+```sh
+brew install --formula https://github.com/mpangrazzi/r3/releases/latest/download/r3.rb
+```
+
 For direct downloads, `go install`, and building from source, see [Install r3](docs/install.md).
 
 r3 also needs:
 
-- `git`, and a clone of the repository you review, with its `origin` on github.com.
+- `git`. Pass a PR URL or `owner/repo#N` to review from any directory, or run inside a clone with its `origin` on github.com.
 - [`gh`](https://cli.github.com), logged in with `gh auth login`.
 - [`claude`](https://code.claude.com), logged in, for the LLM features. `codex` and `agy` work too (`--provider codex`). Without any of them, run `r3 --no-llm` or pick an [HTTP provider](docs/configuration.md#llm-providers).
 
+Run `r3 doctor` from any directory to check your setup.
+
 ## Quick start
 
-Run r3 inside the clone:
+Run r3 inside a clone, or pass a PR URL or `owner/repo#N` from any directory:
 
 ```sh
-r3          # inbox: PRs waiting on you or your teams, and your own PRs
-r3 1234     # open PR #1234
+r3                                        # inbox: PRs waiting on you or your teams, and your own PRs
+r3 1234                                   # open PR #1234 in the current clone
+r3 https://github.com/owner/repo/pull/123 # open any PR without a local clone
+r3 owner/repo#123                         # shorthand for the same PR
+r3 doctor                                 # check git, gh, storage, LLM, and optional insight tools
 ```
 
 In the inbox, type to filter PRs, use the arrow keys to select one, and press `enter` to open it. On the Map, use `j` and `k` to select a Code Area. Press `enter` to open it, then `j` to select a Change. Press `x` to mark it as reviewed and `n` to jump to the next unreviewed Change. Press `?` for help.
