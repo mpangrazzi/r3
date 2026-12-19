@@ -557,7 +557,6 @@ func TestRepoPresetsShowFromBaseAndIgnorePRHead(t *testing.T) {
 	f := s.Frame()
 	expect(t, f, []string{"security repo", "Check auth boundaries on base."}, []string{"evil", "Malicious prompt"})
 
-	// Move from deep to security, preview it, and start the session.
 	s.Keys("j", "enter")
 	expect(t, s.Frame(), []string{"PRESET SECURITY", "from .r3/presets/security.md on base", "Check auth boundaries on base."}, []string{"Malicious prompt"})
 

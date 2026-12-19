@@ -39,9 +39,7 @@ const (
 	maxPresetBytes = 64 << 10
 )
 
-// presetBaseRev picks the only revision trusted to supply repo Presets.
-// PR heads are never read, so untrusted changes cannot inject prompts.
-func presetBaseRev(r *repo.Repo, wt repo.Worktree) string {
+func trustedPresetRev(r *repo.Repo, wt repo.Worktree) string {
 	if r == nil {
 		return ""
 	}
@@ -55,7 +53,7 @@ func presetBaseRev(r *repo.Repo, wt repo.Worktree) string {
 }
 
 func repoPresets(r *repo.Repo, wt repo.Worktree) map[string]string {
-	rev := presetBaseRev(r, wt)
+	rev := trustedPresetRev(r, wt)
 	if rev == "" {
 		return nil
 	}

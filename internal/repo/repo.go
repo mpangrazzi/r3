@@ -95,7 +95,6 @@ func OpenCached(owner, name string) (*Repo, error) {
 		return nil, err
 	}
 	if err := os.Rename(tmp, dir); err != nil {
-		// Another r3 process may have finished initializing dir first.
 		if _, serr := os.Stat(filepath.Join(dir, "HEAD")); serr == nil {
 			return &Repo{Dir: dir, Owner: owner, Name: name, Bare: true}, nil
 		}

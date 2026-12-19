@@ -76,8 +76,6 @@ func TestRepoPresetsTrustBaseAndEnforcePrecedence(t *testing.T) {
 			".r3/presets/deep.md":     "Malicious head deep override.",
 		},
 	)
-	// Add a symlink inside .r3/presets on a separate base branch commit so it is
-	// not built on top of the untrusted PR head commit.
 	runGit(t, r.Dir, "checkout", "-q", "-b", "base-link", wt.Base)
 	linkPath := filepath.Join(r.Dir, ".r3", "presets", "link.md")
 	if err := os.Symlink("../../README.md", linkPath); err != nil {
@@ -117,7 +115,6 @@ func TestRepoPresetsTrustBaseAndEnforcePrecedence(t *testing.T) {
 		t.Errorf("PresetFor(security) = (%+v, %v), want repo base text", got, ok)
 	}
 
-	// PresetFileFor seeds user State from the repo preset without touching the repo.
 	beforeStatus := runGit(t, r.Dir, "status", "--porcelain")
 	seeded, err := PresetFileFor(r, wtLink, "security")
 	if err != nil {
@@ -130,13 +127,11 @@ func TestRepoPresetsTrustBaseAndEnforcePrecedence(t *testing.T) {
 		t.Errorf("PresetFileFor mutated repo working tree: %q -> %q", beforeStatus, afterStatus)
 	}
 
-	// Blank user State file falls back to repo preset.
 	writeStatePreset(t, "security", "  \n")
 	if got, ok := PresetFor(r, wtLink, "security"); !ok || got.Source != "repo" || got.Text != "Check auth and SQL on base." {
 		t.Errorf("blank user preset shadowed repo preset: (%+v, %v)", got, ok)
 	}
 
-	// Non-blank user State file overrides repo preset.
 	writeStatePreset(t, "security", "Personal security checklist.\n")
 	byName = presetMap(PresetsFor(r, wtLink))
 	if got := byName["security"]; got.Source != "user" || got.Text != "Personal security checklist." {
@@ -146,19 +141,15 @@ func TestRepoPresetsTrustBaseAndEnforcePrecedence(t *testing.T) {
 		t.Errorf("PresetFor user override = (%+v, %v)", got, ok)
 	}
 
-	// On a non-bare repo with wt.Base == "", local HEAD is trusted (Inbox fallback).
-	// Here HEAD is baseWithLink, which has security.md (still overridden by user State).
 	os.Remove(seeded)
 	if got, ok := PresetFor(r, repo.Worktree{}, "security"); !ok || got.Source != "repo" || got.Text != "Check auth and SQL on base." {
 		t.Errorf("HEAD fallback PresetFor(security) = (%+v, %v)", got, ok)
 	}
 
-	// nil repo returns only built-in/user presets.
 	if _, ok := PresetFor(nil, wtLink, "security"); ok {
 		t.Errorf("nil repo must not return repo presets")
 	}
 
-	// Repo deep.md overrides built-in deep; user deep.md overrides both.
 	r2, wt2 := initTestRepo(t,
 		map[string]string{".r3/presets/deep.md": "Team deep checklist.\n"},
 		map[string]string{".r3/presets/deep.md": "Untrusted head deep.\n"},
@@ -188,7 +179,6 @@ func TestRepoPresetsWorkOnBareCachedRepo(t *testing.T) {
 	}
 	runGit(t, bare.Dir, "fetch", "--quiet", src.Dir, wt.Base+":refs/r3/base", wt.Head+":refs/r3/head")
 
-	// With no wt.Base on a bare repo, there is no local HEAD fallback to trust.
 	if _, ok := PresetFor(bare, repo.Worktree{}, "security"); ok {
 		t.Errorf("bare repo with empty wt.Base must not read repo presets")
 	}
@@ -227,7 +217,6 @@ func TestReadTreeFilesCapsAndNonDirectoryCases(t *testing.T) {
 		t.Errorf("missing dir = (%v, %v), want empty map and nil err", missing, err)
 	}
 
-	// Non-directory path returns empty map without error.
 	notDir, err := r.ReadTreeFiles(wt.Base, "README.md", 64, 64<<10)
 	if err != nil || len(notDir) != 0 {
 		t.Errorf("non-dir = (%v, %v), want empty map and nil err", notDir, err)
