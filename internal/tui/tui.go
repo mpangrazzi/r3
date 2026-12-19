@@ -242,6 +242,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleSpinTick()
 	case checkedOutMsg:
 		if m.wt, m.err, m.note = msg.wt, msg.err, cmp.Or(msg.wt.Note, m.note); m.err == nil {
+			if m.ag.p.pr.Number == m.pr.Number {
+				baseChanged := m.ag.p.wt.Base != msg.wt.Base
+				m.ag.p.wt = msg.wt
+				if baseChanged {
+					m.invalidateAgentFiles()
+				}
+			}
 			return m, tea.Batch(m.load(msg.wt), m.leftovers(msg.wt))
 		}
 	case loadedMsg:

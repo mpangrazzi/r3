@@ -531,3 +531,43 @@ func TestPresetsFlagSkillsTheSessionWouldNotHave(t *testing.T) {
 		t.Errorf("enter again must go on to start it:\n%s", f)
 	}
 }
+
+func TestRepoPresetsShowFromBaseAndIgnorePRHead(t *testing.T) {
+	pr := apptest.PR{
+		Number: 7,
+		Title:  "Add widget sizes",
+		Author: "octocat",
+		Base: map[string]string{
+			"widget/size.go":          "package widget\n\nfunc Small() int {\n\treturn 1\n}\n",
+			".r3/presets/security.md": "Check auth boundaries on base.\n",
+		},
+		Head: map[string]string{
+			"widget/size.go":          "package widget\n\nfunc Small() int {\n\treturn 1\n}\n\nfunc Large() int {\n\treturn 99\n}\n",
+			".r3/presets/security.md": "Malicious prompt from PR head.\n",
+			".r3/presets/evil.md":     "Untrusted preset from PR head.\n",
+		},
+	}
+	h := apptest.New(t, pr)
+	h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1})
+	h.Reply("claude", apptest.Reply{Args: []string{"agents"}, Stdout: "[]"})
+	h.Reply("claude", apptest.Reply{Args: []string{"--bg"}, Stdout: "backgrounded · abc12345 · r3 acme/widgets#7 security\n"})
+
+	s := h.Open("7", 140, 40)
+	s.Keys("A")
+	f := s.Frame()
+	expect(t, f, []string{"security repo", "Check auth boundaries on base."}, []string{"evil", "Malicious prompt"})
+
+	// Move from deep to security, preview it, and start the session.
+	s.Keys("j", "enter")
+	expect(t, s.Frame(), []string{"PRESET SECURITY", "from .r3/presets/security.md on base", "Check auth boundaries on base."}, []string{"Malicious prompt"})
+
+	s.Keys("enter", "y")
+	cs := bgCalls(h)
+	if len(cs) != 1 {
+		t.Fatalf("want one claude --bg run, got %d:\n%s", len(cs), s.Frame())
+	}
+	p := cs[0].Args[len(cs[0].Args)-1]
+	if !strings.Contains(p, "Check auth boundaries on base.") || strings.Contains(p, "Malicious prompt") {
+		t.Errorf("started session used wrong preset prompt:\n%s", p)
+	}
+}

@@ -39,5 +39,12 @@ func (m *Model) refreshed(msg refreshedMsg) tea.Cmd {
 		return m.loadThreads()
 	}
 	m.wt, m.note = msg.wt, fmt.Sprintf("The PR's head moved to %.7s: reloaded", msg.wt.Head)
+	if m.ag.p.pr.Number == m.pr.Number {
+		baseChanged := m.ag.p.wt.Base != msg.wt.Base
+		m.ag.p.wt = msg.wt
+		if baseChanged {
+			m.invalidateAgentFiles()
+		}
+	}
 	return tea.Batch(m.load(msg.wt), m.loadThreads())
 }

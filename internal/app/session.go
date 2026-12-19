@@ -25,26 +25,119 @@ func presetsDir() (string, error) { return store.State("presets") }
 
 var presetName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
 
-// Presets lists the Preset names: the shipped ones and the Reviewer's files,
-// sorted.
-func Presets() []string {
-	names := slices.Collect(maps.Keys(agent.DefaultPresets))
+// PresetInfo is a Preset resolved from user State, .r3/presets on the trusted
+// base commit, or shipped defaults.
+type PresetInfo struct {
+	Name   string
+	Source string // "user", "repo", or "built-in"
+	Text   string
+}
+
+const (
+	repoPresetsDir = ".r3/presets"
+	maxRepoPresets = 64
+	maxPresetBytes = 64 << 10
+)
+
+// presetBaseRev picks the only revision trusted to supply repo Presets.
+// PR heads are never read, so untrusted changes cannot inject prompts.
+func presetBaseRev(r *repo.Repo, wt repo.Worktree) string {
+	if r == nil {
+		return ""
+	}
+	if wt.Base != "" {
+		return wt.Base
+	}
+	if !r.Bare {
+		return "HEAD"
+	}
+	return ""
+}
+
+func repoPresets(r *repo.Repo, wt repo.Worktree) map[string]string {
+	rev := presetBaseRev(r, wt)
+	if rev == "" {
+		return nil
+	}
+	files, err := r.ReadTreeFiles(rev, repoPresetsDir, maxRepoPresets, maxPresetBytes)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]string, len(files))
+	for file, body := range files {
+		name, ok := strings.CutSuffix(file, ".md")
+		if !ok || !presetName.MatchString(name) {
+			continue
+		}
+		if text := strings.TrimSpace(string(body)); text != "" {
+			out[name] = text
+		}
+	}
+	return out
+}
+
+// PresetsFor lists available Presets for r and wt sorted by name.
+// Precedence is user State, then repo .r3/presets, then shipped defaults.
+func PresetsFor(r *repo.Repo, wt repo.Worktree) []PresetInfo {
+	byName := make(map[string]PresetInfo, len(agent.DefaultPresets))
+	for name, text := range agent.DefaultPresets {
+		byName[name] = PresetInfo{Name: name, Source: "built-in", Text: text}
+	}
+	for name, text := range repoPresets(r, wt) {
+		byName[name] = PresetInfo{Name: name, Source: "repo", Text: text}
+	}
 	if dir, err := presetsDir(); err == nil {
 		es, _ := os.ReadDir(dir)
 		for _, e := range es {
-			if n, ok := strings.CutSuffix(e.Name(), ".md"); ok && presetName.MatchString(n) && !slices.Contains(names, n) {
-				names = append(names, n)
+			name, ok := strings.CutSuffix(e.Name(), ".md")
+			if !ok || !presetName.MatchString(name) || e.IsDir() {
+				continue
+			}
+			if b, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil {
+				if text := strings.TrimSpace(string(b)); text != "" {
+					byName[name] = PresetInfo{Name: name, Source: "user", Text: text}
+				}
 			}
 		}
 	}
-	slices.Sort(names)
+	out := slices.Collect(maps.Values(byName))
+	slices.SortFunc(out, func(a, b PresetInfo) int { return cmp.Compare(a.Name, b.Name) })
+	return out
+}
+
+// PresetFor resolves Preset name for r and wt with the same precedence as
+// PresetsFor.
+func PresetFor(r *repo.Repo, wt repo.Worktree, name string) (PresetInfo, bool) {
+	if !presetName.MatchString(name) {
+		return PresetInfo{}, false
+	}
+	if text := loadText("", "presets", name+".md"); text != "" {
+		return PresetInfo{Name: name, Source: "user", Text: text}, true
+	}
+	if text := repoPresets(r, wt)[name]; text != "" {
+		return PresetInfo{Name: name, Source: "repo", Text: text}, true
+	}
+	if text := agent.DefaultPresets[name]; text != "" {
+		return PresetInfo{Name: name, Source: "built-in", Text: text}, true
+	}
+	return PresetInfo{}, false
+}
+
+// Presets lists the Preset names: the shipped ones and the Reviewer's files,
+// sorted.
+func Presets() []string {
+	ps := PresetsFor(nil, repo.Worktree{})
+	names := make([]string, len(ps))
+	for i, p := range ps {
+		names[i] = p.Name
+	}
 	return names
 }
 
-// PresetFile is the file that holds Preset name, written from the shipped
-// text first if it does not exist yet, so that it can be opened in an editor.
-// A new name starts from a short template.
-func PresetFile(name string) (string, error) {
+// PresetFileFor returns the user State file for Preset name, seeding it from
+// the active repo or built-in Preset when missing so editing never mutates the
+// repository working tree.
+func PresetFileFor(r *repo.Repo, wt repo.Worktree, name string) (string, error) {
 	if !presetName.MatchString(name) {
 		return "", fmt.Errorf("a Preset name is lowercase letters, digits, - and _: %q", name)
 	}
@@ -52,8 +145,22 @@ func PresetFile(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return seed(filepath.Join(dir, name+".md"), cmp.Or(agent.DefaultPresets[name],
-		"Describe how the agent should review this PR. Name skills as /name.\n"))
+	path := filepath.Join(dir, name+".md")
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	}
+	def := "Describe how the agent should review this PR. Name skills as /name.\n"
+	if p, ok := PresetFor(r, wt, name); ok {
+		def = p.Text + "\n"
+	}
+	return seed(path, def)
+}
+
+// PresetFile is the file that holds Preset name, written from the shipped
+// text first if it does not exist yet, so that it can be opened in an editor.
+// A new name starts from a short template.
+func PresetFile(name string) (string, error) {
+	return PresetFileFor(nil, repo.Worktree{}, name)
 }
 
 // CommentStyleFile is the file that holds the comment style, seeded from
@@ -89,7 +196,8 @@ func loadText(def string, parts ...string) string {
 
 // Preset is the text of Preset name.
 func Preset(name string) string {
-	return loadText(agent.DefaultPresets[name], "presets", name+".md")
+	p, _ := PresetFor(nil, repo.Worktree{}, name)
+	return p.Text
 }
 
 // AgentSession is an Agent Session r3 started, with the PR and Preset its
@@ -106,10 +214,11 @@ type AgentSession struct {
 // Reviewer's instructions for this PR only, after it. wt is the PR worktree,
 // already fetched.
 func StartAgentSession(r *repo.Repo, pr github.PR, wt repo.Worktree, preset, note string) (AgentSession, error) {
-	text := Preset(preset)
-	if text == "" {
+	p, ok := PresetFor(r, wt, preset)
+	if !ok || p.Text == "" {
 		return AgentSession{}, fmt.Errorf("no Preset %q", preset)
 	}
+	text := p.Text
 	if note != "" {
 		text += "\n\nFor this PR, the reviewer adds:\n" + note
 	}

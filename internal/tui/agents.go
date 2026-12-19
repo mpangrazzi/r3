@@ -54,8 +54,7 @@ type agentsState struct {
 	fixes         map[string][]repo.Fix        // each session's fix commits, by session id
 	fixesHead     map[string]string
 	presetsLoaded bool
-	presets       []string
-	presetText    map[string]string
+	presets       []app.PresetInfo
 	commentStyle  string
 	fixInstr      string
 }
@@ -97,9 +96,15 @@ const agentPollInterval = 3 * time.Second
 func (m *Model) invalidateAgentFiles() {
 	m.ag.presetsLoaded = false
 	m.ag.presets = nil
-	m.ag.presetText = nil
 	m.ag.commentStyle = ""
 	m.ag.fixInstr = ""
+}
+
+func (m *Model) presetWorktree() repo.Worktree {
+	if m.ag.p.wt.Base != "" {
+		return m.ag.p.wt
+	}
+	return m.wt
 }
 
 func (m *Model) ensureAgentFiles() {
@@ -107,26 +112,24 @@ func (m *Model) ensureAgentFiles() {
 		return
 	}
 	m.ag.presetsLoaded = true
-	m.ag.presets = app.Presets()
-	m.ag.presetText = make(map[string]string, len(m.ag.presets))
-	for _, p := range m.ag.presets {
-		m.ag.presetText[p] = app.Preset(p)
-	}
+	m.ag.presets = app.PresetsFor(m.repo, m.presetWorktree())
 	m.ag.commentStyle = app.CommentStyle()
 	m.ag.fixInstr = app.FixInstructions()
 }
 
-func (m *Model) presetPrompt(name string) string {
+func (m *Model) presetInfo(name string) (app.PresetInfo, bool) {
 	m.ensureAgentFiles()
-	if txt, ok := m.ag.presetText[name]; ok {
-		return txt
+	for _, p := range m.ag.presets {
+		if p.Name == name {
+			return p, true
+		}
 	}
-	txt := app.Preset(name)
-	if m.ag.presetText == nil {
-		m.ag.presetText = map[string]string{}
-	}
-	m.ag.presetText[name] = txt
-	return txt
+	return app.PresetFor(m.repo, m.presetWorktree(), name)
+}
+
+func (m *Model) presetPrompt(name string) string {
+	p, _ := m.presetInfo(name)
+	return p.Text
 }
 
 // agentsOff is why Agent Sessions cannot run, or "".
@@ -153,9 +156,9 @@ func (m *Model) openAgents() tea.Cmd {
 }
 
 func (m *Model) showAgents(pr github.PR, wt repo.Worktree) tea.Cmd {
+	m.ag.p = agentsPanel{pr: pr, wt: wt}
 	m.invalidateAgentFiles()
 	m.ensureAgentFiles()
-	m.ag.p = agentsPanel{pr: pr, wt: wt}
 	m.ov, m.ovTop = agentsOverlay, 0
 	return tea.Batch(m.loadSessions(), m.pollAgents(), m.checkSkills())
 }
@@ -221,7 +224,7 @@ func (m *Model) agentRows() []agentRow {
 	}
 	m.ensureAgentFiles()
 	for _, p := range m.ag.presets {
-		rs = append(rs, agentRow{preset: p})
+		rs = append(rs, agentRow{preset: p.Name})
 	}
 	return append(rs, agentRow{file: "comments"}, agentRow{file: "fixes"})
 }
@@ -382,7 +385,7 @@ func (m *Model) agentsKey(msg tea.KeyPressMsg) tea.Cmd {
 		} else if submit {
 			name := strings.TrimSpace(p.naming.text)
 			p.naming = input{}
-			return m.editInEditor(app.PresetFile(name))
+			return m.editInEditor(app.PresetFileFor(m.repo, m.presetWorktree(), name))
 		}
 		return nil
 	}
@@ -437,7 +440,7 @@ func (m *Model) agentsKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "e", "enter":
 		switch {
 		case row.preset != "" && k == "e":
-			return m.editInEditor(app.PresetFile(row.preset))
+			return m.editInEditor(app.PresetFileFor(m.repo, m.presetWorktree(), row.preset))
 		case row.preset != "":
 			p.preview, p.note, m.ovTop = row.preset, "", 0
 		case row.file == "comments":
@@ -491,7 +494,7 @@ func (m *Model) previewKey(k string) tea.Cmd {
 	case "pgup":
 		m.ovTop = max(0, m.ovTop-page)
 	case "e":
-		return m.editInEditor(app.PresetFile(p.preview))
+		return m.editInEditor(app.PresetFileFor(m.repo, m.presetWorktree(), p.preview))
 	case "i":
 		p.noteIn = input{on: true, text: p.note, multi: true}
 	case "enter":
@@ -513,10 +516,15 @@ func (m *Model) previewKey(k string) tea.Cmd {
 // this PR, and what r3 adds around them.
 func (m *Model) previewLines(w int) []string {
 	p := &m.ag.p
-	text := m.presetPrompt(p.preview)
+	info, _ := m.presetInfo(p.preview)
+	text := info.Text
+	sub := "the prompt the Agent Session starts with"
+	if info.Source == "repo" {
+		sub = "from .r3/presets/" + p.preview + ".md on base · e copies to your presets"
+	}
 	head := func(title, sub string) string { return " " + accent.Render(title) + dim.Render("  "+sub) }
 	k := func(key, label string) string { return bold.Render(key) + " " + dim.Render(label) + "   " }
-	lines := []string{head("PRESET "+strings.ToUpper(p.preview), "the prompt the Agent Session starts with"),
+	lines := []string{head("PRESET "+strings.ToUpper(p.preview), sub),
 		"   " + k("enter", "start") + k("e", "edit the Preset (saved)") + k("i", "instructions for this PR") + k("j/k", "scroll") + k("esc", "back"), ""}
 	for l := range strings.SplitSeq(ansi.Wrap(text, max(16, w-4), ""), "\n") {
 		lines = append(lines, "   "+l)
@@ -798,8 +806,13 @@ func reviewTally(rv app.SessionReview) string {
 func (m *Model) rowLabel(r agentRow) (string, string) {
 	switch {
 	case r.preset != "":
-		first, _, _ := strings.Cut(m.presetPrompt(r.preset), "\n")
-		return r.preset, dim.Render(first)
+		info, _ := m.presetInfo(r.preset)
+		first, _, _ := strings.Cut(info.Text, "\n")
+		name := r.preset
+		if info.Source == "repo" {
+			name += " " + dim.Render("repo")
+		}
+		return name, dim.Render(first)
 	case r.file == "comments":
 		return "Comment style", dim.Render("how Findings are worded as comments")
 	}
@@ -984,7 +997,7 @@ func (m *Model) agentsLines(w int) []string {
 			if miss := m.missing(m.rowText(r)); len(miss) > 0 {
 				desc = warn.Render("✗ missing " + strings.Join(miss, ", "))
 			}
-			text = fmt.Sprintf("%-18s", name) + desc
+			text = name + strings.Repeat(" ", max(1, 18-ansi.StringWidth(name))) + desc
 		}
 		if i == p.sel {
 			focus = len(lines)

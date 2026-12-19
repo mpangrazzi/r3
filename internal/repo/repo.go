@@ -219,6 +219,67 @@ func (r *Repo) Diff(w Worktree) (string, error) {
 		"--src-prefix=a/", "--dst-prefix=b/", w.Base, w.Head)
 }
 
+// ReadTreeFiles reads regular file blobs directly under dir at rev, ignoring
+// subdirectories, symlinks, and non-blobs. At most maxFiles entries, each no
+// larger than maxBytes, are fetched in one pipelined batch. A missing dir
+// returns an empty map and a nil error.
+func (r *Repo) ReadTreeFiles(rev, dir string, maxFiles, maxBytes int) (map[string][]byte, error) {
+	if maxFiles <= 0 || maxBytes <= 0 {
+		return map[string][]byte{}, nil
+	}
+	dir = strings.Trim(dir, "/")
+	args := []string{"ls-tree", "-l", "-z", rev}
+	prefix := ""
+	if dir != "" {
+		prefix = dir + "/"
+		args = append(args, "--", prefix)
+	}
+	raw, err := gitRaw(r.Dir, args...)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for entry := range strings.SplitSeq(raw, "\x00") {
+		if entry == "" {
+			continue
+		}
+		meta, path, ok := strings.Cut(entry, "\t")
+		if !ok || strings.Contains(path, "\n") {
+			continue
+		}
+		name, ok := strings.CutPrefix(path, prefix)
+		if !ok || name == "" || strings.Contains(name, "/") {
+			continue
+		}
+		f := strings.Fields(meta)
+		if len(f) != 4 || f[1] != "blob" || (f[0] != "100644" && f[0] != "100755") {
+			continue
+		}
+		size, err := strconv.Atoi(f[3])
+		if err != nil || size < 0 || size > maxBytes {
+			continue
+		}
+		paths = append(paths, path)
+		if len(paths) >= maxFiles {
+			break
+		}
+	}
+	if len(paths) == 0 {
+		return map[string][]byte{}, nil
+	}
+	b, err := r.Blobs()
+	if err != nil {
+		return nil, err
+	}
+	defer b.Close()
+	blobs := b.GetMany(rev, paths)
+	out := make(map[string][]byte, len(blobs))
+	for path, body := range blobs {
+		out[strings.TrimPrefix(path, prefix)] = body
+	}
+	return out, nil
+}
+
 // Blobs reads file contents through one `git cat-file --batch` process, so
 // that the thousands of blobs of a large PR cost one process, not one each.
 // It is safe for concurrent use. Close it when done.
