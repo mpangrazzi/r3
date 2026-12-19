@@ -3,8 +3,10 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"runtime/debug"
 	"slices"
@@ -13,50 +15,75 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/github"
 	"github.com/mpangrazzi/r3/internal/tui"
 )
 
 func main() {
-	os.Exit(run())
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, stdoutIsTTY() && os.Getenv("NO_COLOR") == ""))
 }
 
-func run() int {
+func stdoutIsTTY() bool {
+	fi, err := os.Stdout.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+func run(args []string, stdout, stderr io.Writer, color bool) int {
 	var o tui.Options
-	flag.StringVar(&o.Provider, "provider", "", "LLM provider: claude, codex, agy, anthropic, openai, deepseek, openrouter, ollama, openai-compat (default $R3_PROVIDER, then claude)")
-	flag.StringVar(&o.Model, "model", "", "LLM model or provider:model (e.g. deepseek:deepseek-chat, openai:gpt-4o, sonnet; default $R3_MODEL)")
-	flag.StringVar(&o.Effort, "effort", "", "claude, codex or agy effort: low, medium, high, xhigh, max (G changes it mid-session)")
-	flag.StringVar(&o.Theme, "colors", "", "color palette: textual-dark, tokyo-night, catppuccin, gruvbox, github-light (T cycles it)")
-	flag.BoolVar(&o.NoLLM, "no-llm", false, "never run LLM; show the deterministic view")
-	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: r3 [--provider p] [--model m] [--effort e] [--colors c] [--no-llm] [number|url|commit]")
-		flag.PrintDefaults()
+	fs := flag.NewFlagSet("r3", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&o.Provider, "provider", "", "LLM provider: claude, codex, agy, anthropic, openai, deepseek, openrouter, ollama, openai-compat (default $R3_PROVIDER, then claude)")
+	fs.StringVar(&o.Model, "model", "", "LLM model or provider:model (e.g. deepseek:deepseek-chat, openai:gpt-4o, sonnet; default $R3_MODEL)")
+	fs.StringVar(&o.Effort, "effort", "", "claude, codex or agy effort: low, medium, high, xhigh, max (G changes it mid-session)")
+	fs.StringVar(&o.Theme, "colors", "", "color palette: textual-dark, tokyo-night, catppuccin, gruvbox, github-light (T cycles it)")
+	fs.BoolVar(&o.NoLLM, "no-llm", false, "never run LLM; show the deterministic view")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: r3 [flags] [number|url|owner/repo#number|commit]")
+		fmt.Fprintln(stderr, "       r3 doctor")
+		fs.PrintDefaults()
 	}
-	flag.Parse()
-	args := flag.Args()
-	if len(args) > 1 {
-		if err := flag.CommandLine.Parse(args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	pos := fs.Args()
+	if len(pos) > 1 {
+		if err := fs.Parse(pos[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
 			return 2
 		}
-		args = append(args[:1], flag.Args()...)
+		pos = append(pos[:1], fs.Args()...)
 	}
-	if len(args) > 1 {
-		flag.Usage()
+	if len(pos) > 1 {
+		fs.Usage()
 		return 2
 	}
 	o = tui.WithSettings(o)
+	if len(pos) == 1 && pos[0] == "doctor" {
+		checks := app.RunDoctor(o)
+		fmt.Fprint(stdout, app.FormatDoctor(checks, color))
+		if !app.DoctorOK(checks) {
+			return 1
+		}
+		return 0
+	}
 	dir, err := os.Getwd()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "r3:", err)
+		fmt.Fprintln(stderr, "r3:", err)
 		return 1
 	}
 	open := func() (*tui.Model, error) { return tui.OpenInbox(dir, o) }
-	if len(args) == 1 {
-		open = func() (*tui.Model, error) { return tui.Open(dir, args[0], o) }
+	if len(pos) == 1 {
+		open = func() (*tui.Model, error) { return tui.Open(dir, pos[0], o) }
 	}
 	m, err := open()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "r3:", err)
+		fmt.Fprintln(stderr, "r3:", err)
 		return 1
 	}
 	defer m.Close()
@@ -66,12 +93,12 @@ func run() int {
 		go checkUpdate(p, update)
 	}
 	if _, err := p.Run(); err != nil {
-		fmt.Fprintln(os.Stderr, "r3:", err)
+		fmt.Fprintln(stderr, "r3:", err)
 		return 1
 	}
 	select {
 	case note := <-update:
-		fmt.Fprintln(os.Stderr, note)
+		fmt.Fprintln(stderr, note)
 	default:
 	}
 	return 0

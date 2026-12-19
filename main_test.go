@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -47,4 +50,88 @@ func TestUpdateNoticeStaysInHeader(t *testing.T) {
 	if !strings.Contains(header, "v0.4.1") {
 		t.Errorf("missing update in %q", header)
 	}
+}
+
+func setupMainDoctorEnv(t *testing.T, tools map[string]string) {
+	t.Helper()
+	bin := t.TempDir()
+	for name, body := range tools {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	home := t.TempDir()
+	t.Setenv("PATH", bin)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	for _, k := range []string{"R3_PROVIDER", "R3_MODEL", "R3_API_KEY", "R3_BASE_URL", "DEEPSEEK_API_KEY"} {
+		t.Setenv(k, "")
+	}
+	t.Chdir(t.TempDir())
+}
+
+func TestRunDoctorCommand(t *testing.T) {
+	t.Run("passes without git clone or claude", func(t *testing.T) {
+		setupMainDoctorEnv(t, map[string]string{
+			"git": "echo 'git version 2.47.1'",
+			"gh":  "exit 0",
+		})
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"doctor"}, &out, &errBuf, false); code != 0 {
+			t.Fatalf("exit = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, out.String(), errBuf.String())
+		}
+		if !strings.Contains(out.String(), "! llm") {
+			t.Errorf("expected llm warning in output:\n%s", out.String())
+		}
+	})
+
+	t.Run("fails when git missing", func(t *testing.T) {
+		setupMainDoctorEnv(t, map[string]string{"gh": "exit 0"})
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"doctor"}, &out, &errBuf, false); code != 1 {
+			t.Fatalf("exit = %d, want 1\nstdout:\n%s", code, out.String())
+		}
+		if !strings.Contains(out.String(), "✗ git") || !strings.Contains(out.String(), "Fix:") {
+			t.Errorf("expected git failure and fix:\n%s", out.String())
+		}
+	})
+
+	t.Run("fails when gh logged out", func(t *testing.T) {
+		setupMainDoctorEnv(t, map[string]string{
+			"git": "echo 'git version 2.47.1'",
+			"gh":  "exit 1",
+		})
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"doctor"}, &out, &errBuf, false); code != 1 {
+			t.Fatalf("exit = %d, want 1\nstdout:\n%s", code, out.String())
+		}
+		if !strings.Contains(out.String(), "gh auth login") {
+			t.Errorf("expected gh auth login fix:\n%s", out.String())
+		}
+	})
+
+	t.Run("accepts flags after doctor", func(t *testing.T) {
+		setupMainDoctorEnv(t, map[string]string{
+			"git": "echo 'git version 2.47.1'",
+			"gh":  "exit 0",
+		})
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"doctor", "--provider", "deepseek"}, &out, &errBuf, false); code != 0 {
+			t.Fatalf("exit = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, out.String(), errBuf.String())
+		}
+		if !strings.Contains(out.String(), "DEEPSEEK_API_KEY") {
+			t.Errorf("expected DEEPSEEK_API_KEY hint:\n%s", out.String())
+		}
+	})
+
+	t.Run("help mentions r3 doctor", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"--help"}, &out, &errBuf, false); code != 0 {
+			t.Fatalf("exit = %d, want 0", code)
+		}
+		if !strings.Contains(errBuf.String(), "usage: r3") || !strings.Contains(errBuf.String(), "r3 doctor") {
+			t.Errorf("unexpected usage:\n%s", errBuf.String())
+		}
+	})
 }
