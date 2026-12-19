@@ -83,6 +83,7 @@ type editDoneMsg struct {
 }
 
 type editAppliedMsg struct {
+	head  string
 	e     *edit
 	err   error
 	sug   analysis.Suggestion
@@ -214,9 +215,10 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	case editAppliedMsg:
 		e := msg.e
 		delete(m.ag.busy, fmt.Sprintf("edit-%d", e.n))
-		if !slices.Contains(m.ed.list, e) {
+		if msg.head != m.wt.Head || !slices.Contains(m.ed.list, e) {
 			return m.release(e), true
 		}
+		m.armed = ""
 		switch {
 		case errors.Is(msg.err, repo.ErrConflict):
 			e.step = conflict
@@ -439,7 +441,7 @@ func (m *Model) acceptEdit() tea.Cmd {
 	return tea.Batch(m.ensureSpinner(), func() tea.Msg {
 		err := r.Apply(wt, ediff)
 		if err != nil {
-			return editAppliedMsg{e: e, err: err}
+			return editAppliedMsg{head: wt.Head, e: e, err: err}
 		}
 		var sug analysis.Suggestion
 		var noSug string
@@ -448,7 +450,7 @@ func (m *Model) acceptEdit() tea.Cmd {
 		} else {
 			sug, noSug = analysis.SuggestionFor(diff, ediff)
 		}
-		return editAppliedMsg{e: e, sug: sug, noSug: noSug}
+		return editAppliedMsg{head: wt.Head, e: e, sug: sug, noSug: noSug}
 	})
 }
 

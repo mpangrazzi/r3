@@ -57,8 +57,9 @@ type leftoversMsg struct {
 }
 
 type editRevertedMsg struct {
-	e   *edit
-	err error
+	head string
+	e    *edit
+	err  error
 }
 
 type deliveredSugsMsg struct {
@@ -97,6 +98,7 @@ func (m *Model) adoptLeftovers(msg leftoversMsg) {
 		e.via = bySuggestion
 	}
 	m.ed.list = append(m.ed.list, e)
+	m.armed = ""
 	m.note = fmt.Sprintf("Edit %d, accepted in an earlier session, is still in the PR worktree: D delivers or discards it", e.n)
 }
 
@@ -132,9 +134,10 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 	case editRevertedMsg:
 		delete(m.ag.busy, fmt.Sprintf("edit-%d", msg.e.n))
-		if !slices.Contains(m.ed.list, msg.e) {
+		if msg.head != m.wt.Head || !slices.Contains(m.ed.list, msg.e) {
 			return nil, true
 		}
+		m.armed = ""
 		if msg.err != nil {
 			m.note = fmt.Sprintf("Edit %d cannot come out of the PR worktree, a later Edit builds on it: %v", msg.e.n, msg.err)
 			return nil, true
@@ -285,7 +288,7 @@ func (m *Model) takeOut(e *edit) tea.Cmd {
 	m.setBusy(key, "discarding")
 	r, wt, diff := m.repo, m.wt, e.diff
 	return tea.Batch(m.ensureSpinner(), func() tea.Msg {
-		return editRevertedMsg{e: e, err: r.Revert(wt, diff)}
+		return editRevertedMsg{head: wt.Head, e: e, err: r.Revert(wt, diff)}
 	})
 }
 

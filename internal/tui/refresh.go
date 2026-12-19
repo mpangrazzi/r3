@@ -30,11 +30,12 @@ func (m *Model) refresh() tea.Cmd {
 // refreshed takes GitHub's view in. When the head moved, the Review is
 // reloaded in place, keeping the cursor where it can.
 func (m *Model) refreshed(msg refreshedMsg) tea.Cmd {
+	m.armed = ""
 	if msg.err != nil {
 		m.note = "Showing the PR as last opened: " + msg.err.Error()
 		return nil
 	}
-	m.pr, m.armed = msg.pr, "" // a Y or M pressed once was about the PR as painted
+	m.pr = msg.pr
 	if msg.wt.Head == m.wt.Head && msg.wt.Base == m.wt.Base {
 		return m.loadThreads()
 	}

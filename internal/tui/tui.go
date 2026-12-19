@@ -470,7 +470,7 @@ func (m *Model) cursorRow(rs []row) int {
 // resetForPR clears all PR-scoped state before loading a new PR or commit.
 func (m *Model) resetForPR(pr github.PR, wt repo.Worktree) tea.Cmd {
 	m.Close()
-	m.pr, m.wt, m.review, m.err, m.note = pr, wt, nil, nil, ""
+	m.pr, m.wt, m.review, m.err, m.note, m.armed = pr, wt, nil, nil, "", ""
 	m.screen = reviewScreen
 	m.th = threadState{}
 	m.invalidateThreads()
