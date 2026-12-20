@@ -91,7 +91,10 @@ func OpenCached(owner, name string) (*Repo, error) {
 	if _, err := git(tmp, "remote", "add", "origin", origin); err != nil {
 		return nil, err
 	}
-	if _, err := git(tmp, "config", "--local", "credential.https://github.com.helper", "!gh auth git-credential"); err != nil {
+	if _, err := git(tmp, "config", "--local", "credential.https://github.com.helper", ""); err != nil {
+		return nil, err
+	}
+	if _, err := git(tmp, "config", "--local", "--add", "credential.https://github.com.helper", "!gh auth git-credential"); err != nil {
 		return nil, err
 	}
 	if err := os.Rename(tmp, dir); err != nil {
@@ -147,8 +150,9 @@ func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
 	}
 	initialFetch := r.Bare
 	if initialFetch {
-		_, err := git(r.Dir, "rev-parse", "--verify", "--quiet", ns+"head")
-		initialFetch = err != nil
+		_, serr := os.Stat(filepath.Join(r.Dir, "shallow"))
+		refs, rerr := git(r.Dir, "for-each-ref", "--count=1", "refs/r3/")
+		initialFetch = os.IsNotExist(serr) && rerr == nil && refs == ""
 	}
 	if initialFetch {
 		if err := fetch("--depth=50"); err != nil {
@@ -219,10 +223,11 @@ func (r *Repo) Diff(w Worktree) (string, error) {
 }
 
 // ReadTreeFiles reads regular file blobs directly under dir at rev, ignoring
-// subdirectories, symlinks, and non-blobs. At most maxFiles entries, each no
-// larger than maxBytes, are fetched in one pipelined batch. A missing dir
-// returns an empty map and a nil error.
-func (r *Repo) ReadTreeFiles(rev, dir string, maxFiles, maxBytes int) (map[string][]byte, error) {
+// subdirectories, symlinks, non-blobs, and (when match is non-nil) names match
+// rejects. At most maxFiles matching entries, each no larger than maxBytes, are
+// fetched in one pipelined batch. A missing dir returns an empty map and a nil
+// error.
+func (r *Repo) ReadTreeFiles(rev, dir string, maxFiles, maxBytes int, match func(string) bool) (map[string][]byte, error) {
 	if maxFiles <= 0 || maxBytes <= 0 {
 		return map[string][]byte{}, nil
 	}
@@ -248,6 +253,9 @@ func (r *Repo) ReadTreeFiles(rev, dir string, maxFiles, maxBytes int) (map[strin
 		}
 		name, ok := strings.CutPrefix(path, prefix)
 		if !ok || name == "" || strings.Contains(name, "/") {
+			continue
+		}
+		if match != nil && !match(name) {
 			continue
 		}
 		f := strings.Fields(meta)

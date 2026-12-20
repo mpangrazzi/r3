@@ -262,6 +262,7 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		return nil, true
 	case actedMsg:
+		m.disarm()
 		var saveCmd tea.Cmd
 		if msg.approved {
 			rv.draft = app.Draft{}

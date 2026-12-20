@@ -5,10 +5,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/mpangrazzi/r3/internal/app"
+	"github.com/mpangrazzi/r3/internal/github"
 	"github.com/mpangrazzi/r3/internal/repo"
 )
 
@@ -20,6 +22,7 @@ func TestParseRemotePR(t *testing.T) {
 		ok          bool
 	}{
 		{"https://github.com/acme/widgets/pull/7", "acme", "widgets", 7, true},
+		{"https://github.com/acme/widgets.git/pull/7", "acme", "widgets", 7, true},
 		{"https://github.com/acme/widgets/pull/7/", "acme", "widgets", 7, true},
 		{"https://github.com/acme/widgets/pull/7/files", "acme", "widgets", 7, true},
 		{"https://github.com/acme/widgets/pull/7/commits", "acme", "widgets", 7, true},
@@ -43,6 +46,7 @@ func TestParseRemotePR(t *testing.T) {
 		{"https://github.com/a/b/issues/1", "", "", 0, false},
 		{"https://github.com/a/b/pull/0", "", "", 0, false},
 		{"https://github.com/a/b/pull/1abc", "", "", 0, false},
+		{"https://github.com/acme/.git/pull/7", "", "", 0, false},
 		{"https://github.com/../b/pull/1", "", "", 0, false},
 		{"https://github.com/-a/b/pull/1", "", "", 0, false},
 		{"https://gitlab.com/a/b/pull/1", "", "", 0, false},
@@ -175,8 +179,15 @@ exit 1
 	if !r.Bare || r.Dir != wantWidgetsBare {
 		t.Fatalf("got Bare=%v Dir=%q, want Bare=true Dir=%q", r.Bare, r.Dir, wantWidgetsBare)
 	}
-	if got := gitRun(r.Dir, "config", "--local", "--get", "credential.https://github.com.helper"); got != "!gh auth git-credential" {
-		t.Fatalf("credential helper = %q, want %q", got, "!gh auth git-credential")
+	cmd := exec.Command("git", "config", "--local", "--get-all", "credential.https://github.com.helper")
+	cmd.Dir = r.Dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git config --get-all: %v\n%s", err, out)
+	}
+	wantHelpers := []string{"", "!gh auth git-credential"}
+	if got := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n"); !reflect.DeepEqual(got, wantHelpers) {
+		t.Fatalf("credential helpers = %q, want %q", got, wantHelpers)
 	}
 	wt, err := app.CheckoutPR(r, pr)
 	if err != nil {
@@ -256,5 +267,81 @@ exit 1
 	}
 	if _, err := os.Stat(ghLog); !os.IsNotExist(err) {
 		t.Fatalf("malformed GitHub URL invoked gh")
+	}
+}
+
+func TestBareRepoSecondPRPreservesFirstMergeBase(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitconfig := filepath.Join(root, "gitconfig")
+	if err := os.WriteFile(gitconfig, []byte("[url \"file://"+root+"/\"]\n\tinsteadOf = https://github.com/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+	t.Setenv("GIT_AUTHOR_NAME", "Test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "Test")
+	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
+
+	gitRun := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	origin := filepath.Join(root, "acme", "deep.git")
+	src := filepath.Join(root, "src")
+	gitRun(root, "init", "-q", "--bare", "-b", "main", origin)
+	gitRun(root, "init", "-q", "-b", "main", src)
+	if err := os.WriteFile(filepath.Join(src, "f.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(src, "add", "-A")
+	gitRun(src, "commit", "-q", "-m", "base")
+	gitRun(src, "checkout", "-q", "-b", "pr1")
+	if err := os.WriteFile(filepath.Join(src, "f.txt"), []byte("pr1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(src, "add", "-A")
+	gitRun(src, "commit", "-q", "-m", "pr1")
+	gitRun(src, "push", "-q", origin, "HEAD:refs/pull/1/head")
+	gitRun(src, "checkout", "-q", "main")
+	for i := range 55 {
+		gitRun(src, "commit", "-q", "--allow-empty", "-m", fmt.Sprintf("main %d", i))
+	}
+	gitRun(src, "checkout", "-q", "-b", "pr2")
+	gitRun(src, "commit", "-q", "--allow-empty", "-m", "pr2")
+	gitRun(src, "push", "-q", origin, "HEAD:refs/pull/2/head")
+	gitRun(src, "checkout", "-q", "main")
+	gitRun(src, "push", "-q", origin, "main")
+
+	bare, err := repo.OpenCached("acme", "deep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt1, err := app.CheckoutPR(bare, github.PR{Number: 1, BaseRef: "main"})
+	if err != nil {
+		t.Fatalf("CheckoutPR #1: %v", err)
+	}
+	if !strings.Contains(wt1.Note, "deepened history") {
+		t.Fatalf("expected PR #1 deepen note, got %q", wt1.Note)
+	}
+	if _, err := app.CheckoutPR(bare, github.PR{Number: 2, BaseRef: "main"}); err != nil {
+		t.Fatalf("CheckoutPR #2: %v", err)
+	}
+	if got := gitRun(bare.Dir, "merge-base", "refs/r3/pull/1/base", "refs/r3/pull/1/head"); got != wt1.Base {
+		t.Fatalf("PR #1 merge-base after PR #2 checkout = %q, want %q", got, wt1.Base)
 	}
 }

@@ -180,11 +180,14 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		return nil, true
 	case pushedMsg:
-		if m.screen != reviewScreen || m.pr.Number != msg.pr || m.wt.Head != msg.head {
-			if m.screen == reviewScreen && m.pr.Number == msg.pr {
-				d.busy, d.commit = "", nil
-			}
+		if m.screen != reviewScreen || m.pr.Number != msg.pr {
 			return nil, true
+		}
+		if m.wt.Head != msg.head {
+			if msg.err != nil || msg.sha == "" || msg.sha != m.wt.Head {
+				d.busy, d.commit = "", nil
+				return nil, true
+			}
 		}
 		m.disarm()
 		var mv *repo.MovedError

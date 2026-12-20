@@ -190,18 +190,20 @@ func checkLLM(o Options) DoctorCheck {
 	}
 	rawProv := strings.TrimSpace(cmp.Or(o.Provider, os.Getenv("R3_PROVIDER")))
 	rawModel := strings.TrimSpace(cmp.Or(o.Model, os.Getenv("R3_MODEL")))
-	checkProv := rawProv
-	if checkProv == "" {
-		if p, _, ok := strings.Cut(rawModel, ":"); ok {
-			checkProv = strings.TrimSpace(p)
+	modelProv, _, hasColon := strings.Cut(rawModel, ":")
+	modelProv = strings.ToLower(strings.TrimSpace(modelProv))
+	if !hasColon || !slices.Contains(validNames, modelProv) {
+		checkProv := rawProv
+		if checkProv == "" && hasColon {
+			checkProv = modelProv
 		}
-	}
-	if checkProv != "" && !slices.Contains(validNames, strings.ToLower(checkProv)) {
-		c.Status = CheckFail
-		c.Required = true
-		c.Detail = fmt.Sprintf("unknown provider %q", checkProv)
-		c.Fix = "use one of: " + strings.Join(validNames, ", ")
-		return c
+		if checkProv != "" && !slices.Contains(validNames, strings.ToLower(checkProv)) {
+			c.Status = CheckFail
+			c.Required = true
+			c.Detail = fmt.Sprintf("unknown provider %q", checkProv)
+			c.Fix = "use one of: " + strings.Join(validNames, ", ")
+			return c
+		}
 	}
 	spec := agent.ResolveModel(o.Provider, o.Model)
 	prov, model := agent.SplitProviderModel(spec)

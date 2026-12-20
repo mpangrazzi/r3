@@ -10,17 +10,15 @@ tag="$1"
 checksums="$2"
 version="${tag#v}"
 
-if [ -z "$version" ] || [ ! -r "$checksums" ]; then
-  echo "error: invalid tag '$tag' or unreadable checksums file '$checksums'" >&2
+if [ ! -r "$checksums" ]; then
+  echo "error: unreadable checksums file '$checksums'" >&2
   exit 2
 fi
 
-case "$tag" in
-  *\"*|*$'\n'*|*' '*|*'\\'*)
-    echo "error: invalid characters in tag '$tag'" >&2
-    exit 2
-    ;;
-esac
+if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+  echo "error: invalid tag '$tag'" >&2
+  exit 2
+fi
 
 lookup_sha() {
   local file="$1"

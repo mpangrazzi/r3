@@ -299,6 +299,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "q", "ctrl+c":
 			if m.inbox != nil && msg.String() == "q" {
 				m.Close()
+				m.wt = repo.Worktree{}
 				m.screen = inboxScreen
 				return m, m.refreshInbox()
 			}

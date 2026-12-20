@@ -226,4 +226,12 @@ func TestRunDoctorInvalidProvider(t *testing.T) {
 	if !DoctorOK(checks) {
 		t.Fatalf("valid ollama model tag failed doctor: %+v", checks)
 	}
+
+	checks = RunDoctor(Options{Provider: "anthropci", Model: "deepseek:deepseek-chat"})
+	if !DoctorOK(checks) {
+		t.Fatalf("known model prefix should ignore invalid --provider: %+v", checks)
+	}
+	if got = checkByName(t, checks, "llm"); !strings.Contains(got.Detail, "deepseek/deepseek-chat") {
+		t.Errorf("llm = %+v, want deepseek/deepseek-chat", got)
+	}
 }

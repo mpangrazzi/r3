@@ -234,9 +234,9 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 				m.note = off
 				return nil, true
 			}
+			m.ag.p = agentsPanel{all: true}
 			m.invalidateAgentFiles()
 			m.ensureAgentFiles()
-			m.ag.p = agentsPanel{all: true}
 			m.ov, m.ovTop = agentsOverlay, 0
 			return tea.Batch(m.loadSessions(), m.pollAgents(), m.checkSkills()), true
 		case "down", "ctrl+n":

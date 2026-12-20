@@ -98,6 +98,7 @@ func (m *Model) invalidateAgentFiles() {
 	m.ag.presets = nil
 	m.ag.commentStyle = ""
 	m.ag.fixInstr = ""
+	m.ag.p.anyway = ""
 }
 
 func (m *Model) presetWorktree() repo.Worktree {
@@ -420,8 +421,13 @@ func (m *Model) agentsKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.pageKey(msg)
 	}
 	rows := m.agentRows()
-	p.sel = clamp(p.sel, 0, len(rows)-1)
-	row := rows[p.sel]
+	var row agentRow
+	if len(rows) > 0 {
+		p.sel = clamp(p.sel, 0, len(rows)-1)
+		row = rows[p.sel]
+	} else {
+		p.sel = 0
+	}
 	if k != "x" {
 		p.confirm = ""
 	}
@@ -435,11 +441,13 @@ func (m *Model) agentsKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		p.all, p.sel, m.ovTop = !p.all, 0, 0
 	case "j", "down":
-		p.sel = min(p.sel+1, len(rows)-1)
+		p.sel = clamp(p.sel+1, 0, max(0, len(rows)-1))
 	case "k", "up":
 		p.sel = max(p.sel-1, 0)
 	case "n":
-		p.naming = input{on: true}
+		if !p.all {
+			p.naming = input{on: true}
+		}
 	case "e", "enter":
 		switch {
 		case row.preset != "" && k == "e":

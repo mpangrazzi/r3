@@ -201,7 +201,7 @@ func TestReadTreeFilesCapsAndNonDirectoryCases(t *testing.T) {
 	base[".r3/presets/big.md"] = strings.Repeat("x", 100)
 	r, wt := initTestRepo(t, base, map[string]string{"README.md": "bye\n"})
 
-	files, err := r.ReadTreeFiles(wt.Base, ".r3/presets", 2, 50)
+	files, err := r.ReadTreeFiles(wt.Base, ".r3/presets", 2, 50, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,17 +212,31 @@ func TestReadTreeFilesCapsAndNonDirectoryCases(t *testing.T) {
 		t.Errorf("ReadTreeFiles included oversized big.md")
 	}
 
-	missing, err := r.ReadTreeFiles(wt.Base, ".r3/missing", 64, 64<<10)
+	missing, err := r.ReadTreeFiles(wt.Base, ".r3/missing", 64, 64<<10, nil)
 	if err != nil || len(missing) != 0 {
 		t.Errorf("missing dir = (%v, %v), want empty map and nil err", missing, err)
 	}
 
-	notDir, err := r.ReadTreeFiles(wt.Base, "README.md", 64, 64<<10)
+	notDir, err := r.ReadTreeFiles(wt.Base, "README.md", 64, 64<<10, nil)
 	if err != nil || len(notDir) != 0 {
 		t.Errorf("non-dir = (%v, %v), want empty map and nil err", notDir, err)
 	}
 
-	if _, err := r.ReadTreeFiles("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", ".r3/presets", 64, 64<<10); err == nil {
+	if _, err := r.ReadTreeFiles("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", ".r3/presets", 64, 64<<10, nil); err == nil {
 		t.Errorf("invalid revision returned nil error")
+	}
+}
+
+func TestRepoPresetsIgnoreNonPresetFilesBeforeCap(t *testing.T) {
+	isolateStore(t)
+	base := map[string]string{".r3/presets/security.md": "Check auth.\n"}
+	for i := range 64 {
+		base[fmt.Sprintf(".r3/presets/%02d.txt", i)] = "noise\n"
+	}
+	r, wt := initTestRepo(t, base, map[string]string{"README.md": "hi\n"})
+
+	got, ok := PresetFor(r, wt, "security")
+	if !ok || got.Source != "repo" || got.Text != "Check auth." {
+		t.Fatalf("PresetFor(security) with 64 .txt files = (%+v, %v), want repo preset", got, ok)
 	}
 }

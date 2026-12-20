@@ -49,14 +49,18 @@ func ParseRemotePR(arg string) (owner, name string, number int, ok bool) {
 	if m == nil {
 		m = prShorthand.FindStringSubmatch(arg)
 	}
-	if m == nil || !repo.ValidName(m[1]) || !repo.ValidName(m[2]) {
+	if m == nil {
+		return "", "", 0, false
+	}
+	name = strings.TrimSuffix(m[2], ".git")
+	if !repo.ValidName(m[1]) || !repo.ValidName(name) {
 		return "", "", 0, false
 	}
 	n, err := strconv.Atoi(m[3])
 	if err != nil || n <= 0 {
 		return "", "", 0, false
 	}
-	return m[1], m[2], n, true
+	return m[1], name, n, true
 }
 
 // OpenRepo checks git and locates the clone containing dir.

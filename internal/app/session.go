@@ -51,7 +51,10 @@ func repoPresets(r *repo.Repo, wt repo.Worktree) map[string]string {
 	if rev == "" {
 		return nil
 	}
-	files, err := r.ReadTreeFiles(rev, repoPresetsDir, maxRepoPresets, maxPresetBytes)
+	files, err := r.ReadTreeFiles(rev, repoPresetsDir, maxRepoPresets, maxPresetBytes, func(file string) bool {
+		name, ok := strings.CutSuffix(file, ".md")
+		return ok && presetName.MatchString(name)
+	})
 	if err != nil {
 		return nil
 	}
