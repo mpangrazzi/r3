@@ -28,25 +28,23 @@ Each invariant prevents a specific harm to the reviewer.
 
 ## Coverage record
 
-`sync_commit: e21fb1b`
+`sync_commit: 391d9f9`
 
 Covered files and functions:
 
 - `internal/tui/tui.go`: `Model.Update`, `Model.disarm`, `Model.resetForPR`, `Model.status`, `Model.statusWith`, `Model.overlayStatus`
 - `internal/tui/keys.go`: `Model.twice`, `Model.viewKey`
 - `internal/tui/review.go`: `Model.reviewUpdate`, `Model.approve`, `Model.merge`, `Model.readingKey`, `Model.reviewStatus`
-- `internal/tui/review_view.go`: `Model.reviewView`
-- `internal/tui/inbox.go`: `Model.inboxView`
 - `internal/tui/refresh.go`: `Model.refreshed`
 - `internal/tui/agents.go`: `Model.agentsUpdate`, `Model.agentsKey`, `Model.changed`, `Model.agentsOff`
 - `internal/tui/session_page.go`: `Model.pageUpdate`, `Model.pageKey`, `Model.send`
 - `internal/tui/edit.go`: `Model.editUpdate`, `Model.acceptEdit`, `Model.stopEdits`
-- `internal/tui/delivery.go`: `Model.deliveryUpdate`, `Model.adoptLeftovers`, `Model.deliverKey`, `Model.takeOut`, `Model.deliver`, `Model.push`
+- `internal/tui/delivery.go`: `Model.deliveryUpdate`, `Model.adoptLeftovers`, `Model.deliverKey`, `Model.takeOut`
 - `internal/tui/threads.go`: `Model.threadUpdate`, `Model.threadStatus`
 
 ## Bounds and what is not covered
 
-The checker explores this fixed world with `verifyMaxDepth = 8` and `verifyMaxStates = 20000`. At `sync_commit: e21fb1b`, the search finishes all 8 levels without hitting the state cap (13,698 states and 93,343 transitions in 1.34s, and 10.58s under `-race`, all 5 invariants passing).
+The checker explores this fixed world with `verifyMaxDepth = 8` and `verifyMaxStates = 20000`. At `sync_commit: 391d9f9`, the search finishes all 8 levels without hitting the state cap (13,698 states and 93,343 transitions, all 5 invariants passing).
 
 World model:
 
@@ -62,20 +60,21 @@ Not covered:
 - Multiple concurrent Agent Sessions, multiple Edits, or author-owned PR merge paths (`ViewerDidAuthor: true`).
 - Sequences longer than 8 transitions.
 - Terminal widths where `barLine` truncates long confirmation notes. The checker fixes `m.w = 120` and `m.h = 30`.
+- `Model.deliver` and `Model.push` (`deliveredSugsMsg`, `pushedMsg`), `reviewView()`, `inboxView()`, `actedMsg`, and `X`/`g` arming are covered by unit tests rather than the BFS model.
 - `overlayStatus()` rendering while an overlay is open. `NoSilentArming` checks `m.status()`.
 
 A pass covers only this world and bound, not the entire application.
 
-## Verified baseline at `sync_commit: e21fb1b`
+## Verified baseline at `sync_commit: 391d9f9`
 
-All five invariants pass across all 13,698 states and 93,343 transitions at `e21fb1b`, including under `go test -race`. When first run against `b170f8c`, the checker caught four real bugs fixed in `392b27d`, and `e21fb1b` separated `m.armedNote` from `m.note`, added `m.disarm()`, added `pr` and `head` guards on `deliveredSugsMsg` and `pushedMsg`, and proved two scratch breaks fail on the green baseline.
+All five invariants pass across all 13,698 states and 93,343 transitions at `391d9f9`, including under `go test -race`. When first run against `b170f8c`, the checker caught four real bugs fixed in `392b27d`; `e21fb1b` separated `m.armedNote` from `m.note`, added `m.disarm()`, added `pr` and `head` guards on `deliveredSugsMsg` and `pushedMsg`, and proved two scratch breaks fail on the green baseline; `391d9f9` added `m.disarm()` on `actedMsg` and matched-SHA `pushedMsg` handling.
 
 ## Check a change
 
 1. Inspect whether your diff touches any covered file:
 
 ```sh
-git diff e21fb1b -- internal/tui/tui.go internal/tui/keys.go internal/tui/review.go internal/tui/review_view.go internal/tui/inbox.go internal/tui/refresh.go internal/tui/agents.go internal/tui/session_page.go internal/tui/edit.go internal/tui/delivery.go internal/tui/threads.go
+git diff 391d9f9 -- internal/tui/tui.go internal/tui/keys.go internal/tui/review.go internal/tui/refresh.go internal/tui/agents.go internal/tui/session_page.go internal/tui/edit.go internal/tui/delivery.go internal/tui/threads.go
 ```
 
 2. If the diff is empty, you can skip the check unless you changed a helper those functions call (such as `app.Draft` or `app.SessionReview`).
