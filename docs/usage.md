@@ -53,6 +53,7 @@ r3 1234                                   # open PR #1234 in the current clone
 r3 https://github.com/owner/repo/pull/123 # open any PR without a local clone
 r3 owner/repo#123                         # shorthand for the same PR
 r3 a1b2c3d                                # review a local commit or a commit range, read-only
+r3 serve [number|url|owner/repo#N|commit] # open the local web UI in your browser
 r3 doctor                                 # check git, gh, storage, LLM, and optional insight tools
 ```
 
@@ -71,6 +72,12 @@ Flags can go before or after the argument:
 | `--effort e` | Effort for `claude`, `codex`, or `agy`: `low`, `medium`, `high`, `xhigh`, or `max` |
 | `--colors c` | Colors: `textual-dark`, `tokyo-night`, `catppuccin`, `gruvbox`, or `github-light` |
 | `--no-llm` | Never run an LLM |
+| `--addr host:port` | Loopback listen address for `r3 serve` (default `127.0.0.1:0`) |
+| `--no-open` | Do not launch a browser automatically on `r3 serve` |
+
+### Local web UI (`r3 serve`)
+
+Run `r3 serve` to review PRs in your browser using the same local engine, cache, `Reviewed` marks, and `Draft Comments` as the terminal UI. `r3 serve` binds only to loopback (`127.0.0.1`, `::1`, or `localhost`), guards every request with a per-session random token and loopback `Host`/`Origin` checks, and opens the Inbox or any PR target directly. Press `?` in the web UI for keyboard shortcuts (`j`/`k`, `x`, `n`, `u`, `m`, `s`, `/`, `p`, `Esc`).
 
 ## Run a Preset as an Agent Session
 

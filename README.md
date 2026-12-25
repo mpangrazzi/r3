@@ -32,14 +32,22 @@ Save how you like to review as a personal Preset, or share team Presets checked 
 
 ## Install
 
+On macOS or Linux with Homebrew:
+
+```sh
+brew install mpangrazzi/tap/r3
+```
+
+Or install the [latest release](https://github.com/mpangrazzi/r3/releases/latest) into `~/.local/bin`:
+
 ```sh
 curl -fsSL https://mpangrazzi.github.io/r3/install.sh | bash
 ```
 
-This installs the [latest release](https://github.com/mpangrazzi/r3/releases/latest) into `~/.local/bin` on macOS or Linux. To install a specific release, set `R3_VERSION` to its tag:
+To install a specific release with the script, set `R3_VERSION` to its tag:
 
 ```sh
-curl -fsSL https://mpangrazzi.github.io/r3/install.sh | R3_VERSION=v0.2.0 bash
+curl -fsSL https://mpangrazzi.github.io/r3/install.sh | R3_VERSION=v0.10.0 bash
 ```
 
 For direct downloads, `go install`, and building from source, see [Install r3](docs/install.md).
@@ -61,6 +69,7 @@ r3                                        # inbox: PRs waiting on you or your te
 r3 1234                                   # open PR #1234 in the current clone
 r3 https://github.com/owner/repo/pull/123 # open any PR without a local clone
 r3 owner/repo#123                         # shorthand for the same PR
+r3 serve                                  # local web UI in your browser (shares Reviewed marks and Draft Comments)
 r3 doctor                                 # check git, gh, storage, LLM, and optional insight tools
 ```
 
