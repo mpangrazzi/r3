@@ -3,21 +3,29 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"os/exec"
+	"os/signal"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/github"
 	"github.com/mpangrazzi/r3/internal/tui"
+	"github.com/mpangrazzi/r3/internal/web"
 )
 
 func main() {
@@ -30,16 +38,17 @@ func stdoutIsTTY() bool {
 }
 
 func run(args []string, stdout, stderr io.Writer, color bool) int {
+	if serveArgs, ok := extractServeArgs(args); ok {
+		return runServe(serveArgs, stdout, stderr)
+	}
 	var o tui.Options
 	fs := flag.NewFlagSet("r3", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&o.Provider, "provider", "", "LLM provider: claude, codex, agy, anthropic, openai, deepseek, openrouter, ollama, openai-compat (default $R3_PROVIDER, then claude)")
-	fs.StringVar(&o.Model, "model", "", "LLM model or provider:model (e.g. deepseek:deepseek-chat, openai:gpt-4o, sonnet; default $R3_MODEL)")
-	fs.StringVar(&o.Effort, "effort", "", "claude, codex or agy effort: low, medium, high, xhigh, max (G changes it mid-session)")
+	registerLLMFlags(fs, &o)
 	fs.StringVar(&o.Theme, "colors", "", "color palette: textual-dark, tokyo-night, catppuccin, gruvbox, github-light (T cycles it)")
-	fs.BoolVar(&o.NoLLM, "no-llm", false, "never run LLM; show the deterministic view")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: r3 [flags] [number|url|owner/repo#number|commit]")
+		fmt.Fprintln(stderr, "       r3 serve [flags] [number|url|owner/repo#number|commit]")
 		fmt.Fprintln(stderr, "       r3 doctor")
 		fs.PrintDefaults()
 	}
@@ -50,7 +59,7 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 		return 2
 	}
 	pos := fs.Args()
-	if len(pos) > 1 {
+	if len(pos) > 1 && !stoppedAtTerminator(args, pos) {
 		if err := fs.Parse(pos[1:]); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				return 0
@@ -102,6 +111,193 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 	default:
 	}
 	return 0
+}
+
+func registerLLMFlags(fs *flag.FlagSet, o *tui.Options) {
+	fs.StringVar(&o.Provider, "provider", "", "LLM provider: claude, codex, agy, anthropic, openai, deepseek, openrouter, ollama, openai-compat (default $R3_PROVIDER, then claude)")
+	fs.StringVar(&o.Model, "model", "", "LLM model or provider:model (e.g. deepseek:deepseek-chat, openai:gpt-4o, sonnet; default $R3_MODEL)")
+	fs.StringVar(&o.Effort, "effort", "", "claude, codex or agy effort: low, medium, high, xhigh, max (G changes it mid-session)")
+	fs.BoolVar(&o.NoLLM, "no-llm", false, "never run LLM; show the deterministic view")
+}
+
+var cliValueFlags = map[string]bool{
+	"-provider": true, "--provider": true,
+	"-model": true, "--model": true,
+	"-effort": true, "--effort": true,
+	"-colors": true, "--colors": true,
+	"-addr": true, "--addr": true,
+}
+
+func isServeOnlyFlag(a string) bool {
+	name, _, _ := strings.Cut(a, "=")
+	return name == "-addr" || name == "--addr" || name == "-no-open" || name == "--no-open"
+}
+
+func stoppedAtTerminator(args, pos []string) bool {
+	for i := 0; i < len(args)-len(pos); i++ {
+		a := args[i]
+		if a == "--" {
+			return true
+		}
+		if len(a) > 1 && a[0] == '-' && cliValueFlags[a] && !strings.Contains(a, "=") {
+			i++
+		}
+	}
+	return false
+}
+
+func extractServeArgs(args []string) ([]string, bool) {
+	sawServeFlag := false
+	firstPos := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if len(a) > 1 && a[0] == '-' {
+			if isServeOnlyFlag(a) {
+				sawServeFlag = true
+			}
+			if cliValueFlags[a] && !strings.Contains(a, "=") {
+				i++
+			}
+			continue
+		}
+		if !firstPos {
+			firstPos = true
+			if a == "serve" {
+				out := make([]string, 0, len(args)-1)
+				out = append(out, args[:i]...)
+				out = append(out, args[i+1:]...)
+				return out, true
+			}
+			if a == "doctor" {
+				return nil, false
+			}
+		}
+	}
+	if sawServeFlag {
+		return args, true
+	}
+	return nil, false
+}
+
+func runServe(args []string, stdout, stderr io.Writer) int {
+	var o tui.Options
+	addr := "127.0.0.1:0"
+	noOpen := false
+	fs := flag.NewFlagSet("r3 serve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	registerLLMFlags(fs, &o)
+	fs.StringVar(&o.Theme, "colors", "", "unused in web UI; accepted for flag compatibility")
+	fs.StringVar(&addr, "addr", addr, "loopback listen address (127.0.0.1, localhost, or ::1)")
+	fs.BoolVar(&noOpen, "no-open", false, "do not open the browser automatically")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: r3 serve [flags] [number|url|owner/repo#number|commit]")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	pos := fs.Args()
+	if len(pos) > 1 && !stoppedAtTerminator(args, pos) {
+		if err := fs.Parse(pos[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		pos = append(pos[:1], fs.Args()...)
+	}
+	if len(pos) > 1 {
+		fs.Usage()
+		return 2
+	}
+	if err := web.ValidateLoopbackAddr(addr); err != nil {
+		fmt.Fprintln(stderr, "r3 serve:", err)
+		return 2
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintln(stderr, "r3 serve:", err)
+		return 1
+	}
+	var target string
+	if len(pos) == 1 {
+		target = pos[0]
+	}
+	o = tui.WithSettings(o)
+	srv, err := web.New(dir, target, o)
+	if err != nil {
+		fmt.Fprintln(stderr, "r3 serve:", err)
+		return 1
+	}
+	defer srv.Close()
+	ln, launchURL, err := srv.Listen(addr)
+	if err != nil {
+		fmt.Fprintln(stderr, "r3 serve:", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "r3 serve listening on %s\n", launchURL)
+	if f, ok := stdout.(interface{ Flush() error }); ok {
+		_ = f.Flush()
+	}
+	if !noOpen {
+		openBrowser(launchURL, stderr)
+	}
+	httpSrv := &http.Server{
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	serveErr := make(chan error, 1)
+	go func() {
+		err := httpSrv.Serve(ln)
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		serveErr <- err
+	}()
+	select {
+	case err := <-serveErr:
+		if err != nil {
+			fmt.Fprintln(stderr, "r3 serve:", err)
+			return 1
+		}
+		return 0
+	case <-ctx.Done():
+		srv.Close()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(shutdownCtx)
+		if err := <-serveErr; err != nil {
+			fmt.Fprintln(stderr, "r3 serve:", err)
+			return 1
+		}
+		return 0
+	}
+}
+
+func openBrowser(url string, stderr io.Writer) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", url)
+	case "linux":
+		cmd = exec.Command("xdg-open", url)
+	default:
+		return
+	}
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintln(stderr, "r3 serve: could not open browser:", err)
+		return
+	}
+	go func() { _ = cmd.Wait() }()
 }
 
 func checkUpdate(p *tea.Program, update chan<- string) {

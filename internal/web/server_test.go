@@ -1,0 +1,717 @@
+package web
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/app"
+	"github.com/mpangrazzi/r3/internal/apptest"
+	"github.com/mpangrazzi/r3/internal/store"
+)
+
+func TestValidateLoopbackAddr(t *testing.T) {
+	for _, ok := range []string{"127.0.0.1:0", "127.0.0.1:8080", "localhost:3000", "[::1]:0", "[::1]:9999"} {
+		if err := ValidateLoopbackAddr(ok); err != nil {
+			t.Errorf("ValidateLoopbackAddr(%q) unexpected error: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"0.0.0.0:8080", "example.com:8080", ":8080", "[::]:8080", "192.168.1.5:8080", "127.0.0.1:99999", "notanaddr"} {
+		if err := ValidateLoopbackAddr(bad); err == nil {
+			t.Errorf("ValidateLoopbackAddr(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestHighlightLineEscapesAndShiftsTabs(t *testing.T) {
+	hl := newHighlighter()
+	got := hl.HighlightLine("main.go", analysis.Line{
+		Kind:  '+',
+		New:   1,
+		Text:  "\tfmt.Println(\"<script>alert(1)</script>\")",
+		Words: []analysis.Span{{Start: 14, End: 22}},
+	})
+	if strings.Contains(got, "<script>") {
+		t.Fatalf("raw script tag leaked into highlighted HTML: %s", got)
+	}
+	if !strings.Contains(got, "&lt;script&gt;") {
+		t.Fatalf("expected escaped script tag in %s", got)
+	}
+	if !strings.Contains(got, `<mark class="wd">`) {
+		t.Fatalf("expected intraline word mark in %s", got)
+	}
+	if !strings.Contains(got, `class="tok-`) {
+		t.Fatalf("expected chroma token span class in %s", got)
+	}
+	if !strings.Contains(got, `<mark class="wd"><span class="tok-str">&lt;script&gt;</span></mark>`) {
+		t.Fatalf("expected tab-shifted word mark on script text, got: %s", got)
+	}
+}
+
+func TestHighlightLineCRLF(t *testing.T) {
+	hl := newHighlighter()
+	for _, raw := range []string{"fmt.Println(\"hi\")\r", "x := 1\r\n", "\r", "\treturn x\r"} {
+		got := hl.HighlightLine("main.go", analysis.Line{
+			Kind:  '+',
+			New:   1,
+			Text:  raw,
+			Words: []analysis.Span{{Start: 0, End: len(raw)}},
+		})
+		if strings.ContainsAny(got, "\r\n") {
+			t.Fatalf("HighlightLine(%q) emitted newline/CR in %q", raw, got)
+		}
+	}
+}
+
+type handlerTransport struct {
+	handler http.Handler
+}
+
+func (tr handlerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	if req.Body == nil {
+		req.Body = http.NoBody
+	}
+	if req.Host == "" {
+		req.Host = req.URL.Host
+	}
+	tr.handler.ServeHTTP(rec, req)
+	resp := rec.Result()
+	resp.Request = req
+	return resp, nil
+}
+
+func newTestServer(t *testing.T, srv *Server) (string, *http.Client) {
+	t.Helper()
+	t.Cleanup(srv.Close)
+	srv.SetPort(43210)
+	client := &http.Client{Transport: handlerTransport{handler: srv.Handler()}}
+	return "http://127.0.0.1:43210", client
+}
+
+func TestSecurityGuards(t *testing.T) {
+	srv, err := New(t.TempDir(), "", app.Options{NoLLM: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseURL, client := newTestServer(t, srv)
+	noRedirect := &http.Client{
+		Transport:     client.Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+
+	req, _ := http.NewRequest("GET", baseURL+"/", nil)
+	resp, err := noRedirect.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("GET / without token = %d, want 401", resp.StatusCode)
+	}
+
+	resp, err = client.Get(baseURL + "/api/state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("GET /api/state without token = %d, want 401", resp.StatusCode)
+	}
+
+	resp, err = client.Get(baseURL + "/assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("GET /assets/app.js without token = %d, want 401", resp.StatusCode)
+	}
+
+	resp, err = noRedirect.Get(baseURL + "/?token=" + srv.Token())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/" {
+		t.Fatalf("GET /?token= = %d Location=%q, want 302 /", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	var authCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == srv.cookieName() {
+			authCookie = c
+		}
+	}
+	if authCookie == nil || authCookie.Name != "r3_token_43210" || !authCookie.HttpOnly || authCookie.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("unexpected cookie: %#v", authCookie)
+	}
+
+	req, _ = http.NewRequest("GET", baseURL+"/", nil)
+	req.AddCookie(authCookie)
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "r3 review") {
+		t.Fatalf("GET / with cookie = %d", resp.StatusCode)
+	}
+	if resp.Header.Get("Cache-Control") != "no-store" || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src 'self'") {
+		t.Fatalf("missing security headers: cache=%q csp=%q", resp.Header.Get("Cache-Control"), resp.Header.Get("Content-Security-Policy"))
+	}
+
+	req, _ = http.NewRequest("GET", baseURL+"/api/state", nil)
+	req.Host = "evil.com:12345"
+	req.Header.Set("X-R3-Token", srv.Token())
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("bad Host status = %d, want 403", resp.StatusCode)
+	}
+
+	req, _ = http.NewRequest("GET", baseURL+"/api/state", nil)
+	req.Host = "127.0.0.1:65534"
+	req.Header.Set("X-R3-Token", srv.Token())
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("wrong port Host status = %d, want 403", resp.StatusCode)
+	}
+
+	req, _ = http.NewRequest("POST", baseURL+"/api/inbox/show", strings.NewReader(`{}`))
+	req.Header.Set("X-R3-Token", srv.Token())
+	req.Header.Set("Origin", "https://evil.com")
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin POST status = %d, want 403", resp.StatusCode)
+	}
+
+	req, _ = http.NewRequest("POST", baseURL+"/api/inbox/show", strings.NewReader(`{}`))
+	req.Header.Set("X-R3-Token", srv.Token())
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-site Sec-Fetch-Site status = %d, want 403", resp.StatusCode)
+	}
+
+	req, _ = http.NewRequest("GET", baseURL+"/api/inbox", nil)
+	req.Header.Set("X-R3-Token", srv.Token())
+	req.Header.Set("Sec-Fetch-Site", "same-site")
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("same-site GET /api/inbox status = %d, want 403", resp.StatusCode)
+	}
+	req, _ = http.NewRequest("GET", baseURL+"/api/inbox", nil)
+	req.Header.Set("X-R3-Token", srv.Token())
+	req.Header.Set("Origin", "http://127.0.0.1:9999")
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin GET /api/inbox status = %d, want 403", resp.StatusCode)
+	}
+
+	huge := `{"target":"` + strings.Repeat("a", maxBodyBytes+10) + `"}`
+	req, _ = http.NewRequest("POST", baseURL+"/api/open", strings.NewReader(huge))
+	req.Header.Set("X-R3-Token", srv.Token())
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized POST status = %d, want 413", resp.StatusCode)
+	}
+}
+
+func TestPRLifecyclePersistenceAndThreads(t *testing.T) {
+	baseGo := "package w\n\nfunc Render(x string) string {\n\treturn x\n}\n"
+	headGo := "package w\n\nfunc Render(x string) string {\n\treturn \"<script>\" + x + \"</script>\"\n}\n\nfunc Helper() string {\n\treturn Render(\"ok\")\n}\n"
+	h := apptest.New(t, apptest.PR{
+		Number: 7,
+		Title:  "Render widget HTML",
+		Base:   map[string]string{"w.go": baseGo},
+		Head:   map[string]string{"w.go": headGo},
+	})
+	h.Reply("gh", apptest.Reply{
+		Args:   []string{"api", "graphql", "-f", "owner=" + apptest.Owner, "-f", "repo=" + apptest.Repo, "-F", "number=7"},
+		Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","path":"w.go","diffSide":"RIGHT","isResolved":false,"isOutdated":false,"line":4,"comments":{"nodes":[{"author":{"login":"reviewer"},"body":"Escape this"}]}}]}}}}}`,
+	})
+	h.Reply("gh", apptest.Reply{
+		Args:   []string{"api", "repos/" + apptest.Owner + "/" + apptest.Repo + "/pulls/7/reviews", "-X", "POST"},
+		Stdout: `{"id":42}`,
+	})
+	h.Reply("gh", apptest.Reply{
+		Args:   []string{"api", "repos/" + apptest.Owner + "/" + apptest.Repo + "/pulls/7/reviews/42/events", "-X", "POST"},
+		Stdout: `{}`,
+	})
+	h.Reply("gh", apptest.Reply{
+		Args:   []string{"api", "graphql", "-f", "threadId=T1"},
+		Stdout: `{"data":{"resolveReviewThread":{"thread":{"id":"T1"}}}}`,
+	})
+	h.Reply("gh", apptest.Reply{
+		Args:   []string{"api", "graphql", "-f", "threadId=T1", "-f", "body=Done"},
+		Stdout: `{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"C2"}}}}`,
+	})
+
+	srv, err := New(h.Clone, "7", app.Options{NoLLM: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseURL, client := newTestServer(t, srv)
+
+	doJSON := func(method, path string, in, out any) int {
+		t.Helper()
+		var r io.Reader
+		if in != nil {
+			b, err := json.Marshal(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r = bytes.NewReader(b)
+		}
+		req, err := http.NewRequest(method, baseURL+path, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-R3-Token", srv.Token())
+		if in != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(resp.Body)
+		if out != nil && len(data) > 0 {
+			if err := json.Unmarshal(data, out); err != nil {
+				t.Fatalf("%s %s decode (%d): %v\n%s", method, path, resp.StatusCode, err, string(data))
+			}
+		}
+		return resp.StatusCode
+	}
+
+	var st stateDTO
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if code := doJSON("GET", "/api/state", nil, &st); code != http.StatusOK {
+			t.Fatalf("GET /api/state = %d", code)
+		}
+		if !st.Parsing && len(st.Areas) > 0 && st.ThreadsCount == 1 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if st.Parsing || len(st.Areas) == 0 || st.ThreadsCount != 1 {
+		t.Fatalf("state did not settle: parsing=%v areas=%d threads=%d err=%q", st.Parsing, len(st.Areas), st.ThreadsCount, st.Error)
+	}
+	if st.Goal == "" || st.HeadSHA == "" || st.LLMEnabled {
+		t.Fatalf("unexpected state metadata: goal=%q head=%q llm=%v", st.Goal, st.HeadSHA, st.LLMEnabled)
+	}
+
+	var renderID string
+	for id, c := range st.Changes {
+		if strings.Contains(c.Symbol, "Render") {
+			renderID = id
+			break
+		}
+	}
+	if renderID == "" {
+		t.Fatalf("Render change missing from %#v", st.Changes)
+	}
+	var detail changeDetailDTO
+	if code := doJSON("GET", "/api/change?id="+url.QueryEscape(renderID), nil, &detail); code != http.StatusOK {
+		t.Fatalf("GET /api/change = %d", code)
+	}
+	if len(detail.Lines) == 0 || len(detail.SplitRows) == 0 {
+		t.Fatalf("expected diff lines and split rows")
+	}
+	foundEscaped := false
+	for _, l := range detail.Lines {
+		if strings.Contains(l.HTML, "<script>") {
+			t.Fatalf("unescaped script tag in change HTML: %s", l.HTML)
+		}
+		if strings.Contains(l.HTML, "&lt;script&gt;") {
+			foundEscaped = true
+		}
+	}
+	if !foundEscaped {
+		t.Fatalf("expected escaped script HTML in change lines: %#v", detail.Lines)
+	}
+	if len(detail.Threads) != 1 || detail.Threads[0].ID != "T1" {
+		t.Fatalf("expected thread T1 on Render, got %#v", detail.Threads)
+	}
+
+	if code := doJSON("POST", "/api/pr/reviewed", map[string]any{"change_id": renderID, "reviewed": true}, &st); code != http.StatusOK {
+		t.Fatalf("POST /api/pr/reviewed = %d", code)
+	}
+	revPath, err := app.ReviewedPath(apptest.Owner, apptest.Repo, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rf app.ReviewedFile
+	if err := store.ReadJSON(revPath, &rf); err != nil {
+		t.Fatalf("reading persisted reviewed file: %v", err)
+	}
+	if len(rf.IDs) != 1 || rf.IDs[0] != renderID {
+		t.Fatalf("persisted reviewed IDs = %v, want [%s]", rf.IDs, renderID)
+	}
+
+	var draft app.Draft
+	if code := doJSON("POST", "/api/pr/draft/comment", map[string]any{
+		"index": -1, "path": "w.go", "side": "RIGHT", "line": 4, "body": "Initial note",
+	}, &draft); code != http.StatusOK || len(draft.Comments) != 1 {
+		t.Fatalf("add draft = %d %#v", code, draft)
+	}
+	if code := doJSON("POST", "/api/pr/draft/comment", map[string]any{
+		"index": 0, "path": "w.go", "side": "RIGHT", "start": 4, "line": 4, "body": "Edited note",
+	}, &draft); code != http.StatusOK || draft.Comments[0].Body != "Edited note" || draft.Comments[0].Start != 0 {
+		t.Fatalf("edit draft (start==line normalized) = %d %#v", code, draft)
+	}
+	if code := doJSON("POST", "/api/pr/draft/comment", map[string]any{
+		"index": -1, "path": "w.go", "side": "RIGHT", "start": 5, "line": 4, "body": "Bad range",
+	}, nil); code != http.StatusBadRequest {
+		t.Fatalf("invalid start>line draft = %d, want 400", code)
+	}
+	if code := doJSON("POST", "/api/pr/draft/comment", map[string]any{
+		"index": -1, "path": "w.go", "side": "RIGHT", "line": 4, "body": "Delete me",
+	}, &draft); code != http.StatusOK || len(draft.Comments) != 2 {
+		t.Fatalf("add second draft = %d %#v", code, draft)
+	}
+	if code := doJSON("DELETE", "/api/pr/draft/comment?index=1", nil, &draft); code != http.StatusOK || len(draft.Comments) != 1 {
+		t.Fatalf("delete draft = %d %#v", code, draft)
+	}
+	if code := doJSON("PUT", "/api/pr/draft/summary", map[string]any{"summary": "Looks close"}, &draft); code != http.StatusOK || draft.Summary != "Looks close" {
+		t.Fatalf("save summary = %d %#v", code, draft)
+	}
+	draftPath, _ := app.DraftPath(apptest.Owner, apptest.Repo, 7)
+	persisted, err := app.LoadDraft(draftPath)
+	if err != nil || len(persisted.Comments) != 1 || persisted.Summary != "Looks close" {
+		t.Fatalf("persisted draft mismatch: %#v err=%v", persisted, err)
+	}
+
+	if code := doJSON("POST", "/api/pr/approve", map[string]any{"head_sha": "stale000"}, nil); code != http.StatusConflict {
+		t.Fatalf("stale approve = %d, want 409", code)
+	}
+	if code := doJSON("POST", "/api/pr/review/submit", map[string]any{
+		"head_sha": "stale000", "event": "COMMENT", "summary": "hi",
+	}, nil); code != http.StatusConflict {
+		t.Fatalf("stale submit = %d, want 409", code)
+	}
+
+	if code := doJSON("POST", "/api/pr/threads/reply", map[string]any{"thread_id": "OTHER", "body": "Nope"}, nil); code != http.StatusNotFound {
+		t.Fatalf("unknown thread reply = %d, want 404", code)
+	}
+	if code := doJSON("POST", "/api/pr/threads/resolve", map[string]any{"thread_id": "OTHER", "resolved": true}, nil); code != http.StatusNotFound {
+		t.Fatalf("unknown thread resolve = %d, want 404", code)
+	}
+
+	extDraft := app.Draft{
+		Comments: []app.DraftComment{{Path: "w.go", Side: "RIGHT", Line: 4, Body: "Edited note"}},
+		Summary:  "From TUI",
+	}
+	if err := app.SaveDraft(draftPath, extDraft); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.SaveReviewedFile(revPath, map[string]bool{}, app.Progress{Done: 0, Total: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if code := doJSON("POST", "/api/pr/refresh", map[string]any{}, &st); code != http.StatusOK {
+		t.Fatalf("POST /api/pr/refresh = %d", code)
+	}
+	if st.Progress.Done != 0 {
+		t.Fatalf("expected refresh to reload external reviewed state, got %#v", st.Progress)
+	}
+	if code := doJSON("GET", "/api/pr/draft", nil, &draft); code != http.StatusOK || draft.Summary != "From TUI" {
+		t.Fatalf("expected refresh to reload external draft summary, got %d %#v", code, draft)
+	}
+
+	if code := doJSON("POST", "/api/pr/threads/reply", map[string]any{"thread_id": "T1", "body": "Done"}, nil); code != http.StatusOK {
+		t.Fatalf("reply thread = %d", code)
+	}
+	if code := doJSON("POST", "/api/pr/threads/resolve", map[string]any{"thread_id": "T1", "resolved": true}, nil); code != http.StatusOK {
+		t.Fatalf("resolve thread = %d", code)
+	}
+
+	var submitResp struct {
+		OK    bool     `json:"ok"`
+		State stateDTO `json:"state"`
+	}
+	if code := doJSON("POST", "/api/pr/review/submit", map[string]any{
+		"head_sha": st.HeadSHA, "event": "COMMENT", "summary": "Please escape output",
+	}, &submitResp); code != http.StatusOK || !submitResp.OK || submitResp.State.DraftCount != 0 {
+		t.Fatalf("submit review = %d %#v", code, submitResp)
+	}
+	if _, err := os.Stat(draftPath); !os.IsNotExist(err) {
+		t.Fatalf("expected draft file removed after submit, stat err=%v", err)
+	}
+
+	var sawCreate, sawEvent, sawReply, sawResolve bool
+	for _, call := range h.Calls("gh") {
+		joined := strings.Join(call.Args, " ")
+		if strings.Contains(joined, "pulls/7/reviews -X POST") && strings.Contains(call.Stdin, "Edited note") {
+			sawCreate = true
+		}
+		if strings.Contains(joined, "pulls/7/reviews/42/events -X POST") && strings.Contains(call.Stdin, "Please escape output") {
+			sawEvent = true
+		}
+		if strings.Contains(call.Stdin, "") && strings.Contains(joined, "threadId=T1") && strings.Contains(joined, "addPullRequestReviewThreadReply") {
+			sawReply = true
+		}
+		if strings.Contains(joined, "threadId=T1") && strings.Contains(joined, "resolveReviewThread") {
+			sawResolve = true
+		}
+	}
+	if !sawCreate || !sawEvent || !sawReply || !sawResolve {
+		t.Fatalf("missing fake gh calls: create=%v event=%v reply=%v resolve=%v", sawCreate, sawEvent, sawReply, sawResolve)
+	}
+}
+
+func TestApproveRefusesSelfAuthoredPR(t *testing.T) {
+	h := apptest.New(t, apptest.PR{
+		Number: 9,
+		Mine:   true,
+		Base:   map[string]string{"a.go": "package a\n"},
+		Head:   map[string]string{"a.go": "package a\nfunc A() {}\n"},
+	})
+	srv, err := New(h.Clone, "9", app.Options{NoLLM: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseURL, client := newTestServer(t, srv)
+	req, _ := http.NewRequest("POST", baseURL+"/api/pr/approve", strings.NewReader(`{"head_sha":"`+srv.currentHeadSHA()+`"}`))
+	req.Header.Set("X-R3-Token", srv.Token())
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("self-approve = %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestInboxAndZeroCloneOpen(t *testing.T) {
+	h := apptest.New(t, apptest.PR{
+		Number: 7,
+		Title:  "Tiered inbox PR",
+		Base:   map[string]string{"a.go": "package a\n"},
+		Head:   map[string]string{"a.go": "package a\nfunc A() {}\n"},
+	})
+	now := time.Now().UTC().Format(time.RFC3339)
+	inboxReply := `{"data":{` +
+		`"direct":{"nodes":[{"number":7,"title":"Direct review","author":{"login":"alice","__typename":"User"},"createdAt":"` + now + `","additions":3,"deletions":1,"state":"OPEN","isDraft":false,"reviewDecision":"","latestReviews":{"totalCount":0}}]},` +
+		`"team":{"nodes":[]},` +
+		`"mine":{"nodes":[{"number":8,"title":"My PR","author":{"login":"me","__typename":"User"},"createdAt":"` + now + `","additions":2,"deletions":0,"state":"OPEN","isDraft":false,"reviewDecision":"","latestReviews":{"totalCount":0}}]},` +
+		`"repository":{"pullRequests":{"nodes":[{"number":9,"title":"Other PR","author":{"login":"bob","__typename":"User"},"createdAt":"` + now + `","additions":1,"deletions":1,"state":"OPEN","isDraft":true,"reviewDecision":"","latestReviews":{"totalCount":0}}]}}}}`
+	h.Reply("gh", apptest.Reply{
+		Args:   []string{"api", "graphql", "-f", "direct=repo:" + apptest.Owner + "/" + apptest.Repo + " is:pr is:open user-review-requested:@me"},
+		Stdout: inboxReply,
+	})
+
+	srv, err := New(h.Clone, "", app.Options{NoLLM: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseURL, client := newTestServer(t, srv)
+
+	req, _ := http.NewRequest("GET", baseURL+"/api/inbox", nil)
+	req.Header.Set("X-R3-Token", srv.Token())
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inbox inboxDTO
+	err = json.NewDecoder(resp.Body).Decode(&inbox)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/inbox = %d err=%v", resp.StatusCode, err)
+	}
+	if !inbox.HasRepo || len(inbox.Sections) != 3 {
+		t.Fatalf("expected 3 tiered inbox sections, got %#v", inbox.Sections)
+	}
+	if inbox.Sections[0].Title != "Requested from you" || !inbox.Sections[0].Highlight {
+		t.Fatalf("unexpected first section: %#v", inbox.Sections[0])
+	}
+	if len(inbox.Commits) == 0 {
+		t.Fatalf("expected recent commits from non-bare clone")
+	}
+
+	remoteSrv, err := New(t.TempDir(), "", app.Options{NoLLM: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rBaseURL, rclient := newTestServer(t, remoteSrv)
+	req, _ = http.NewRequest("POST", rBaseURL+"/api/open", strings.NewReader(`{"target":"https://github.com/acme/widgets/pull/7"}`))
+	req.Header.Set("X-R3-Token", remoteSrv.Token())
+	resp, err = rclient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var opened stateDTO
+	err = json.NewDecoder(resp.Body).Decode(&opened)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/open remote URL = %d err=%v", resp.StatusCode, err)
+	}
+	if opened.Screen != "pr" || opened.Repo != "acme/widgets" || opened.PR == nil || opened.PR.Number != 7 {
+		t.Fatalf("unexpected opened state: %#v", opened)
+	}
+}
+
+func TestConcurrentSubmitAndDraftConflict(t *testing.T) {
+	sleepBin, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := apptest.New(t, apptest.PR{
+		Number: 7,
+		Title:  "Concurrent submit PR",
+		Base:   map[string]string{"w.go": "package w\nfunc F() int { return 1 }\n"},
+		Head:   map[string]string{"w.go": "package w\nfunc F() int { return 2 }\n"},
+	})
+	syncDir := t.TempDir()
+	startedFile := filepath.Join(syncDir, "started")
+	gateFile := filepath.Join(syncDir, "gate")
+	wrapDir := filepath.Join(syncDir, "bin")
+	if err := os.MkdirAll(wrapDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origPath := os.Getenv("PATH")
+	origGH, _, _ := strings.Cut(origPath, string(os.PathListSeparator))
+	script := "#!/bin/sh\n" +
+		"case \"$*\" in\n" +
+		"  *pulls/7/reviews/99/events*)\n" +
+		"    printf '{}'\n" +
+		"    exit 0\n" +
+		"    ;;\n" +
+		"  *pulls/7/reviews*)\n" +
+		"    printf '' > '" + startedFile + "'\n" +
+		"    i=0\n" +
+		"    while [ ! -f '" + gateFile + "' ] && [ $i -lt 500 ]; do '" + sleepBin + "' 0.01; i=$((i+1)); done\n" +
+		"    printf '{\"id\":99}'\n" +
+		"    exit 0\n" +
+		"    ;;\n" +
+		"  *reviewThreads*)\n" +
+		"    if [ -f '" + gateFile + "' ]; then\n" +
+		"      printf '{\"data\":{\"repository\":{\"pullRequest\":{\"reviewThreads\":{\"nodes\":[{\"id\":\"T9\",\"path\":\"w.go\",\"diffSide\":\"RIGHT\",\"isResolved\":false,\"isOutdated\":false,\"line\":2,\"comments\":{\"nodes\":[{\"author\":{\"login\":\"me\"},\"body\":\"Inline\"}]}}]}}}}}'\n" +
+		"      exit 0\n" +
+		"    fi\n" +
+		"    ;;\n" +
+		"esac\n" +
+		"exec '" + filepath.Join(origGH, "gh") + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(wrapDir, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", wrapDir+string(os.PathListSeparator)+origPath)
+
+	srv, err := New(h.Clone, "7", app.Options{NoLLM: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseURL, client := newTestServer(t, srv)
+	do := func(method, path string, body string) int {
+		t.Helper()
+		var r io.Reader
+		if body != "" {
+			r = strings.NewReader(body)
+		}
+		req, _ := http.NewRequest(method, baseURL+path, r)
+		req.Header.Set("X-R3-Token", srv.Token())
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := do("POST", "/api/pr/draft/comment", `{"index":-1,"path":"w.go","side":"RIGHT","line":2,"body":"Inline"}`); code != http.StatusOK {
+		t.Fatalf("seed draft = %d", code)
+	}
+	head := srv.currentHeadSHA()
+	var wg sync.WaitGroup
+	var submitCode int
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		submitCode = do("POST", "/api/pr/review/submit", `{"head_sha":"`+head+`","event":"COMMENT","summary":"Ship check"}`)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(startedFile); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(startedFile); err != nil {
+		t.Fatal("submitReview did not reach fake gh")
+	}
+
+	if code := do("POST", "/api/pr/draft/comment", `{"index":-1,"path":"w.go","side":"RIGHT","line":2,"body":"Race"}`); code != http.StatusConflict {
+		t.Fatalf("concurrent add draft = %d, want 409", code)
+	}
+	if code := do("DELETE", "/api/pr/draft/comment?index=0", ""); code != http.StatusConflict {
+		t.Fatalf("concurrent delete draft = %d, want 409", code)
+	}
+	if code := do("PUT", "/api/pr/draft/summary", `{"summary":"Race"}`); code != http.StatusConflict {
+		t.Fatalf("concurrent summary = %d, want 409", code)
+	}
+	if code := do("POST", "/api/pr/review/submit", `{"head_sha":"`+head+`","event":"COMMENT","summary":"Dup"}`); code != http.StatusConflict {
+		t.Fatalf("concurrent submit = %d, want 409", code)
+	}
+
+	if err := os.WriteFile(gateFile, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if submitCode != http.StatusOK {
+		t.Fatalf("first submit = %d, want 200", submitCode)
+	}
+	draftPath, _ := app.DraftPath(apptest.Owner, apptest.Repo, 7)
+	if _, err := os.Stat(draftPath); !os.IsNotExist(err) {
+		t.Fatalf("expected draft cleared after submit, err=%v", err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if srv.snapshotState().ThreadsCount == 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if got := srv.snapshotState().ThreadsCount; got != 1 {
+		t.Fatalf("expected threads refreshed after submit, got %d", got)
+	}
+}

@@ -1,0 +1,1897 @@
+// Package web serves r3's local-first, embedded browser UI over internal/app.
+package web
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mpangrazzi/r3/internal/agent"
+	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/app"
+	"github.com/mpangrazzi/r3/internal/github"
+	"github.com/mpangrazzi/r3/internal/repo"
+	"github.com/mpangrazzi/r3/internal/store"
+)
+
+//go:embed static/*
+var staticFS embed.FS
+
+const (
+	maxBodyBytes = 1 << 20
+	pingInterval = 15 * time.Second
+	cspHeader    = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+)
+
+type screenMode string
+
+const (
+	screenInbox screenMode = "inbox"
+	screenPR    screenMode = "pr"
+)
+
+// Server holds the active repository/PR state, security token, and SSE hub.
+type Server struct {
+	dir     string
+	opts    app.Options
+	token   string
+	hl      *Highlighter
+	static  fs.FS
+	done    chan struct{}
+	closeMu sync.Once
+
+	mu             sync.RWMutex
+	bg             sync.WaitGroup
+	closed         bool
+	port           int
+	version        uint64
+	gen            uint64
+	screen         screenMode
+	repo           *repo.Repo
+	pr             github.PR
+	wt             repo.Worktree
+	review         *analysis.Review
+	parsing        bool
+	overviewStatus string
+	overviewAsk    bool
+	overviewNotice string
+	overviewCancel context.CancelFunc
+	reviewedPath   string
+	reviewed       map[string]bool
+	draftPath      string
+	draft          app.Draft
+	submitting     bool
+	threads        []github.Thread
+	errText        string
+	subs           map[chan uint64]struct{}
+}
+
+// ValidateLoopbackAddr permits only 127.0.0.1, ::1, or localhost with a valid port.
+func ValidateLoopbackAddr(addr string) error {
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid --addr %q: %w", addr, err)
+	}
+	if !isLoopbackHost(host) {
+		return fmt.Errorf("refusing non-loopback --addr host %q (allowed: 127.0.0.1, localhost, ::1)", host)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 0 || port > 65535 {
+		return fmt.Errorf("invalid --addr port %q (expected 0-65535)", portStr)
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+func newToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// New creates a Server rooted at dir. If target is non-empty, it opens that PR
+// or commit immediately; otherwise it opens Inbox mode (or a clean landing state
+// when dir is outside any git clone).
+func New(dir, target string, opts app.Options) (*Server, error) {
+	tok, err := newToken()
+	if err != nil {
+		return nil, err
+	}
+	sub, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{
+		dir:      dir,
+		opts:     opts,
+		token:    tok,
+		hl:       newHighlighter(),
+		static:   sub,
+		done:     make(chan struct{}),
+		screen:   screenInbox,
+		reviewed: map[string]bool{},
+		subs:     map[chan uint64]struct{}{},
+	}
+	if target != "" {
+		if err := s.openTarget(target); err != nil {
+			return nil, err
+		}
+		return s, nil
+	}
+	if r, err := app.OpenRepo(dir); err == nil {
+		s.repo = r
+		go app.Prune(r, 0)
+	}
+	return s, nil
+}
+
+// Token returns the server's random session token.
+func (s *Server) Token() string { return s.token }
+
+// Listen validates addr, binds the TCP socket, records the bound port for DNS
+// rebinding checks, and returns the listener and authenticated launch URL.
+func (s *Server) Listen(addr string) (net.Listener, string, error) {
+	if err := ValidateLoopbackAddr(addr); err != nil {
+		return nil, "", err
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, "", err
+	}
+	tcpAddr := ln.Addr().(*net.TCPAddr)
+	s.mu.Lock()
+	s.port = tcpAddr.Port
+	s.mu.Unlock()
+	host := "127.0.0.1"
+	if ip := tcpAddr.IP; ip != nil && ip.To4() == nil {
+		host = "::1"
+	}
+	launchURL := fmt.Sprintf("http://%s/?token=%s", net.JoinHostPort(host, strconv.Itoa(tcpAddr.Port)), s.token)
+	return ln, launchURL, nil
+}
+
+// SetPort pins the expected loopback port when serving through an externally
+// created listener (such as httptest.NewServer).
+func (s *Server) SetPort(port int) {
+	s.mu.Lock()
+	s.port = port
+	s.mu.Unlock()
+}
+
+// Close cancels in-flight Overview runs, closes active SSE streams, and waits
+// for background tasks to finish.
+func (s *Server) Close() {
+	s.closeMu.Do(func() {
+		close(s.done)
+		s.mu.Lock()
+		s.closed = true
+		if s.overviewCancel != nil {
+			s.overviewCancel()
+			s.overviewCancel = nil
+		}
+		for ch := range s.subs {
+			close(ch)
+			delete(s.subs, ch)
+		}
+		s.mu.Unlock()
+		s.bg.Wait()
+	})
+}
+
+func (s *Server) goBG(fn func()) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.bg.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.bg.Done()
+		fn()
+	}()
+}
+
+func (s *Server) modelSpec() string {
+	return agent.ResolveModel(s.opts.Provider, s.opts.Model)
+}
+
+func (s *Server) bumpLocked() uint64 {
+	s.version++
+	v := s.version
+	for ch := range s.subs {
+		select {
+		case ch <- v:
+		default:
+		}
+	}
+	return v
+}
+
+func (s *Server) openTarget(target string) error {
+	var (
+		r      *repo.Repo
+		pr     github.PR
+		wt     repo.Worktree
+		cached bool
+		err    error
+	)
+	s.mu.RLock()
+	activeRepo := s.repo
+	s.mu.RUnlock()
+
+	r, pr, wt, cached, err = app.OpenPR(s.dir, target)
+	if err != nil && activeRepo != nil {
+		if n, perr := app.ParsePRArg(activeRepo, target); perr == nil {
+			if pr2, wt2, c2, oerr := app.OpenPRNumber(activeRepo, n); oerr == nil {
+				r, pr, wt, cached, err = activeRepo, pr2, wt2, c2, nil
+			} else {
+				err = oerr
+			}
+		} else if !activeRepo.Bare {
+			if pr2, wt2, cerr := app.OpenCommitTarget(activeRepo, target); cerr == nil {
+				r, pr, wt, cached, err = activeRepo, pr2, wt2, true, nil
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	if s.overviewCancel != nil {
+		s.overviewCancel()
+		s.overviewCancel = nil
+	}
+	s.gen++
+	gen := s.gen
+	s.screen = screenPR
+	s.repo = r
+	s.pr = pr
+	s.wt = wt
+	s.review = nil
+	s.parsing = true
+	s.overviewStatus = ""
+	s.overviewAsk = false
+	s.overviewNotice = ""
+	s.reviewed = map[string]bool{}
+	s.reviewedPath = ""
+	s.draft = app.Draft{}
+	s.draftPath = ""
+	s.threads = nil
+	s.errText = ""
+	if !app.IsCommit(pr) {
+		if dp, derr := app.DraftPath(r.Owner, r.Name, pr.Number); derr == nil {
+			s.draftPath = dp
+			if d, lerr := app.LoadDraft(dp); lerr == nil {
+				s.draft = d
+			}
+		}
+	}
+	s.bumpLocked()
+	s.mu.Unlock()
+
+	if !app.IsCommit(pr) {
+		s.goBG(func() { app.Prune(r, pr.Number) })
+		s.goBG(func() { s.fetchThreadsAsync(gen, r.Owner, r.Name, pr.Number) })
+	}
+	if wt.Path == "" {
+		s.goBG(func() { s.checkoutAndLoad(gen, r, pr) })
+		return nil
+	}
+	s.loadReviewFor(gen, r, pr, wt)
+	if cached && !app.IsCommit(pr) {
+		s.goBG(func() { s.refreshAsync(gen, r, pr, wt) })
+	}
+	return nil
+}
+
+func (s *Server) checkoutAndLoad(gen uint64, r *repo.Repo, pr github.PR) {
+	wt, err := app.CheckoutPR(r, pr)
+	s.mu.Lock()
+	if s.gen != gen {
+		s.mu.Unlock()
+		return
+	}
+	if err != nil {
+		s.parsing = false
+		s.errText = err.Error()
+		s.bumpLocked()
+		s.mu.Unlock()
+		return
+	}
+	s.wt = wt
+	s.bumpLocked()
+	s.mu.Unlock()
+	s.loadReviewFor(gen, r, pr, wt)
+}
+
+func (s *Server) loadReviewFor(gen uint64, r *repo.Repo, pr github.PR, wt repo.Worktree) {
+	rev, pass, err := app.LoadReview(r, wt)
+	s.mu.Lock()
+	if s.gen != gen {
+		s.mu.Unlock()
+		if pass != nil {
+			_ = pass()
+		}
+		return
+	}
+	if err != nil {
+		s.parsing = false
+		s.errText = err.Error()
+		s.bumpLocked()
+		s.mu.Unlock()
+		return
+	}
+	s.review = rev
+	s.errText = ""
+	if pass == nil {
+		s.parsing = false
+		s.loadReviewedLocked(r, pr)
+		s.bumpLocked()
+		s.mu.Unlock()
+		s.startOverviewAsync(gen, rev, pr, wt, r.Owner, r.Name, false)
+		return
+	}
+	s.parsing = true
+	s.bumpLocked()
+	s.mu.Unlock()
+
+	s.goBG(func() {
+		full := pass()
+		s.mu.Lock()
+		if s.gen != gen || s.review != rev || full == nil {
+			s.mu.Unlock()
+			return
+		}
+		s.review = full
+		s.parsing = false
+		s.loadReviewedLocked(r, pr)
+		s.bumpLocked()
+		s.mu.Unlock()
+		s.startOverviewAsync(gen, full, pr, wt, r.Owner, r.Name, false)
+	})
+}
+
+func (s *Server) loadReviewedLocked(r *repo.Repo, pr github.PR) {
+	set := map[string]bool{}
+	s.reviewedPath = ""
+	p, err := app.ReviewedPathFor(r.Owner, r.Name, pr)
+	if err != nil {
+		s.reviewed = set
+		return
+	}
+	s.reviewedPath = p
+	var f app.ReviewedFile
+	if store.ReadJSON(p, &f) == nil {
+		for _, id := range f.IDs {
+			set[id] = true
+		}
+	}
+	s.reviewed = set
+	prog := app.OverallProgress(set, s.review)
+	if prog != f.Progress {
+		_ = app.SaveReviewedFile(p, set, prog)
+	}
+}
+
+func (s *Server) reloadDraftLocked() {
+	if !s.submitting && s.draftPath != "" {
+		if d, err := app.LoadDraft(s.draftPath); err == nil {
+			s.draft = d
+		}
+	}
+}
+
+func (s *Server) reloadDiskStateLocked(r *repo.Repo, pr github.PR) {
+	s.reloadDraftLocked()
+	if s.review != nil && !s.parsing {
+		s.loadReviewedLocked(r, pr)
+	}
+}
+
+func (s *Server) fetchThreadsAsync(gen uint64, owner, name string, number int) {
+	ts, err := github.FetchThreads(owner, name, number)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	if s.gen != gen {
+		s.mu.Unlock()
+		return
+	}
+	s.threads = ts
+	s.bumpLocked()
+	s.mu.Unlock()
+}
+
+func (s *Server) refreshAsync(gen uint64, r *repo.Repo, pr github.PR, wt repo.Worktree) {
+	nextPR, nextWT, err := app.RefreshPR(r, pr, wt)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	if s.gen != gen {
+		s.mu.Unlock()
+		return
+	}
+	headMoved := nextWT.Head != s.wt.Head || nextWT.Base != s.wt.Base
+	s.pr = nextPR
+	if !headMoved {
+		s.reloadDiskStateLocked(r, nextPR)
+		s.bumpLocked()
+		s.mu.Unlock()
+		return
+	}
+	s.reloadDraftLocked()
+	if s.overviewCancel != nil {
+		s.overviewCancel()
+		s.overviewCancel = nil
+	}
+	s.gen++
+	nextGen := s.gen
+	s.wt = nextWT
+	s.review = nil
+	s.parsing = true
+	s.overviewStatus = ""
+	s.overviewAsk = false
+	s.overviewNotice = ""
+	s.bumpLocked()
+	s.mu.Unlock()
+
+	s.goBG(func() { s.fetchThreadsAsync(nextGen, r.Owner, r.Name, nextPR.Number) })
+	s.loadReviewFor(nextGen, r, nextPR, nextWT)
+}
+
+func (s *Server) startOverviewAsync(gen uint64, rev *analysis.Review, pr github.PR, wt repo.Worktree, owner, name string, run bool) error {
+	if s.opts.NoLLM {
+		s.mu.Lock()
+		if s.gen == gen {
+			s.overviewStatus = "Overview off (--no-llm)"
+			s.overviewAsk = false
+			s.bumpLocked()
+		}
+		s.mu.Unlock()
+		if run {
+			return errors.New("Overview is disabled (--no-llm)")
+		}
+		return nil
+	}
+	if rev == nil || len(rev.Themes) == 0 {
+		return nil
+	}
+	model := s.modelSpec()
+	effort := s.opts.Effort
+	ctx := context.Background()
+
+	s.mu.Lock()
+	if s.gen != gen || s.review != rev {
+		s.mu.Unlock()
+		return nil
+	}
+	if s.overviewCancel != nil {
+		s.overviewCancel()
+		s.overviewCancel = nil
+	}
+	if run {
+		prov, _ := agent.SplitProviderModel(model)
+		s.overviewStatus = prov + " is writing the Overview: Goal, Code Areas, Change roles..."
+		s.overviewAsk = false
+		s.overviewNotice = ""
+		ctx, s.overviewCancel = context.WithCancel(ctx)
+		s.bumpLocked()
+	}
+	s.mu.Unlock()
+
+	s.goBG(func() {
+		out, err := app.RunOverview(ctx, rev, pr, wt, owner, name, model, effort, run)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.gen != gen || s.review != rev {
+			return
+		}
+		if run && s.overviewCancel != nil {
+			s.overviewCancel()
+			s.overviewCancel = nil
+		}
+		switch {
+		case errors.Is(err, app.ErrNotCached):
+			s.overviewAsk = true
+		case errors.Is(err, agent.ErrNoClaude):
+			s.overviewStatus = "Overview off: claude is not installed"
+			s.overviewAsk = false
+		case errors.Is(err, context.Canceled):
+			s.overviewStatus = ""
+		case err != nil:
+			s.overviewStatus = "Overview failed: " + err.Error()
+			s.overviewAsk = false
+		default:
+			s.review = out.Result.Apply(rev)
+			s.overviewStatus = ""
+			s.overviewAsk = false
+			s.overviewNotice = ""
+			if out.Omitted > 0 {
+				s.overviewNotice = fmt.Sprintf("Overview saw %d of %d Changes; the rest are grouped by directory", out.Total-out.Omitted, out.Total)
+			}
+		}
+		s.bumpLocked()
+	})
+	return nil
+}
+
+// Handler returns the HTTP handler enforcing DNS rebinding, token auth, and CSRF guards.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", s.handleIndex)
+	mux.HandleFunc("GET /assets/", s.handleAsset)
+	mux.HandleFunc("GET /api/state", s.handleGetState)
+	mux.HandleFunc("GET /api/change", s.handleGetChange)
+	mux.HandleFunc("GET /api/inbox", s.handleGetInbox)
+	mux.HandleFunc("POST /api/open", s.handleOpen)
+	mux.HandleFunc("POST /api/inbox/show", s.handleShowInbox)
+	mux.HandleFunc("POST /api/pr/refresh", s.handleRefresh)
+	mux.HandleFunc("POST /api/pr/overview", s.handleOverview)
+	mux.HandleFunc("POST /api/pr/reviewed", s.handleReviewed)
+	mux.HandleFunc("GET /api/pr/draft", s.handleGetDraft)
+	mux.HandleFunc("POST /api/pr/draft/comment", s.handleSaveDraftComment)
+	mux.HandleFunc("DELETE /api/pr/draft/comment", s.handleDeleteDraftComment)
+	mux.HandleFunc("PUT /api/pr/draft/summary", s.handleSaveDraftSummary)
+	mux.HandleFunc("POST /api/pr/review/submit", s.handleSubmitReview)
+	mux.HandleFunc("POST /api/pr/approve", s.handleApprove)
+	mux.HandleFunc("POST /api/pr/threads/reply", s.handleThreadReply)
+	mux.HandleFunc("POST /api/pr/threads/resolve", s.handleThreadResolve)
+	mux.HandleFunc("GET /api/events", s.handleEvents)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.allowedHost(r.Host) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+			if !s.authorizedRequest(r) {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			if !sameOriginRequest(r) {
+				http.Error(w, "forbidden origin", http.StatusForbidden)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) allowedHost(rawHost string) bool {
+	host, portStr, err := net.SplitHostPort(rawHost)
+	if err != nil {
+		return false
+	}
+	if !isLoopbackHost(host) {
+		return false
+	}
+	s.mu.RLock()
+	wantPort := s.port
+	s.mu.RUnlock()
+	if wantPort > 0 {
+		return portStr == strconv.Itoa(wantPort)
+	}
+	p, err := strconv.Atoi(portStr)
+	return err == nil && p > 0 && p <= 65535
+}
+
+func sameOriginRequest(r *http.Request) bool {
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Scheme != "http" && u.Scheme != "https" || !strings.EqualFold(u.Host, r.Host) {
+			return false
+		}
+	}
+	if sfs := r.Header.Get("Sec-Fetch-Site"); sfs != "" && sfs != "same-origin" && sfs != "none" {
+		return false
+	}
+	return true
+}
+
+func (s *Server) validToken(cand string) bool {
+	return len(cand) > 0 && subtle.ConstantTimeCompare([]byte(cand), []byte(s.token)) == 1
+}
+
+func (s *Server) cookieName() string {
+	s.mu.RLock()
+	p := s.port
+	s.mu.RUnlock()
+	if p > 0 {
+		return fmt.Sprintf("r3_token_%d", p)
+	}
+	return "r3_token"
+}
+
+func (s *Server) validCookie(r *http.Request) bool {
+	c, err := r.Cookie(s.cookieName())
+	return err == nil && s.validToken(c.Value)
+}
+
+func (s *Server) authorizedRequest(r *http.Request) bool {
+	if tok := r.Header.Get("X-R3-Token"); tok != "" {
+		return s.validToken(tok)
+	}
+	return s.validCookie(r)
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	if q := r.URL.Query().Get("token"); q != "" {
+		if !s.validToken(q) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{
+			Name:     s.cookieName(),
+			Value:    s.token,
+			Path:     "/",
+			HttpOnly: true,
+			SameSite: http.SameSiteStrictMode,
+		})
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	if !s.validCookie(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	data, err := fs.ReadFile(s.static, "index.html")
+	if err != nil {
+		http.Error(w, "missing index", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", cspHeader)
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(data)
+}
+
+func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
+	if !s.authorizedRequest(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/assets/")
+	var ct string
+	switch name {
+	case "app.css":
+		ct = "text/css; charset=utf-8"
+	case "app.js":
+		ct = "application/javascript; charset=utf-8"
+	case "logo.svg":
+		ct = "image/svg+xml"
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	data, err := fs.ReadFile(s.static, name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", ct)
+	_, _ = w.Write(data)
+}
+
+type progressDTO struct {
+	Done  int `json:"done"`
+	Total int `json:"total"`
+}
+
+type prDTO struct {
+	Number          int    `json:"number"`
+	Title           string `json:"title"`
+	Author          string `json:"author"`
+	Additions       int    `json:"additions"`
+	Deletions       int    `json:"deletions"`
+	Files           int    `json:"files"`
+	BaseRef         string `json:"base_ref"`
+	HeadRef         string `json:"head_ref"`
+	HeadSHA         string `json:"head_sha"`
+	ViewerDidAuthor bool   `json:"viewer_did_author"`
+}
+
+type areaDTO struct {
+	Index         int      `json:"index"`
+	Title         string   `json:"title"`
+	Summary       string   `json:"summary"`
+	Why           string   `json:"why"`
+	Noise         bool     `json:"noise"`
+	Risky         bool     `json:"risky"`
+	RaisedSignals int      `json:"raised_signals"`
+	Done          int      `json:"done"`
+	Total         int      `json:"total"`
+	ChangeIDs     []string `json:"change_ids"`
+}
+
+type changeSummaryDTO struct {
+	ID              string `json:"id"`
+	Symbol          string `json:"symbol"`
+	File            string `json:"file"`
+	Kind            string `json:"kind"`
+	Noise           string `json:"noise"`
+	Risk            string `json:"risk"`
+	Role            string `json:"role"`
+	Reviewed        bool   `json:"reviewed"`
+	Add             int    `json:"add"`
+	Del             int    `json:"del"`
+	RaisedSignals   int    `json:"raised_signals"`
+	ThreadsCount    int    `json:"threads_count"`
+	UnresolvedCount int    `json:"unresolved_count"`
+}
+
+type graphEdgeDTO struct {
+	From     int    `json:"from"`
+	To       int    `json:"to"`
+	Count    int    `json:"count"`
+	Kind     string `json:"kind"`
+	Label    string `json:"label"`
+	Semantic bool   `json:"semantic"`
+}
+
+type stateDTO struct {
+	Version         uint64                      `json:"version"`
+	Screen          screenMode                  `json:"screen"`
+	Repo            string                      `json:"repo"`
+	Bare            bool                        `json:"bare"`
+	PR              *prDTO                      `json:"pr"`
+	HeadSHA         string                      `json:"head_sha"`
+	IsCommit        bool                        `json:"is_commit"`
+	Goal            string                      `json:"goal"`
+	Parsing         bool                        `json:"parsing"`
+	LLMEnabled      bool                        `json:"llm_enabled"`
+	OverviewStatus  string                      `json:"overview_status"`
+	OverviewAsk     bool                        `json:"overview_ask"`
+	OverviewNotice  string                      `json:"overview_notice"`
+	Progress        progressDTO                 `json:"progress"`
+	DraftCount      int                         `json:"draft_count"`
+	Areas           []areaDTO                   `json:"areas"`
+	Changes         map[string]changeSummaryDTO `json:"changes"`
+	Graph           []graphEdgeDTO              `json:"graph"`
+	ThreadsCount    int                         `json:"threads_count"`
+	UnresolvedCount int                         `json:"unresolved_count"`
+	Error           string                      `json:"error"`
+}
+
+func (s *Server) currentHeadSHA() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.wt.Head != "" {
+		return s.wt.Head
+	}
+	return s.pr.HeadSHA
+}
+
+func (s *Server) snapshotState() stateDTO {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	repoLabel := ""
+	bare := false
+	if s.repo != nil {
+		repoLabel = s.repo.Owner + "/" + s.repo.Name
+		bare = s.repo.Bare
+	}
+	st := stateDTO{
+		Version:        s.version,
+		Screen:         s.screen,
+		Repo:           repoLabel,
+		Bare:           bare,
+		LLMEnabled:     !s.opts.NoLLM,
+		OverviewStatus: s.overviewStatus,
+		OverviewAsk:    s.overviewAsk,
+		OverviewNotice: s.overviewNotice,
+		DraftCount:     len(s.draft.Comments),
+		Areas:          []areaDTO{},
+		Changes:        map[string]changeSummaryDTO{},
+		Graph:          []graphEdgeDTO{},
+		Error:          s.errText,
+	}
+	if s.screen != screenPR {
+		return st
+	}
+	headSHA := s.wt.Head
+	if headSHA == "" {
+		headSHA = s.pr.HeadSHA
+	}
+	st.HeadSHA = headSHA
+	st.IsCommit = app.IsCommit(s.pr)
+	st.Parsing = s.parsing
+	st.PR = &prDTO{
+		Number:          s.pr.Number,
+		Title:           s.pr.Title,
+		Author:          s.pr.Author,
+		Additions:       s.pr.Additions,
+		Deletions:       s.pr.Deletions,
+		Files:           s.pr.Files,
+		BaseRef:         s.pr.BaseRef,
+		HeadRef:         s.pr.HeadRef,
+		HeadSHA:         headSHA,
+		ViewerDidAuthor: s.pr.ViewerDidAuthor,
+	}
+	if s.review != nil && s.review.Goal != "" {
+		st.Goal = s.review.Goal
+	} else {
+		st.Goal = app.DefaultGoal(s.pr.Title, s.pr.Body)
+	}
+	st.ThreadsCount = len(s.threads)
+	for _, t := range s.threads {
+		if !t.Resolved {
+			st.UnresolvedCount++
+		}
+	}
+	if s.review == nil {
+		return st
+	}
+	placed := app.PlaceAllThreads(s.review, s.threads)
+	var totalDone, totalAll int
+	for ti, t := range s.review.Themes {
+		ids := make([]string, 0, len(t.ChangeIDs))
+		done, total := 0, 0
+		raised := app.ThemeRaisedSignals(s.review, t)
+		for _, id := range t.ChangeIDs {
+			c := s.review.Changes[id]
+			if c == nil {
+				continue
+			}
+			ids = append(ids, id)
+			add, del := c.Stat()
+			cRaised := 0
+			for _, sig := range c.Signals {
+				if sig.Raised() {
+					cRaised++
+				}
+			}
+			tp := placed[id]
+			tc, uc := threadCounts(tp)
+			revd := !s.parsing && s.reviewed[id]
+			if !t.Noise && c.Noise == "" {
+				total++
+				if revd {
+					done++
+				}
+			}
+			st.Changes[id] = changeSummaryDTO{
+				ID:              c.ID,
+				Symbol:          c.Symbol,
+				File:            c.File,
+				Kind:            c.Kind,
+				Noise:           c.Noise,
+				Risk:            c.Risk,
+				Role:            c.Role,
+				Reviewed:        revd,
+				Add:             add,
+				Del:             del,
+				RaisedSignals:   cRaised,
+				ThreadsCount:    tc,
+				UnresolvedCount: uc,
+			}
+		}
+		if !t.Noise {
+			totalDone += done
+			totalAll += total
+		}
+		st.Areas = append(st.Areas, areaDTO{
+			Index:         ti,
+			Title:         t.Title,
+			Summary:       app.ThemeSummary(s.review, ti),
+			Why:           t.Why,
+			Noise:         t.Noise,
+			Risky:         s.review.Risky(t),
+			RaisedSignals: raised,
+			Done:          done,
+			Total:         total,
+			ChangeIDs:     ids,
+		})
+	}
+	if !s.parsing {
+		st.Progress = progressDTO{Done: totalDone, Total: totalAll}
+	}
+	for _, e := range s.review.ThemeEdges {
+		count := len(e.Symbols)
+		if count == 0 {
+			count = 1
+		}
+		st.Graph = append(st.Graph, graphEdgeDTO{
+			From:     e.From,
+			To:       e.To,
+			Count:    count,
+			Kind:     edgeKind(e),
+			Label:    e.Label,
+			Semantic: e.Semantic,
+		})
+	}
+	return st
+}
+
+func threadCounts(tp app.ThreadPlacement) (total, unresolved int) {
+	for _, ts := range tp.At {
+		for _, t := range ts {
+			total++
+			if !t.Resolved {
+				unresolved++
+			}
+		}
+	}
+	for _, t := range tp.Elsewhere {
+		total++
+		if !t.Resolved {
+			unresolved++
+		}
+	}
+	return total, unresolved
+}
+
+func edgeKind(e analysis.ThemeEdge) string {
+	if e.Semantic {
+		return "semantic"
+	}
+	kind, _, _ := strings.Cut(e.Label, " ")
+	switch kind {
+	case "calls", "references", "tests":
+		return kind
+	default:
+		return "references"
+	}
+}
+
+func (s *Server) handleGetState(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.snapshotState())
+}
+
+type signalDTO struct {
+	Metric    string `json:"metric"`
+	Label     string `json:"label"`
+	Before    int    `json:"before"`
+	After     int    `json:"after"`
+	Threshold int    `json:"threshold"`
+	Over      bool   `json:"over"`
+	Raised    bool   `json:"raised"`
+	Tool      string `json:"tool"`
+	How       string `json:"how"`
+	Source    string `json:"source"`
+}
+
+type lineDTO struct {
+	Index int    `json:"index"`
+	Kind  string `json:"kind"`
+	Old   int    `json:"old"`
+	New   int    `json:"new"`
+	HTML  string `json:"html"`
+}
+
+type splitRowDTO struct {
+	Left  *lineDTO `json:"left"`
+	Right *lineDTO `json:"right"`
+}
+
+type commentDTO struct {
+	Author string `json:"author"`
+	Body   string `json:"body"`
+}
+
+type threadDTO struct {
+	ID        string       `json:"id"`
+	Path      string       `json:"path"`
+	Line      int          `json:"line"`
+	Side      string       `json:"side"`
+	Resolved  bool         `json:"resolved"`
+	Outdated  bool         `json:"outdated"`
+	LineIndex int          `json:"line_index"`
+	Comments  []commentDTO `json:"comments"`
+}
+
+type draftItemDTO struct {
+	Index      int     `json:"index"`
+	Path       string  `json:"path"`
+	Side       string  `json:"side"`
+	Start      int     `json:"start"`
+	Line       int     `json:"line"`
+	LineIndex  int     `json:"line_index"`
+	Body       string  `json:"body"`
+	Suggestion *string `json:"suggestion,omitempty"`
+}
+
+type changeDetailDTO struct {
+	ID        string         `json:"id"`
+	Symbol    string         `json:"symbol"`
+	File      string         `json:"file"`
+	Kind      string         `json:"kind"`
+	Noise     string         `json:"noise"`
+	Risk      string         `json:"risk"`
+	Role      string         `json:"role"`
+	Reviewed  bool           `json:"reviewed"`
+	Add       int            `json:"add"`
+	Del       int            `json:"del"`
+	Signals   []signalDTO    `json:"signals"`
+	Lines     []lineDTO      `json:"lines"`
+	SplitRows []splitRowDTO  `json:"split_rows"`
+	Threads   []threadDTO    `json:"threads"`
+	Drafts    []draftItemDTO `json:"drafts"`
+}
+
+var metricShort = map[string]string{
+	"cyclomatic": "cyc",
+	"cognitive":  "cogn",
+	"length":     "len",
+	"statements": "stmts",
+	"nesting":    "nest",
+	"params":     "args",
+}
+
+func (s *Server) handleGetChange(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	if id == "" {
+		writeErr(w, http.StatusBadRequest, "missing change id")
+		return
+	}
+	s.mu.RLock()
+	rev := s.review
+	parsing := s.parsing
+	reviewed := !parsing && s.reviewed[id]
+	threads := slices.Clone(s.threads)
+	draftComments := slices.Clone(s.draft.Comments)
+	s.mu.RUnlock()
+
+	if rev == nil || rev.Changes[id] == nil {
+		writeErr(w, http.StatusNotFound, "change not found")
+		return
+	}
+	c := rev.Changes[id]
+	add, del := c.Stat()
+	lines := make([]lineDTO, len(c.Lines))
+	for i, l := range c.Lines {
+		lines[i] = lineDTO{
+			Index: i,
+			Kind:  string(l.Kind),
+			Old:   l.Old,
+			New:   l.New,
+			HTML:  s.hl.HighlightLine(c.File, l),
+		}
+	}
+	signals := make([]signalDTO, 0, len(c.Signals))
+	for _, sig := range c.Signals {
+		row, _ := analysis.MetricFor(c.File, sig.Metric)
+		label := metricShort[sig.Metric]
+		if label == "" {
+			label = sig.Metric
+		}
+		signals = append(signals, signalDTO{
+			Metric:    sig.Metric,
+			Label:     label,
+			Before:    sig.Before,
+			After:     sig.After,
+			Threshold: sig.Threshold,
+			Over:      sig.Over(),
+			Raised:    sig.Raised(),
+			Tool:      row.Tool,
+			How:       row.How,
+			Source:    row.Source,
+		})
+	}
+	tp := app.PlaceThreads(rev, threads, c)
+	outThreads := make([]threadDTO, 0, tp.Count())
+	appendThread := func(lineIdx int, t *github.Thread) {
+		cs := make([]commentDTO, len(t.Comments))
+		for i, cm := range t.Comments {
+			cs[i] = commentDTO{Author: cm.Author, Body: cm.Body}
+		}
+		outThreads = append(outThreads, threadDTO{
+			ID:        t.ID,
+			Path:      t.Path,
+			Line:      t.Line,
+			Side:      t.Side,
+			Resolved:  t.Resolved,
+			Outdated:  t.Outdated,
+			LineIndex: lineIdx,
+			Comments:  cs,
+		})
+	}
+	for i := range c.Lines {
+		for _, t := range tp.At[i] {
+			appendThread(i, t)
+		}
+	}
+	for _, t := range tp.Elsewhere {
+		appendThread(-1, t)
+	}
+	drafts := []draftItemDTO{}
+	for k, dc := range draftComments {
+		if dc.Path != c.File {
+			continue
+		}
+		lineIdx := -1
+		for i, l := range c.Lines {
+			if app.NumOn(l, dc.Side) == dc.Line {
+				lineIdx = i
+				break
+			}
+		}
+		if lineIdx >= 0 {
+			drafts = append(drafts, draftItemDTO{
+				Index:      k,
+				Path:       dc.Path,
+				Side:       dc.Side,
+				Start:      dc.Start,
+				Line:       dc.Line,
+				LineIndex:  lineIdx,
+				Body:       dc.Body,
+				Suggestion: dc.Suggestion,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, changeDetailDTO{
+		ID:        c.ID,
+		Symbol:    c.Symbol,
+		File:      c.File,
+		Kind:      c.Kind,
+		Noise:     c.Noise,
+		Risk:      c.Risk,
+		Role:      c.Role,
+		Reviewed:  reviewed,
+		Add:       add,
+		Del:       del,
+		Signals:   signals,
+		Lines:     lines,
+		SplitRows: buildSplitRows(lines),
+		Threads:   outThreads,
+		Drafts:    drafts,
+	})
+}
+
+func buildSplitRows(lines []lineDTO) []splitRowDTO {
+	rows := make([]splitRowDTO, 0, len(lines))
+	for i := 0; i < len(lines); {
+		if lines[i].Kind == " " {
+			l := lines[i]
+			r := lines[i]
+			rows = append(rows, splitRowDTO{Left: &l, Right: &r})
+			i++
+			continue
+		}
+		dStart := i
+		for i < len(lines) && lines[i].Kind == "-" {
+			i++
+		}
+		aStart := i
+		for i < len(lines) && lines[i].Kind == "+" {
+			i++
+		}
+		dCount := aStart - dStart
+		aCount := i - aStart
+		n := max(dCount, aCount)
+		for k := range n {
+			var row splitRowDTO
+			if k < dCount {
+				l := lines[dStart+k]
+				row.Left = &l
+			}
+			if k < aCount {
+				r := lines[aStart+k]
+				row.Right = &r
+			}
+			rows = append(rows, row)
+		}
+		if i == dStart {
+			i++
+		}
+	}
+	return rows
+}
+
+type inboxItemDTO struct {
+	Number    int          `json:"number"`
+	Title     string       `json:"title"`
+	Author    string       `json:"author"`
+	IsBot     bool         `json:"is_bot"`
+	Created   string       `json:"created"`
+	Additions int          `json:"additions"`
+	Deletions int          `json:"deletions"`
+	Status    string       `json:"status"`
+	Progress  *progressDTO `json:"progress,omitempty"`
+}
+
+type inboxSectionDTO struct {
+	Title     string         `json:"title"`
+	Highlight bool           `json:"highlight"`
+	Items     []inboxItemDTO `json:"items"`
+}
+
+type commitDTO struct {
+	SHA      string `json:"sha"`
+	ShortSHA string `json:"short_sha"`
+	Subject  string `json:"subject"`
+	Author   string `json:"author"`
+	Date     string `json:"date"`
+	Merge    bool   `json:"merge"`
+}
+
+type inboxDTO struct {
+	HasRepo  bool              `json:"has_repo"`
+	Bare     bool              `json:"bare"`
+	Repo     string            `json:"repo"`
+	Sections []inboxSectionDTO `json:"sections"`
+	Commits  []commitDTO       `json:"commits"`
+	Error    string            `json:"error,omitempty"`
+}
+
+func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	rp := s.repo
+	s.mu.RUnlock()
+	if rp == nil {
+		writeJSON(w, http.StatusOK, inboxDTO{
+			Sections: []inboxSectionDTO{},
+			Commits:  []commitDTO{},
+		})
+		return
+	}
+	out := inboxDTO{
+		HasRepo:  true,
+		Bare:     rp.Bare,
+		Repo:     rp.Owner + "/" + rp.Name,
+		Sections: []inboxSectionDTO{},
+		Commits:  []commitDTO{},
+	}
+	data := app.FetchInbox(rp)
+	if data.Err != nil {
+		out.Error = data.Err.Error()
+	} else {
+		for _, sec := range app.InboxSections(data.Inbox) {
+			items := make([]inboxItemDTO, 0, len(sec.Items))
+			for _, it := range sec.Items {
+				dto := inboxItemDTO{
+					Number:    it.Number,
+					Title:     it.Title,
+					Author:    it.Author,
+					IsBot:     it.IsBot,
+					Created:   it.Created.Format(time.RFC3339),
+					Additions: it.Additions,
+					Deletions: it.Deletions,
+					Status:    it.StatusLabel(),
+				}
+				if p, ok := data.Progress[it.Number]; ok && p.Total > 0 {
+					dto.Progress = &progressDTO{Done: p.Done, Total: p.Total}
+				}
+				items = append(items, dto)
+			}
+			out.Sections = append(out.Sections, inboxSectionDTO{
+				Title:     sec.Title,
+				Highlight: sec.Highlight,
+				Items:     items,
+			})
+		}
+	}
+	if !rp.Bare {
+		if commits, err := rp.RecentCommits(20); err == nil {
+			for _, c := range commits {
+				out.Commits = append(out.Commits, commitDTO{
+					SHA:      c.SHA,
+					ShortSHA: c.ShortSHA,
+					Subject:  c.Subject,
+					Author:   c.Author,
+					Date:     c.Date.Format(time.RFC3339),
+					Merge:    c.Merge,
+				})
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleOpen(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Target string `json:"target"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	target := strings.TrimSpace(body.Target)
+	if target == "" {
+		writeErr(w, http.StatusBadRequest, "missing PR URL, owner/repo#N, number, or commit")
+		return
+	}
+	if err := s.openTarget(target); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.snapshotState())
+}
+
+func (s *Server) handleShowInbox(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	if s.overviewCancel != nil {
+		s.overviewCancel()
+		s.overviewCancel = nil
+	}
+	s.gen++
+	s.screen = screenInbox
+	s.pr = github.PR{}
+	s.wt = repo.Worktree{}
+	s.review = nil
+	s.parsing = false
+	s.overviewStatus = ""
+	s.overviewAsk = false
+	s.overviewNotice = ""
+	s.reviewed = map[string]bool{}
+	s.reviewedPath = ""
+	s.draft = app.Draft{}
+	s.draftPath = ""
+	s.threads = nil
+	s.errText = ""
+	s.bumpLocked()
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, s.snapshotState())
+}
+
+func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	screen, rp, pr, wt, gen := s.screen, s.repo, s.pr, s.wt, s.gen
+	s.mu.RUnlock()
+	if screen != screenPR || rp == nil || app.IsCommit(pr) {
+		writeJSON(w, http.StatusOK, s.snapshotState())
+		return
+	}
+	nextPR, nextWT, err := app.RefreshPR(rp, pr, wt)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.mu.Lock()
+	if s.gen != gen {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusOK, s.snapshotState())
+		return
+	}
+	headMoved := nextWT.Head != s.wt.Head || nextWT.Base != s.wt.Base
+	s.pr = nextPR
+	if !headMoved {
+		s.reloadDiskStateLocked(rp, nextPR)
+		s.bumpLocked()
+		s.mu.Unlock()
+		s.goBG(func() { s.fetchThreadsAsync(gen, rp.Owner, rp.Name, nextPR.Number) })
+		writeJSON(w, http.StatusOK, s.snapshotState())
+		return
+	}
+	s.reloadDraftLocked()
+	if s.overviewCancel != nil {
+		s.overviewCancel()
+		s.overviewCancel = nil
+	}
+	s.gen++
+	nextGen := s.gen
+	s.wt = nextWT
+	s.review = nil
+	s.parsing = true
+	s.overviewStatus = ""
+	s.overviewAsk = false
+	s.overviewNotice = ""
+	s.bumpLocked()
+	s.mu.Unlock()
+
+	s.goBG(func() { s.fetchThreadsAsync(nextGen, rp.Owner, rp.Name, nextPR.Number) })
+	s.loadReviewFor(nextGen, rp, nextPR, nextWT)
+	writeJSON(w, http.StatusOK, s.snapshotState())
+}
+
+func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	screen, gen, rev, pr, wt, rp, parsing := s.screen, s.gen, s.review, s.pr, s.wt, s.repo, s.parsing
+	s.mu.RUnlock()
+	if s.opts.NoLLM {
+		writeErr(w, http.StatusBadRequest, "Overview is disabled (--no-llm)")
+		return
+	}
+	if screen != screenPR || rp == nil || rev == nil || parsing || len(rev.Themes) == 0 {
+		writeErr(w, http.StatusConflict, "PR analysis is not ready yet")
+		return
+	}
+	if err := s.startOverviewAsync(gen, rev, pr, wt, rp.Owner, rp.Name, true); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, s.snapshotState())
+}
+
+func (s *Server) handleReviewed(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ChangeID string `json:"change_id"`
+		Reviewed bool   `json:"reviewed"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	s.mu.Lock()
+	if s.screen != screenPR || s.review == nil {
+		s.mu.Unlock()
+		writeErr(w, http.StatusBadRequest, "no active PR")
+		return
+	}
+	if s.parsing {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, "waiting for symbol analysis before Reviewed marks apply")
+		return
+	}
+	if s.review.Changes[body.ChangeID] == nil {
+		s.mu.Unlock()
+		writeErr(w, http.StatusNotFound, "change not found")
+		return
+	}
+	if body.Reviewed {
+		s.reviewed[body.ChangeID] = true
+	} else {
+		delete(s.reviewed, body.ChangeID)
+	}
+	prog := app.OverallProgress(s.reviewed, s.review)
+	path := s.reviewedPath
+	var saveErr error
+	if path != "" {
+		saveErr = app.SaveReviewedFile(path, s.reviewed, prog)
+	}
+	s.bumpLocked()
+	s.mu.Unlock()
+	if saveErr != nil {
+		writeErr(w, http.StatusInternalServerError, saveErr.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.snapshotState())
+}
+
+func (s *Server) handleGetDraft(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	d := s.draft
+	if d.Comments == nil {
+		d.Comments = []app.DraftComment{}
+	}
+	s.mu.RUnlock()
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) handleSaveDraftComment(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Index      *int    `json:"index"`
+		Path       string  `json:"path"`
+		Side       string  `json:"side"`
+		Start      int     `json:"start"`
+		Line       int     `json:"line"`
+		Body       string  `json:"body"`
+		Suggestion *string `json:"suggestion,omitempty"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.Path == "" || (body.Side != "LEFT" && body.Side != "RIGHT") || body.Line <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid draft comment target")
+		return
+	}
+	if body.Start == body.Line {
+		body.Start = 0
+	}
+	if body.Start < 0 || (body.Start > 0 && body.Start > body.Line) {
+		writeErr(w, http.StatusBadRequest, "invalid draft comment line range")
+		return
+	}
+	if strings.TrimSpace(body.Body) == "" && body.Suggestion == nil {
+		writeErr(w, http.StatusBadRequest, "comment body cannot be empty")
+		return
+	}
+	if body.Suggestion != nil && body.Side != "RIGHT" {
+		writeErr(w, http.StatusBadRequest, "suggestions only apply to added or context (RIGHT) lines")
+		return
+	}
+	dc := app.DraftComment{
+		Path:       body.Path,
+		Side:       body.Side,
+		Start:      body.Start,
+		Line:       body.Line,
+		Body:       body.Body,
+		Suggestion: body.Suggestion,
+	}
+	s.mu.Lock()
+	if s.submitting {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, "Review submission is in progress")
+		return
+	}
+	if s.screen != screenPR || app.IsCommit(s.pr) {
+		s.mu.Unlock()
+		writeErr(w, http.StatusBadRequest, "Draft Comments apply to pull requests only")
+		return
+	}
+	if body.Index != nil && *body.Index >= 0 {
+		if *body.Index >= len(s.draft.Comments) {
+			s.mu.Unlock()
+			writeErr(w, http.StatusBadRequest, "draft comment index out of range")
+			return
+		}
+		s.draft.Comments[*body.Index] = dc
+	} else {
+		s.draft.Comments = append(s.draft.Comments, dc)
+	}
+	d := s.draft
+	path := s.draftPath
+	var saveErr error
+	if path != "" {
+		saveErr = app.SaveDraft(path, d)
+	}
+	s.bumpLocked()
+	s.mu.Unlock()
+	if saveErr != nil {
+		writeErr(w, http.StatusInternalServerError, saveErr.Error())
+		return
+	}
+	if d.Comments == nil {
+		d.Comments = []app.DraftComment{}
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) handleDeleteDraftComment(w http.ResponseWriter, r *http.Request) {
+	idx, err := strconv.Atoi(r.URL.Query().Get("index"))
+	if err != nil || idx < 0 {
+		writeErr(w, http.StatusBadRequest, "invalid draft comment index")
+		return
+	}
+	s.mu.Lock()
+	if s.submitting {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, "Review submission is in progress")
+		return
+	}
+	if s.screen != screenPR || app.IsCommit(s.pr) {
+		s.mu.Unlock()
+		writeErr(w, http.StatusBadRequest, "Draft Comments apply to pull requests only")
+		return
+	}
+	if idx >= len(s.draft.Comments) {
+		s.mu.Unlock()
+		writeErr(w, http.StatusBadRequest, "draft comment index out of range")
+		return
+	}
+	s.draft.Comments = append(s.draft.Comments[:idx:idx], s.draft.Comments[idx+1:]...)
+	d := s.draft
+	path := s.draftPath
+	var saveErr error
+	if path != "" {
+		saveErr = app.SaveDraft(path, d)
+	}
+	s.bumpLocked()
+	s.mu.Unlock()
+	if saveErr != nil {
+		writeErr(w, http.StatusInternalServerError, saveErr.Error())
+		return
+	}
+	if d.Comments == nil {
+		d.Comments = []app.DraftComment{}
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) handleSaveDraftSummary(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Summary string `json:"summary"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	s.mu.Lock()
+	if s.submitting {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, "Review submission is in progress")
+		return
+	}
+	if s.screen != screenPR || app.IsCommit(s.pr) {
+		s.mu.Unlock()
+		writeErr(w, http.StatusBadRequest, "Draft summary applies to pull requests only")
+		return
+	}
+	s.draft.Summary = body.Summary
+	d := s.draft
+	path := s.draftPath
+	var saveErr error
+	if path != "" {
+		saveErr = app.SaveDraft(path, d)
+	}
+	s.bumpLocked()
+	s.mu.Unlock()
+	if saveErr != nil {
+		writeErr(w, http.StatusInternalServerError, saveErr.Error())
+		return
+	}
+	if d.Comments == nil {
+		d.Comments = []app.DraftComment{}
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) handleSubmitReview(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		HeadSHA string `json:"head_sha"`
+		Event   string `json:"event"`
+		Summary string `json:"summary"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	event := strings.ToUpper(strings.TrimSpace(body.Event))
+	if event != "APPROVE" && event != "REQUEST_CHANGES" && event != "COMMENT" {
+		writeErr(w, http.StatusBadRequest, "event must be APPROVE, REQUEST_CHANGES, or COMMENT")
+		return
+	}
+	summary := strings.TrimSpace(body.Summary)
+	if summary == "" && event != "APPROVE" {
+		writeErr(w, http.StatusBadRequest, "GitHub requires a summary to request changes or comment")
+		return
+	}
+	s.submitReview(w, body.HeadSHA, event, summary, true)
+}
+
+func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		HeadSHA string `json:"head_sha"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	s.submitReview(w, body.HeadSHA, "APPROVE", "", false)
+}
+
+func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary string, useExplicitSummary bool) {
+	s.mu.Lock()
+	if s.submitting {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, "Review submission is in progress")
+		return
+	}
+	screen, gen, rp, pr, wt, d, dPath := s.screen, s.gen, s.repo, s.pr, s.wt, s.draft, s.draftPath
+	if screen != screenPR || rp == nil || app.IsCommit(pr) {
+		s.mu.Unlock()
+		writeErr(w, http.StatusBadRequest, "no active pull request to review")
+		return
+	}
+	if event == "APPROVE" && pr.ViewerDidAuthor {
+		s.mu.Unlock()
+		writeErr(w, http.StatusBadRequest, "GitHub does not let the author approve their own PR")
+		return
+	}
+	curHead := wt.Head
+	if curHead == "" {
+		curHead = pr.HeadSHA
+	}
+	if reqHeadSHA == "" || reqHeadSHA != curHead {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, "PR head changed; refresh before submitting your Review")
+		return
+	}
+	d.Comments = slices.Clone(s.draft.Comments)
+	s.submitting = true
+	s.mu.Unlock()
+
+	reviewBody := d.Summary
+	if useExplicitSummary {
+		reviewBody = summary
+	}
+	var sameGen bool
+	err := func() error {
+		defer func() {
+			s.mu.Lock()
+			s.submitting = false
+			s.mu.Unlock()
+		}()
+		if err := github.SubmitReview(rp.Owner, rp.Name, pr.Number, curHead, event, reviewBody, d.ToReview()); err != nil {
+			return err
+		}
+		if dPath != "" {
+			_ = app.SaveDraft(dPath, app.Draft{})
+		}
+		s.mu.Lock()
+		if s.gen == gen {
+			s.draft = app.Draft{}
+			s.bumpLocked()
+			sameGen = true
+		}
+		s.mu.Unlock()
+		return nil
+	}()
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if sameGen {
+		s.goBG(func() { s.fetchThreadsAsync(gen, rp.Owner, rp.Name, pr.Number) })
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": s.snapshotState()})
+}
+
+func (s *Server) validateThread(w http.ResponseWriter, threadID string) bool {
+	s.mu.RLock()
+	screen, rp, pr, threads := s.screen, s.repo, s.pr, s.threads
+	s.mu.RUnlock()
+	if screen != screenPR || rp == nil || app.IsCommit(pr) {
+		writeErr(w, http.StatusBadRequest, "no active pull request")
+		return false
+	}
+	for _, t := range threads {
+		if t.ID == threadID {
+			return true
+		}
+	}
+	writeErr(w, http.StatusNotFound, "thread not found in active pull request")
+	return false
+}
+
+func (s *Server) handleThreadReply(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ThreadID string `json:"thread_id"`
+		Body     string `json:"body"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.ThreadID == "" || strings.TrimSpace(body.Body) == "" {
+		writeErr(w, http.StatusBadRequest, "thread_id and body are required")
+		return
+	}
+	if !s.validateThread(w, body.ThreadID) {
+		return
+	}
+	if err := github.ReplyToThread(body.ThreadID, body.Body); err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.refreshThreadsSync(w)
+}
+
+func (s *Server) handleThreadResolve(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ThreadID string `json:"thread_id"`
+		Resolved bool   `json:"resolved"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.ThreadID == "" {
+		writeErr(w, http.StatusBadRequest, "thread_id is required")
+		return
+	}
+	if !s.validateThread(w, body.ThreadID) {
+		return
+	}
+	if err := github.SetResolved(body.ThreadID, body.Resolved); err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.refreshThreadsSync(w)
+}
+
+func (s *Server) refreshThreadsSync(w http.ResponseWriter) {
+	s.mu.RLock()
+	screen, gen, rp, pr := s.screen, s.gen, s.repo, s.pr
+	s.mu.RUnlock()
+	if screen == screenPR && rp != nil && !app.IsCommit(pr) {
+		if ts, err := github.FetchThreads(rp.Owner, rp.Name, pr.Number); err == nil {
+			s.mu.Lock()
+			if s.gen == gen {
+				s.threads = ts
+				s.bumpLocked()
+			}
+			s.mu.Unlock()
+		}
+	}
+	writeJSON(w, http.StatusOK, s.snapshotState())
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	ch := make(chan uint64, 8)
+	s.mu.Lock()
+	select {
+	case <-s.done:
+		s.mu.Unlock()
+		return
+	default:
+	}
+	s.subs[ch] = struct{}{}
+	initial := s.version
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		if _, exists := s.subs[ch]; exists {
+			delete(s.subs, ch)
+			close(ch)
+		}
+		s.mu.Unlock()
+	}()
+
+	fmt.Fprintf(w, "event: update\ndata: {\"version\":%d}\n\n", initial)
+	flusher.Flush()
+
+	ticker := time.NewTicker(pingInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-s.done:
+			return
+		case v, open := <-ch:
+			if !open {
+				return
+			}
+			fmt.Fprintf(w, "event: update\ndata: {\"version\":%d}\n\n", v)
+			flusher.Flush()
+		case <-ticker.C:
+			fmt.Fprint(w, ": ping\n\n")
+			flusher.Flush()
+		}
+	}
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(dst); err != nil {
+		if errors.Is(err, io.EOF) {
+			writeErr(w, http.StatusBadRequest, "empty request body")
+			return false
+		}
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return false
+		}
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}

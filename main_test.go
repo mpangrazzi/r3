@@ -125,13 +125,74 @@ func TestRunDoctorCommand(t *testing.T) {
 		}
 	})
 
-	t.Run("help mentions r3 doctor", func(t *testing.T) {
+	t.Run("help mentions r3 doctor and r3 serve", func(t *testing.T) {
 		var out, errBuf bytes.Buffer
 		if code := run([]string{"--help"}, &out, &errBuf, false); code != 0 {
 			t.Fatalf("exit = %d, want 0", code)
 		}
-		if !strings.Contains(errBuf.String(), "usage: r3") || !strings.Contains(errBuf.String(), "r3 doctor") {
+		if !strings.Contains(errBuf.String(), "usage: r3") || !strings.Contains(errBuf.String(), "r3 doctor") || !strings.Contains(errBuf.String(), "r3 serve") {
 			t.Errorf("unexpected usage:\n%s", errBuf.String())
+		}
+	})
+}
+
+func TestRunServeCommand(t *testing.T) {
+	t.Run("help shows serve flags", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"serve", "--help"}, &out, &errBuf, false); code != 0 {
+			t.Fatalf("exit = %d, want 0", code)
+		}
+		if !strings.Contains(errBuf.String(), "usage: r3 serve") || !strings.Contains(errBuf.String(), "-addr") || !strings.Contains(errBuf.String(), "-no-open") {
+			t.Errorf("unexpected serve usage:\n%s", errBuf.String())
+		}
+	})
+
+	t.Run("rejects non-loopback addr", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"serve", "--addr", "0.0.0.0:9999"}, &out, &errBuf, false); code != 2 {
+			t.Fatalf("exit = %d, want 2\nstderr:\n%s", code, errBuf.String())
+		}
+		if !strings.Contains(errBuf.String(), "non-loopback") {
+			t.Errorf("expected non-loopback error, got:\n%s", errBuf.String())
+		}
+	})
+
+	t.Run("flags before serve are accepted", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"--no-open", "--provider", "deepseek", "serve", "--addr", "0.0.0.0:9999"}, &out, &errBuf, false); code != 2 {
+			t.Fatalf("exit = %d, want 2\nstderr:\n%s", code, errBuf.String())
+		}
+		if !strings.Contains(errBuf.String(), "non-loopback") {
+			t.Errorf("expected non-loopback error, got:\n%s", errBuf.String())
+		}
+	})
+
+	t.Run("model value named serve does not trigger serve subcommand", func(t *testing.T) {
+		if _, ok := extractServeArgs([]string{"--model", "serve", "123"}); ok {
+			t.Fatal("extractServeArgs misclassified --model value as serve subcommand")
+		}
+	})
+
+	t.Run("double dash before positional prevents parsing trailing --help as flag", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"serve", "--", "7", "--help"}, &out, &errBuf, false); code != 2 {
+			t.Fatalf("exit = %d, want 2\nstderr:\n%s", code, errBuf.String())
+		}
+	})
+
+	t.Run("serve-only flag routes to serve usage", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"--addr", "serve"}, &out, &errBuf, false); code != 2 {
+			t.Fatalf("exit = %d, want 2\nstderr:\n%s", code, errBuf.String())
+		}
+		if !strings.Contains(errBuf.String(), "r3 serve") {
+			t.Errorf("expected r3 serve error/usage, got:\n%s", errBuf.String())
+		}
+	})
+
+	t.Run("bare dash is treated as positional", func(t *testing.T) {
+		if _, ok := extractServeArgs([]string{"-", "serve"}); ok {
+			t.Fatal("extractServeArgs treated bare - as flag instead of positional")
 		}
 	})
 }
