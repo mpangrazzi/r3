@@ -8,7 +8,6 @@ fi
 
 tag="$1"
 checksums="$2"
-version="${tag#v}"
 
 if [ ! -r "$checksums" ]; then
   echo "error: unreadable checksums file '$checksums'" >&2
@@ -50,7 +49,6 @@ cat <<EOF
 class R3 < Formula
   desc "Review GitHub pull requests by intent in your terminal"
   homepage "https://github.com/mpangrazzi/r3"
-  version "${version}"
   license "MIT"
 
   depends_on "gh"
