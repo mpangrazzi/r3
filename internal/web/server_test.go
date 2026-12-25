@@ -172,6 +172,27 @@ func TestSecurityGuards(t *testing.T) {
 		t.Fatalf("missing security headers: cache=%q csp=%q", resp.Header.Get("Cache-Control"), resp.Header.Get("Content-Security-Policy"))
 	}
 
+	for _, asset := range []struct {
+		path string
+		want string
+	}{
+		{"/assets/vira-foundation.css", "--space-m"},
+		{"/assets/app.css", "--surface-canvas"},
+		{"/assets/app.js", "initColorMode"},
+	} {
+		req, _ = http.NewRequest("GET", baseURL+asset.path, nil)
+		req.AddCookie(authCookie)
+		resp, err = client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assetBody, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(assetBody), asset.want) {
+			t.Fatalf("GET %s = %d (contains %q: %v)", asset.path, resp.StatusCode, asset.want, strings.Contains(string(assetBody), asset.want))
+		}
+	}
+
 	req, _ = http.NewRequest("GET", baseURL+"/api/state", nil)
 	req.Host = "evil.com:12345"
 	req.Header.Set("X-R3-Token", srv.Token())

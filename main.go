@@ -242,9 +242,6 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "r3 serve listening on %s\n", launchURL)
-	if f, ok := stdout.(interface{ Flush() error }); ok {
-		_ = f.Flush()
-	}
 	if !noOpen {
 		openBrowser(launchURL, stderr)
 	}

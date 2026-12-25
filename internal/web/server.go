@@ -425,23 +425,16 @@ func (s *Server) fetchThreadsAsync(gen uint64, owner, name string, number int) {
 	s.mu.Unlock()
 }
 
-func (s *Server) refreshAsync(gen uint64, r *repo.Repo, pr github.PR, wt repo.Worktree) {
-	nextPR, nextWT, err := app.RefreshPR(r, pr, wt)
-	if err != nil {
-		return
-	}
-	s.mu.Lock()
+func (s *Server) applyRefreshLocked(gen uint64, r *repo.Repo, nextPR github.PR, nextWT repo.Worktree) (headMoved bool, nextGen uint64, stale bool) {
 	if s.gen != gen {
-		s.mu.Unlock()
-		return
+		return false, 0, true
 	}
-	headMoved := nextWT.Head != s.wt.Head || nextWT.Base != s.wt.Base
+	headMoved = nextWT.Head != s.wt.Head || nextWT.Base != s.wt.Base
 	s.pr = nextPR
 	if !headMoved {
 		s.reloadDiskStateLocked(r, nextPR)
 		s.bumpLocked()
-		s.mu.Unlock()
-		return
+		return false, gen, false
 	}
 	s.reloadDraftLocked()
 	if s.overviewCancel != nil {
@@ -449,7 +442,7 @@ func (s *Server) refreshAsync(gen uint64, r *repo.Repo, pr github.PR, wt repo.Wo
 		s.overviewCancel = nil
 	}
 	s.gen++
-	nextGen := s.gen
+	nextGen = s.gen
 	s.wt = nextWT
 	s.review = nil
 	s.parsing = true
@@ -457,7 +450,20 @@ func (s *Server) refreshAsync(gen uint64, r *repo.Repo, pr github.PR, wt repo.Wo
 	s.overviewAsk = false
 	s.overviewNotice = ""
 	s.bumpLocked()
+	return true, nextGen, false
+}
+
+func (s *Server) refreshAsync(gen uint64, r *repo.Repo, pr github.PR, wt repo.Worktree) {
+	nextPR, nextWT, err := app.RefreshPR(r, pr, wt)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	headMoved, nextGen, stale := s.applyRefreshLocked(gen, r, nextPR, nextWT)
 	s.mu.Unlock()
+	if stale || !headMoved {
+		return
+	}
 
 	s.goBG(func() { s.fetchThreadsAsync(nextGen, r.Owner, r.Name, nextPR.Number) })
 	s.loadReviewFor(nextGen, r, nextPR, nextWT)
@@ -684,7 +690,7 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/assets/")
 	var ct string
 	switch name {
-	case "app.css":
+	case "app.css", "vira-foundation.css":
 		ct = "text/css; charset=utf-8"
 	case "app.js":
 		ct = "application/javascript; charset=utf-8"
@@ -718,7 +724,6 @@ type prDTO struct {
 	Files           int    `json:"files"`
 	BaseRef         string `json:"base_ref"`
 	HeadRef         string `json:"head_ref"`
-	HeadSHA         string `json:"head_sha"`
 	ViewerDidAuthor bool   `json:"viewer_did_author"`
 }
 
@@ -739,10 +744,8 @@ type changeSummaryDTO struct {
 	ID              string `json:"id"`
 	Symbol          string `json:"symbol"`
 	File            string `json:"file"`
-	Kind            string `json:"kind"`
 	Noise           string `json:"noise"`
 	Risk            string `json:"risk"`
-	Role            string `json:"role"`
 	Reviewed        bool   `json:"reviewed"`
 	Add             int    `json:"add"`
 	Del             int    `json:"del"`
@@ -764,7 +767,6 @@ type stateDTO struct {
 	Version         uint64                      `json:"version"`
 	Screen          screenMode                  `json:"screen"`
 	Repo            string                      `json:"repo"`
-	Bare            bool                        `json:"bare"`
 	PR              *prDTO                      `json:"pr"`
 	HeadSHA         string                      `json:"head_sha"`
 	IsCommit        bool                        `json:"is_commit"`
@@ -784,13 +786,17 @@ type stateDTO struct {
 	Error           string                      `json:"error"`
 }
 
-func (s *Server) currentHeadSHA() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+func (s *Server) headSHALocked() string {
 	if s.wt.Head != "" {
 		return s.wt.Head
 	}
 	return s.pr.HeadSHA
+}
+
+func (s *Server) currentHeadSHA() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.headSHALocked()
 }
 
 func (s *Server) snapshotState() stateDTO {
@@ -798,16 +804,13 @@ func (s *Server) snapshotState() stateDTO {
 	defer s.mu.RUnlock()
 
 	repoLabel := ""
-	bare := false
 	if s.repo != nil {
 		repoLabel = s.repo.Owner + "/" + s.repo.Name
-		bare = s.repo.Bare
 	}
 	st := stateDTO{
 		Version:        s.version,
 		Screen:         s.screen,
 		Repo:           repoLabel,
-		Bare:           bare,
 		LLMEnabled:     !s.opts.NoLLM,
 		OverviewStatus: s.overviewStatus,
 		OverviewAsk:    s.overviewAsk,
@@ -821,10 +824,7 @@ func (s *Server) snapshotState() stateDTO {
 	if s.screen != screenPR {
 		return st
 	}
-	headSHA := s.wt.Head
-	if headSHA == "" {
-		headSHA = s.pr.HeadSHA
-	}
+	headSHA := s.headSHALocked()
 	st.HeadSHA = headSHA
 	st.IsCommit = app.IsCommit(s.pr)
 	st.Parsing = s.parsing
@@ -837,7 +837,6 @@ func (s *Server) snapshotState() stateDTO {
 		Files:           s.pr.Files,
 		BaseRef:         s.pr.BaseRef,
 		HeadRef:         s.pr.HeadRef,
-		HeadSHA:         headSHA,
 		ViewerDidAuthor: s.pr.ViewerDidAuthor,
 	}
 	if s.review != nil && s.review.Goal != "" {
@@ -886,10 +885,8 @@ func (s *Server) snapshotState() stateDTO {
 				ID:              c.ID,
 				Symbol:          c.Symbol,
 				File:            c.File,
-				Kind:            c.Kind,
 				Noise:           c.Noise,
 				Risk:            c.Risk,
-				Role:            c.Role,
 				Reviewed:        revd,
 				Add:             add,
 				Del:             del,
@@ -1003,7 +1000,6 @@ type commentDTO struct {
 
 type threadDTO struct {
 	ID        string       `json:"id"`
-	Path      string       `json:"path"`
 	Line      int          `json:"line"`
 	Side      string       `json:"side"`
 	Resolved  bool         `json:"resolved"`
@@ -1109,7 +1105,6 @@ func (s *Server) handleGetChange(w http.ResponseWriter, r *http.Request) {
 		}
 		outThreads = append(outThreads, threadDTO{
 			ID:        t.ID,
-			Path:      t.Path,
 			Line:      t.Line,
 			Side:      t.Side,
 			Resolved:  t.Resolved,
@@ -1240,7 +1235,6 @@ type commitDTO struct {
 type inboxDTO struct {
 	HasRepo  bool              `json:"has_repo"`
 	Bare     bool              `json:"bare"`
-	Repo     string            `json:"repo"`
 	Sections []inboxSectionDTO `json:"sections"`
 	Commits  []commitDTO       `json:"commits"`
 	Error    string            `json:"error,omitempty"`
@@ -1260,7 +1254,6 @@ func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
 	out := inboxDTO{
 		HasRepo:  true,
 		Bare:     rp.Bare,
-		Repo:     rp.Owner + "/" + rp.Name,
 		Sections: []inboxSectionDTO{},
 		Commits:  []commitDTO{},
 	}
@@ -1369,36 +1362,17 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	if s.gen != gen {
-		s.mu.Unlock()
+	headMoved, nextGen, stale := s.applyRefreshLocked(gen, rp, nextPR, nextWT)
+	s.mu.Unlock()
+	if stale {
 		writeJSON(w, http.StatusOK, s.snapshotState())
 		return
 	}
-	headMoved := nextWT.Head != s.wt.Head || nextWT.Base != s.wt.Base
-	s.pr = nextPR
 	if !headMoved {
-		s.reloadDiskStateLocked(rp, nextPR)
-		s.bumpLocked()
-		s.mu.Unlock()
 		s.goBG(func() { s.fetchThreadsAsync(gen, rp.Owner, rp.Name, nextPR.Number) })
 		writeJSON(w, http.StatusOK, s.snapshotState())
 		return
 	}
-	s.reloadDraftLocked()
-	if s.overviewCancel != nil {
-		s.overviewCancel()
-		s.overviewCancel = nil
-	}
-	s.gen++
-	nextGen := s.gen
-	s.wt = nextWT
-	s.review = nil
-	s.parsing = true
-	s.overviewStatus = ""
-	s.overviewAsk = false
-	s.overviewNotice = ""
-	s.bumpLocked()
-	s.mu.Unlock()
 
 	s.goBG(func() { s.fetchThreadsAsync(nextGen, rp.Owner, rp.Name, nextPR.Number) })
 	s.loadReviewFor(nextGen, rp, nextPR, nextWT)
@@ -1468,14 +1442,18 @@ func (s *Server) handleReviewed(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.snapshotState())
 }
 
-func (s *Server) handleGetDraft(w http.ResponseWriter, r *http.Request) {
-	s.mu.RLock()
-	d := s.draft
+func writeDraftJSON(w http.ResponseWriter, d app.Draft) {
 	if d.Comments == nil {
 		d.Comments = []app.DraftComment{}
 	}
-	s.mu.RUnlock()
 	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) handleGetDraft(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	d := s.draft
+	s.mu.RUnlock()
+	writeDraftJSON(w, d)
 }
 
 func (s *Server) handleSaveDraftComment(w http.ResponseWriter, r *http.Request) {
@@ -1551,10 +1529,7 @@ func (s *Server) handleSaveDraftComment(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, saveErr.Error())
 		return
 	}
-	if d.Comments == nil {
-		d.Comments = []app.DraftComment{}
-	}
-	writeJSON(w, http.StatusOK, d)
+	writeDraftJSON(w, d)
 }
 
 func (s *Server) handleDeleteDraftComment(w http.ResponseWriter, r *http.Request) {
@@ -1592,10 +1567,7 @@ func (s *Server) handleDeleteDraftComment(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusInternalServerError, saveErr.Error())
 		return
 	}
-	if d.Comments == nil {
-		d.Comments = []app.DraftComment{}
-	}
-	writeJSON(w, http.StatusOK, d)
+	writeDraftJSON(w, d)
 }
 
 func (s *Server) handleSaveDraftSummary(w http.ResponseWriter, r *http.Request) {
@@ -1629,10 +1601,7 @@ func (s *Server) handleSaveDraftSummary(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, saveErr.Error())
 		return
 	}
-	if d.Comments == nil {
-		d.Comments = []app.DraftComment{}
-	}
-	writeJSON(w, http.StatusOK, d)
+	writeDraftJSON(w, d)
 }
 
 func (s *Server) handleSubmitReview(w http.ResponseWriter, r *http.Request) {
@@ -1674,7 +1643,7 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 		writeErr(w, http.StatusConflict, "Review submission is in progress")
 		return
 	}
-	screen, gen, rp, pr, wt, d, dPath := s.screen, s.gen, s.repo, s.pr, s.wt, s.draft, s.draftPath
+	screen, gen, rp, pr, d, dPath := s.screen, s.gen, s.repo, s.pr, s.draft, s.draftPath
 	if screen != screenPR || rp == nil || app.IsCommit(pr) {
 		s.mu.Unlock()
 		writeErr(w, http.StatusBadRequest, "no active pull request to review")
@@ -1685,10 +1654,7 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 		writeErr(w, http.StatusBadRequest, "GitHub does not let the author approve their own PR")
 		return
 	}
-	curHead := wt.Head
-	if curHead == "" {
-		curHead = pr.HeadSHA
-	}
+	curHead := s.headSHALocked()
 	if reqHeadSHA == "" || reqHeadSHA != curHead {
 		s.mu.Unlock()
 		writeErr(w, http.StatusConflict, "PR head changed; refresh before submitting your Review")

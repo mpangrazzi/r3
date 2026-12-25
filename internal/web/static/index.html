@@ -5,48 +5,53 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>r3 review</title>
   <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
+  <link rel="stylesheet" href="/assets/vira-foundation.css">
   <link rel="stylesheet" href="/assets/app.css">
   <script defer src="/assets/app.js"></script>
 </head>
 <body>
-  <div id="app" class="app-shell">
-    <header class="topbar" id="topbar">
+  <div class="app-shell">
+    <header class="topbar">
       <div class="topbar-left">
         <button type="button" class="brand-btn" id="btn-brand" title="Back to Inbox">
-          <img src="/assets/logo.svg" alt="" class="brand-logo" width="22" height="22">
+          <img src="/assets/logo.svg" alt="" class="brand-logo" width="20" height="20">
           <span class="brand-name">r3</span>
         </button>
-        <button type="button" class="btn btn-ghost btn-sm" id="btn-inbox">Inbox</button>
-        <div class="topbar-meta" id="topbar-meta">
-          <span class="repo-crumb" id="repo-crumb">Local review</span>
-        </div>
+        <button type="button" class="btn btn-flat btn-sm" id="btn-inbox" hidden>Inbox</button>
+        <div class="topbar-meta" id="topbar-meta"></div>
       </div>
 
       <div class="topbar-center" id="topbar-pr-nav" hidden>
         <div class="segmented" role="tablist" aria-label="Review view">
-          <button type="button" role="tab" id="tab-map" class="seg-btn" aria-selected="true">Map</button>
-          <button type="button" role="tab" id="tab-diff" class="seg-btn" aria-selected="false">Diff</button>
+          <button type="button" role="tab" id="tab-map" class="seg-btn" aria-selected="true" aria-controls="view-map">Map</button>
+          <button type="button" role="tab" id="tab-diff" class="seg-btn" aria-selected="false" aria-controls="view-diff">Diff</button>
         </div>
       </div>
 
       <div class="topbar-right">
-        <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh" hidden title="Refresh PR metadata and head">Refresh</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="btn-overview" hidden>Write Overview</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="btn-review" hidden>
+        <button type="button" class="icon-btn" id="btn-toggle-sidebar" hidden title="Toggle sidebar ([)" aria-label="Toggle sidebar" aria-expanded="true" aria-controls="diff-sidebar">
+          <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+            <rect x="3" y="4" width="14" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+            <line x1="8" y1="4" x2="8" y2="16" stroke="currentColor" stroke-width="1.5"/>
+          </svg>
+        </button>
+        <button type="button" class="btn btn-flat btn-sm" id="btn-refresh" hidden title="Refresh PR metadata and head">Refresh</button>
+        <button type="button" class="btn btn-flat btn-sm" id="btn-overview" hidden>Write Overview</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-review" hidden aria-expanded="false" aria-controls="review-drawer">
           Pending Review <span class="badge-count" id="draft-badge">0</span>
         </button>
         <button type="button" class="btn btn-primary btn-sm" id="btn-approve" hidden>Approve</button>
         <button type="button" class="icon-btn" id="btn-theme" title="Toggle light or dark colors" aria-label="Toggle light or dark colors">
-          <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
-            <path class="icon-sun" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M10 3v1.5M10 15.5V17M3 10h1.5M15.5 10H17M5.05 5.05l1.06 1.06M13.89 13.89l1.06 1.06M14.95 5.05l-1.06 1.06M6.11 13.89l-1.06 1.06M13 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/>
-            <path class="icon-moon" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M15.5 12.2A5.8 5.8 0 0 1 7.8 4.5a5.8 5.8 0 1 0 7.7 7.7z"/>
+          <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+            <path class="icon-sun" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M10 3v1.5M10 15.5V17M3 10h1.5M15.5 10H17M5.05 5.05l1.06 1.06M13.89 13.89l1.06 1.06M14.95 5.05l-1.06 1.06M6.11 13.89l-1.06 1.06M13 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/>
+            <path class="icon-moon" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M15.5 12.2A5.8 5.8 0 0 1 7.8 4.5a5.8 5.8 0 1 0 7.7 7.7z"/>
           </svg>
         </button>
-        <button type="button" class="icon-btn" id="btn-help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-expanded="false">?</button>
+        <button type="button" class="icon-btn" id="btn-help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-expanded="false" aria-controls="shortcuts-popover">?</button>
       </div>
     </header>
 
-    <section class="goal-bar" id="goal-bar" hidden>
+    <section class="goal-bar" id="goal-bar" hidden aria-label="Pull request Goal">
       <div class="goal-inner">
         <span class="goal-label">Goal</span>
         <p class="goal-text" id="goal-text"></p>
@@ -54,41 +59,61 @@
       </div>
     </section>
 
-    <div class="notice-bar" id="notice-bar" hidden role="status"></div>
+    <div class="notice-bar" id="notice-bar" hidden role="status">
+      <span class="notice-text" id="notice-text"></span>
+      <button type="button" class="btn btn-flat btn-xs" id="btn-dismiss-notice" aria-label="Dismiss notice">Dismiss</button>
+    </div>
 
-    <main class="main" id="main">
-      <section class="view-inbox" id="view-inbox" hidden></section>
-      <section class="view-map" id="view-map" hidden></section>
-      <section class="view-diff" id="view-diff" hidden>
-        <aside class="sidebar" id="sidebar" aria-label="Code Areas and Changes">
+    <main class="main">
+      <section class="view-boot" id="view-boot" aria-label="Loading">
+        <div class="boot-inner">
+          <div class="skeleton skeleton-title"></div>
+          <div class="skeleton skeleton-line"></div>
+          <div class="skeleton skeleton-row"></div>
+          <div class="skeleton skeleton-row"></div>
+          <div class="skeleton skeleton-row"></div>
+        </div>
+      </section>
+
+      <section class="view-inbox" id="view-inbox" hidden aria-label="Inbox"></section>
+      <section class="view-map" id="view-map" role="tabpanel" aria-labelledby="tab-map" hidden></section>
+      <section class="view-diff" id="view-diff" role="tabpanel" aria-labelledby="tab-diff" hidden>
+        <aside class="sidebar" id="diff-sidebar" aria-label="Code Areas and Changes">
           <div class="sidebar-controls">
             <input type="search" id="diff-filter" class="input input-sm" placeholder="Filter Changes (/)" aria-label="Filter Changes">
-            <label class="toggle-label">
-              <input type="checkbox" id="toggle-unreviewed">
-              <span>Unreviewed only</span>
-            </label>
-            <div class="sidebar-progress" id="sidebar-progress"></div>
+            <div class="sidebar-meta-row">
+              <label class="toggle-label">
+                <input type="checkbox" id="toggle-unreviewed">
+                <span>Unreviewed only</span>
+              </label>
+              <div class="sidebar-progress" id="sidebar-progress"></div>
+            </div>
           </div>
           <div class="sidebar-tree" id="sidebar-tree"></div>
         </aside>
-        <div class="split-handle" id="split-handle" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"></div>
+        <div class="split-handle" id="split-handle" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin="240" aria-valuemax="520" aria-valuenow="310"></div>
         <div class="code-pane" id="code-pane"></div>
       </section>
     </main>
 
-    <aside class="drawer" id="review-drawer" hidden aria-label="Pending Review">
+    <div class="scrim" id="overlay-scrim" hidden></div>
+
+    <aside class="drawer" id="review-drawer" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-title">
       <div class="drawer-header">
         <div>
-          <h2 class="drawer-title">Pending Review</h2>
+          <h2 class="drawer-title" id="drawer-title">Pending Review</h2>
           <p class="drawer-sub" id="drawer-sub"></p>
         </div>
-        <button type="button" class="btn btn-ghost btn-sm" id="btn-close-drawer">Close</button>
+        <button type="button" class="btn btn-flat btn-sm" id="btn-close-drawer">Close</button>
       </div>
       <div class="drawer-body" id="drawer-body"></div>
       <div class="drawer-footer">
         <div class="drawer-error" id="drawer-error" hidden role="alert"></div>
         <div class="drawer-success" id="drawer-success" hidden role="status"></div>
-        <label class="field-label" for="review-summary">Review summary</label>
+        <div class="field-head">
+          <label class="field-label" for="review-summary">Review summary</label>
+          <span class="field-hint" id="summary-hint"></span>
+        </div>
         <textarea id="review-summary" class="textarea" rows="3" placeholder="Summarize your Review before submitting..."></textarea>
         <fieldset class="verdict-group">
           <legend class="field-label">Verdict</legend>
@@ -106,23 +131,26 @@
           </label>
         </fieldset>
         <div class="drawer-actions">
+          <span class="shortcut-hint">Cmd/Ctrl+Enter to submit</span>
           <button type="button" class="btn btn-primary" id="btn-submit-review">Submit Review</button>
         </div>
       </div>
     </aside>
 
-    <div class="popover" id="shortcuts-popover" hidden role="dialog" aria-label="Keyboard shortcuts">
+    <div class="popover" id="shortcuts-popover" hidden role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
       <div class="popover-head">
-        <span>Keyboard shortcuts</span>
-        <button type="button" class="btn btn-ghost btn-sm" id="btn-close-help">Close</button>
+        <span id="shortcuts-title">Keyboard shortcuts</span>
+        <button type="button" class="btn btn-flat btn-sm" id="btn-close-help">Close</button>
       </div>
       <dl class="shortcut-grid">
-        <dt><kbd>j</kbd> / <kbd>k</kbd></dt><dd>Next or previous Change</dd>
+        <dt><kbd>j</kbd> / <kbd>k</kbd></dt><dd>Next or previous item</dd>
+        <dt><kbd>Enter</kbd></dt><dd>Open selected Inbox item</dd>
         <dt><kbd>x</kbd></dt><dd>Toggle Reviewed</dd>
         <dt><kbd>n</kbd></dt><dd>Next unreviewed Change</dd>
         <dt><kbd>u</kbd></dt><dd>Toggle unreviewed filter</dd>
         <dt><kbd>m</kbd></dt><dd>Toggle Map and Diff</dd>
         <dt><kbd>s</kbd></dt><dd>Toggle Split and Unified diff</dd>
+        <dt><kbd>[</kbd></dt><dd>Toggle Diff sidebar</dd>
         <dt><kbd>/</kbd></dt><dd>Focus filter input</dd>
         <dt><kbd>p</kbd></dt><dd>Toggle Pending Review</dd>
         <dt><kbd>?</kbd></dt><dd>Toggle this help</dd>
@@ -130,7 +158,10 @@
       </dl>
     </div>
 
-    <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
+    <div class="toast" id="toast" hidden role="status" aria-live="polite">
+      <span class="toast-msg" id="toast-msg"></span>
+      <button type="button" class="toast-dismiss" id="toast-dismiss" hidden aria-label="Dismiss message">&times;</button>
+    </div>
   </div>
 </body>
 </html>

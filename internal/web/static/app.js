@@ -3,28 +3,43 @@
 
   const ui = {
     state: null,
+    bootError: '',
     prTab: 'map',
     diffMode: localStorage.getItem('r3_diff_mode') === 'split' ? 'split' : 'unified',
+    sidebarCollapsed: localStorage.getItem('r3_sidebar_collapsed') === '1' || window.innerWidth <= 900,
     inboxTab: 'prs',
     inboxFilter: '',
     inboxData: null,
     inboxLoading: false,
+    inboxSelectedIdx: -1,
+    openTargetValue: '',
+    openingTarget: '',
     diffFilter: '',
     unreviewedOnly: false,
     openAreas: new Set([0]),
     activeChangeId: null,
     changeCache: null,
+    changeLoading: false,
+    changeError: '',
     draft: { comments: [], summary: '' },
     inlineDraft: null,
     inlineReply: null,
+    inlineReplyBody: '',
     drawerOpen: false,
     drawerEditIdx: -1,
+    drawerEditBody: '',
+    drawerEditSuggestion: null,
+    drawerEditUseSuggestion: false,
+    summarySaveTimer: null,
     deletingDraft: false,
     approveArmed: false,
     approveTimer: null,
     toastTimer: null,
     helpOpen: false,
+    lastFocusBeforeOverlay: null,
     openError: '',
+    noticeDismissedKey: '',
+    sseDisconnected: false,
     pendingScrollLine: null,
     sse: null,
     refreshingState: false,
@@ -58,34 +73,59 @@
     return node;
   }
 
-  function initTheme() {
+  function initColorMode() {
     const saved = localStorage.getItem('r3_theme');
     const prefersLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
-    const theme = saved === 'light' || saved === 'dark' ? saved : (prefersLight ? 'light' : 'dark');
-    document.documentElement.dataset.theme = theme;
+    const mode = saved === 'light' || saved === 'dark' ? saved : (prefersLight ? 'light' : 'dark');
+    document.documentElement.dataset.mode = mode;
   }
 
-  function toggleTheme() {
-    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-    document.documentElement.dataset.theme = next;
+  function toggleColorMode() {
+    const next = document.documentElement.dataset.mode === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.mode = next;
     localStorage.setItem('r3_theme', next);
   }
 
-  function initSidebarWidth() {
+  function setSidebarWidth(w) {
+    const clamped = Math.min(520, Math.max(240, Math.round(w)));
+    document.documentElement.style.setProperty('--sidebar-w', clamped + 'px');
+    localStorage.setItem('r3_sidebar_w', String(clamped));
+    if (els.splitHandle) els.splitHandle.setAttribute('aria-valuenow', String(clamped));
+  }
+
+  function initSidebar() {
     const saved = Number(localStorage.getItem('r3_sidebar_w'));
     if (Number.isFinite(saved) && saved >= 240 && saved <= 520) {
-      document.documentElement.style.setProperty('--sidebar-w', saved + 'px');
+      setSidebarWidth(saved);
+    }
+    applySidebarCollapsed();
+  }
+
+  function applySidebarCollapsed() {
+    document.body.dataset.sidebarCollapsed = ui.sidebarCollapsed ? 'true' : 'false';
+    if (els.btnToggleSidebar) {
+      els.btnToggleSidebar.setAttribute('aria-expanded', String(!ui.sidebarCollapsed));
     }
   }
 
+  function toggleSidebar() {
+    ui.sidebarCollapsed = !ui.sidebarCollapsed;
+    localStorage.setItem('r3_sidebar_collapsed', ui.sidebarCollapsed ? '1' : '0');
+    applySidebarCollapsed();
+  }
+
   function showToast(msg, kind) {
-    els.toast.textContent = msg;
-    els.toast.className = 'toast' + (kind === 'error' ? ' is-error' : kind === 'ok' ? ' is-ok' : '');
+    els.toastMsg.textContent = msg;
+    const isErr = kind === 'error';
+    els.toast.className = 'toast' + (isErr ? ' is-error' : kind === 'ok' ? ' is-ok' : '');
+    els.toast.setAttribute('role', isErr ? 'alert' : 'status');
+    els.toast.setAttribute('aria-live', isErr ? 'assertive' : 'polite');
+    els.toastDismiss.hidden = !isErr;
     els.toast.hidden = false;
     clearTimeout(ui.toastTimer);
     ui.toastTimer = setTimeout(() => {
       els.toast.hidden = true;
-    }, 3400);
+    }, isErr ? 5600 : 3200);
   }
 
   async function api(path, options) {
@@ -137,26 +177,20 @@
     return true;
   }
 
-  function progressWidget(done, total, showText) {
+  function renderProgress(done, total) {
+    const fill = el('span', { class: 'progress-fill' });
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    fill.style.width = pct + '%';
     return el('span', { class: 'progress-wrap' },
-      el('span', { class: 'progress-track' },
-        el('span', { class: 'progress-fill' })
-      ),
-      showText ? el('span', { text: `${done}/${total}` }) : null
+      el('span', { class: 'progress-track' }, fill),
+      el('span', { text: `${done}/${total}` })
     );
   }
 
-  function setProgressWidth(node, done, total) {
-    const fill = node.querySelector('.progress-fill');
-    if (fill) {
-      const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
-      fill.style.width = pct + '%';
-    }
-    return node;
-  }
-
-  function renderProgress(done, total) {
-    return setProgressWidth(progressWidget(done, total, true), done, total);
+  function splitPath(path) {
+    const idx = path.lastIndexOf('/');
+    if (idx < 0) return { dir: '', base: path };
+    return { dir: path.slice(0, idx + 1), base: path.slice(idx + 1) };
   }
 
   const richMarkRe = /<good>(.*?)<\/good>|<warn>(.*?)<\/warn>|<risk>(.*?)<\/risk>|\*\*(\S(?:[^*]*?\S)?)\*\*/g;
@@ -215,11 +249,19 @@
       disarmApprove();
       ui.inlineDraft = null;
       ui.inlineReply = null;
+      ui.inlineReplyBody = '';
       ui.drawerEditIdx = -1;
       ui.changeCache = null;
+      ui.changeError = '';
+      ui.noticeDismissedKey = '';
     }
     ui.state = st;
+    ui.bootError = '';
     return changed;
+  }
+
+  function isInlineEditing() {
+    return Boolean(ui.inlineDraft || ui.inlineReply);
   }
 
   async function refreshState() {
@@ -242,19 +284,24 @@
           ui.changeCache = null;
         }
         await loadDraft();
-        render();
-        if (ui.prTab === 'diff' && ui.activeChangeId && !ui.inlineDraft && !ui.inlineReply) {
+        render({ preserveCodePane: !prChanged && isInlineEditing(), preserveDrawerEdit: !prChanged && ui.drawerEditIdx >= 0 });
+        if (ui.prTab === 'diff' && ui.activeChangeId && !isInlineEditing()) {
           await loadChange(ui.activeChangeId, !prChanged);
         }
       } else {
-        ui.drawerOpen = false;
+        setDrawerOpen(false);
         render();
         if (!ui.inboxData && !ui.inboxLoading) {
           await fetchInbox();
         }
       }
     } catch (err) {
-      showToast(err.message, 'error');
+      if (!ui.state) {
+        ui.bootError = err.message;
+        renderBootError();
+      } else {
+        showToast(err.message, 'error');
+      }
     } finally {
       ui.refreshingState = false;
       if (ui.queuedRefresh) {
@@ -262,6 +309,18 @@
         refreshState();
       }
     }
+  }
+
+  function renderBootError() {
+    els.viewBoot.hidden = false;
+    els.viewBoot.textContent = '';
+    els.viewBoot.appendChild(el('div', { class: 'boot-inner' },
+      el('div', { class: 'empty-state' },
+        el('h2', { class: 'empty-title', text: 'Could not connect to r3 serve' }),
+        el('p', { class: 'empty-body', text: ui.bootError || 'Local review server did not respond.' }),
+        el('button', { type: 'button', class: 'btn btn-primary btn-sm', onclick: () => refreshState() }, 'Retry')
+      )
+    ));
   }
 
   async function loadDraft() {
@@ -285,6 +344,7 @@
     renderInbox();
     try {
       ui.inboxData = await api('/api/inbox');
+      ui.inboxSelectedIdx = -1;
     } catch (err) {
       ui.inboxData = { has_repo: false, bare: false, repo: '', sections: [], commits: [], error: err.message };
     } finally {
@@ -296,15 +356,25 @@
   async function loadChange(id, preserveScroll) {
     if (!id) {
       ui.changeCache = null;
+      ui.changeLoading = false;
+      ui.changeError = '';
       renderCodePane();
       return;
     }
     const prevScroll = preserveScroll && els.codePane.querySelector('.diff-scroll');
     const scrollTop = prevScroll ? prevScroll.scrollTop : 0;
+    const switching = !ui.changeCache || ui.changeCache.id !== id;
+    ui.changeError = '';
+    if (switching) {
+      ui.changeLoading = true;
+      renderCodePane();
+    }
     try {
       const detail = await api('/api/change?id=' + encodeURIComponent(id));
       if (ui.activeChangeId !== id) return;
       ui.changeCache = detail;
+      ui.changeLoading = false;
+      ui.changeError = '';
       renderCodePane();
       if (ui.pendingScrollLine !== null) {
         const target = els.codePane.querySelector(`[data-line-index="${ui.pendingScrollLine}"]`);
@@ -315,6 +385,10 @@
         if (sc) sc.scrollTop = scrollTop;
       }
     } catch (err) {
+      if (ui.activeChangeId !== id) return;
+      ui.changeLoading = false;
+      ui.changeError = err.message;
+      renderCodePane();
       showToast(err.message, 'error');
     }
   }
@@ -323,7 +397,25 @@
     if (ui.sse) ui.sse.close();
     const es = new EventSource('/api/events');
     ui.sse = es;
+    es.onopen = () => {
+      if (ui.sseDisconnected) {
+        ui.sseDisconnected = false;
+        if (ui.state) renderNotice(ui.state);
+      }
+    };
+    es.onerror = () => {
+      if (es.readyState === EventSource.CLOSED || es.readyState === EventSource.CONNECTING) {
+        if (!ui.sseDisconnected) {
+          ui.sseDisconnected = true;
+          if (ui.state) renderNotice(ui.state);
+        }
+      }
+    };
     es.addEventListener('update', (ev) => {
+      if (ui.sseDisconnected) {
+        ui.sseDisconnected = false;
+        if (ui.state) renderNotice(ui.state);
+      }
       try {
         const payload = JSON.parse(ev.data);
         if (!ui.state || payload.version > ui.state.version) {
@@ -373,15 +465,77 @@
     return -1;
   }
 
-  function render() {
+  function syncDocumentTitle(st) {
+    if (st && st.screen === 'pr' && st.pr) {
+      const label = st.is_commit ? st.pr.head_ref : `#${st.pr.number}`;
+      document.title = `${label} ${st.pr.title} · r3`;
+    } else if (st && st.repo) {
+      document.title = `${st.repo} Inbox · r3`;
+    } else {
+      document.title = 'r3 review';
+    }
+  }
+
+  function syncScrim() {
+    const show = ui.drawerOpen || ui.helpOpen;
+    els.overlayScrim.hidden = !show;
+  }
+
+  function setDrawerOpen(open) {
+    const wasOpen = ui.drawerOpen;
+    ui.drawerOpen = Boolean(open);
+    if (ui.drawerOpen && !wasOpen) {
+      ui.helpOpen = false;
+      ui.lastFocusBeforeOverlay = document.activeElement;
+      setDrawerError('');
+      els.drawerSuccess.hidden = true;
+    }
+    renderDrawer();
+    els.helpPopover.hidden = !ui.helpOpen;
+    els.btnHelp.setAttribute('aria-expanded', String(ui.helpOpen));
+    els.btnReview.setAttribute('aria-expanded', String(ui.drawerOpen));
+    syncScrim();
+    if (ui.drawerOpen && !wasOpen) {
+      els.btnCloseDrawer.focus();
+    } else if (!ui.drawerOpen && wasOpen && ui.lastFocusBeforeOverlay && ui.lastFocusBeforeOverlay.focus) {
+      ui.lastFocusBeforeOverlay.focus();
+      ui.lastFocusBeforeOverlay = null;
+    }
+  }
+
+  function setHelpOpen(open) {
+    const wasOpen = ui.helpOpen;
+    ui.helpOpen = Boolean(open);
+    if (ui.helpOpen && !wasOpen) {
+      ui.drawerOpen = false;
+      ui.lastFocusBeforeOverlay = document.activeElement;
+    }
+    renderDrawer();
+    els.helpPopover.hidden = !ui.helpOpen;
+    els.btnHelp.setAttribute('aria-expanded', String(ui.helpOpen));
+    els.btnReview.setAttribute('aria-expanded', String(ui.drawerOpen));
+    syncScrim();
+    if (ui.helpOpen && !wasOpen) {
+      els.btnCloseHelp.focus();
+    } else if (!ui.helpOpen && wasOpen && ui.lastFocusBeforeOverlay && ui.lastFocusBeforeOverlay.focus) {
+      ui.lastFocusBeforeOverlay.focus();
+      ui.lastFocusBeforeOverlay = null;
+    }
+  }
+
+  function render(opts) {
     const st = ui.state;
     if (!st) return;
+    const o = opts || {};
 
+    els.viewBoot.hidden = true;
+    syncDocumentTitle(st);
     renderTopbar(st);
     renderGoalBar(st);
     renderNotice(st);
 
     const onInbox = st.screen === 'inbox';
+    document.body.dataset.view = onInbox ? 'inbox' : ui.prTab;
     els.viewInbox.hidden = !onInbox;
     els.viewMap.hidden = onInbox || ui.prTab !== 'map';
     els.viewDiff.hidden = onInbox || ui.prTab !== 'diff';
@@ -392,23 +546,23 @@
       renderMap();
     } else {
       renderSidebar();
-      renderCodePane();
+      if (!o.preserveCodePane) renderCodePane();
     }
-    renderDrawer();
+    if (!o.preserveDrawerEdit) renderDrawer();
     els.helpPopover.hidden = !ui.helpOpen;
     els.btnHelp.setAttribute('aria-expanded', String(ui.helpOpen));
+    els.btnReview.setAttribute('aria-expanded', String(ui.drawerOpen));
+    syncScrim();
   }
 
   function renderTopbar(st) {
     els.topbarMeta.textContent = '';
-    if (st.repo) {
-      els.topbarMeta.appendChild(el('span', { class: 'repo-crumb', text: st.repo }));
-    } else {
-      els.topbarMeta.appendChild(el('span', { class: 'repo-crumb', text: 'Local review' }));
-    }
+    els.topbarMeta.appendChild(el('span', { class: 'repo-crumb', text: st.repo || 'Local review' }));
 
     const onPR = st.screen === 'pr' && st.pr;
+    els.btnInbox.hidden = !onPR;
     els.topbarPRNav.hidden = !onPR;
+    els.btnToggleSidebar.hidden = !onPR || ui.prTab !== 'diff';
     els.btnRefresh.hidden = !onPR || st.is_commit;
     els.btnOverview.hidden = !onPR || !st.llm_enabled;
     els.btnReview.hidden = !onPR || st.is_commit;
@@ -417,6 +571,13 @@
     if (onPR) {
       const label = st.is_commit ? st.pr.head_ref : `#${st.pr.number}`;
       els.topbarMeta.appendChild(el('span', { class: 'pr-title-text', text: `${label} ${st.pr.title}`, title: st.pr.title }));
+      if (!st.is_commit && st.pr.base_ref && st.pr.head_ref) {
+        els.topbarMeta.appendChild(el('span', {
+          class: 'pr-branch',
+          text: `${st.pr.base_ref} <- ${st.pr.head_ref}`,
+          title: `Base ${st.pr.base_ref}, head ${st.pr.head_ref}`,
+        }));
+      }
       if (st.pr.author) {
         els.topbarMeta.appendChild(el('span', { class: 'pr-author', text: '@' + st.pr.author }));
       }
@@ -460,6 +621,10 @@
     }
   }
 
+  function isOverviewFailure(st) {
+    return Boolean(st && st.overview_status && /fail|error/i.test(st.overview_status));
+  }
+
   function renderGoalBar(st) {
     if (st.screen !== 'pr') {
       els.goalBar.hidden = true;
@@ -471,28 +636,76 @@
     els.goalStatus.textContent = '';
     if (st.parsing) {
       els.goalStatus.append(el('span', { class: 'spinner' }), ' Parsing symbols...');
-    } else if (st.overview_status) {
+    } else if (st.overview_status && !isOverviewFailure(st)) {
       if (st.overview_status.includes('writing')) {
         els.goalStatus.append(el('span', { class: 'spinner' }), ' ' + st.overview_status);
       } else {
         els.goalStatus.textContent = st.overview_status;
       }
-    } else if (st.progress && st.progress.total > 0) {
+    } else if (ui.prTab === 'map' && st.progress && st.progress.total > 0) {
       els.goalStatus.appendChild(renderProgress(st.progress.done, st.progress.total));
     }
   }
 
   function renderNotice(st) {
-    if (st.screen === 'pr' && st.error) {
-      els.noticeBar.textContent = st.error;
-      els.noticeBar.className = 'notice-bar is-error';
-      els.noticeBar.hidden = false;
+    let text = '';
+    let isErr = false;
+    let key = '';
+    if (ui.sseDisconnected) {
+      text = 'Live updates disconnected. Reconnecting to local server...';
+      isErr = false;
+      key = 'sse';
+    } else if (st.screen === 'pr' && st.error) {
+      text = st.error;
+      isErr = true;
+      key = 'err:' + st.error;
+    } else if (st.screen === 'pr' && isOverviewFailure(st)) {
+      text = st.overview_status;
+      isErr = true;
+      key = 'ovf:' + st.overview_status;
     } else if (st.screen === 'pr' && st.overview_notice) {
-      els.noticeBar.textContent = st.overview_notice;
-      els.noticeBar.className = 'notice-bar';
-      els.noticeBar.hidden = false;
-    } else {
+      text = st.overview_notice;
+      isErr = false;
+      key = 'ovn:' + st.overview_notice;
+    }
+    if (!text || (key !== 'sse' && ui.noticeDismissedKey === key)) {
       els.noticeBar.hidden = true;
+      return;
+    }
+    els.noticeText.textContent = text;
+    els.noticeBar.className = 'notice-bar' + (isErr ? ' is-error' : '');
+    els.noticeBar.setAttribute('role', isErr ? 'alert' : 'status');
+    els.btnDismissNotice.hidden = key === 'sse';
+    els.noticeBar.dataset.noticeKey = key;
+    els.noticeBar.hidden = false;
+  }
+
+  async function openPRTarget(target, fromForm) {
+    const clean = String(target || '').trim();
+    if (!clean || ui.openingTarget) return;
+    ui.openingTarget = clean;
+    ui.openError = '';
+    renderInbox();
+    try {
+      const next = await api('/api/open', { method: 'POST', body: { target: clean } });
+      ui.openTargetValue = '';
+      applyState(next);
+      ui.prTab = 'map';
+      ui.openAreas = new Set();
+      if (next.areas && next.areas.length > 0) ui.openAreas.add(next.areas[0].index);
+      ui.activeChangeId = firstVisibleChangeId(next);
+      render();
+      if (next.screen === 'pr') loadDraft();
+    } catch (err) {
+      if (fromForm) {
+        ui.openError = err.message;
+      } else {
+        showToast(err.message, 'error');
+      }
+      renderInbox();
+    } finally {
+      ui.openingTarget = '';
+      if (ui.state && ui.state.screen === 'inbox') renderInbox();
     }
   }
 
@@ -500,56 +713,54 @@
     els.viewInbox.textContent = '';
     const inner = el('div', { class: 'inbox-inner' });
 
+    const errorId = 'open-target-error';
     const targetInput = el('input', {
       type: 'text',
       class: 'input',
       id: 'open-target-input',
+      value: ui.openTargetValue,
       placeholder: 'Paste a GitHub PR URL or owner/repo#123...',
-      'aria-label': 'Open pull request URL or shorthand',
+      'aria-describedby': ui.openError ? errorId : null,
+      'aria-invalid': ui.openError ? 'true' : null,
+      disabled: Boolean(ui.openingTarget),
+      oninput: (ev) => {
+        ui.openTargetValue = ev.target.value;
+      },
     });
-    const openBtn = el('button', { type: 'submit', class: 'btn btn-primary' }, 'Open');
+    const openBtn = el('button', {
+      type: 'submit',
+      class: 'btn btn-primary',
+      disabled: Boolean(ui.openingTarget),
+    }, ui.openingTarget ? [el('span', { class: 'spinner' }), 'Opening...'] : 'Open');
+
     const openForm = el('form', {
       class: 'open-form',
-      onsubmit: async (ev) => {
+      onsubmit: (ev) => {
         ev.preventDefault();
-        const val = targetInput.value.trim();
-        if (!val) return;
-        ui.openError = '';
-        openBtn.disabled = true;
-        try {
-          const next = await api('/api/open', { method: 'POST', body: { target: val } });
-          applyState(next);
-          ui.prTab = 'map';
-          ui.openAreas = new Set([0]);
-          ui.activeChangeId = firstVisibleChangeId(next);
-          render();
-          if (next.screen === 'pr') loadDraft();
-        } catch (err) {
-          ui.openError = err.message;
-          renderInbox();
-        } finally {
-          openBtn.disabled = false;
-        }
+        openPRTarget(targetInput.value, true);
       },
     }, targetInput, openBtn);
 
     inner.appendChild(el('div', { class: 'open-bar' },
       el('h1', { class: 'open-heading', text: ui.state && ui.state.repo ? `${ui.state.repo} Inbox` : 'Open a pull request' }),
-      el('p', {
+      el('label', {
         class: 'open-sub',
+        for: 'open-target-input',
         text: ui.state && ui.state.repo
           ? 'Pick an open PR or local commit below, or paste any GitHub PR URL to review without cloning.'
           : 'No local git clone detected in the launch directory. Paste any GitHub PR URL or owner/repo#N to review it directly.',
       }),
       openForm,
-      ui.openError ? el('div', { class: 'open-error', text: ui.openError }) : null
+      ui.openError ? el('div', { class: 'open-error', id: errorId, role: 'alert', text: ui.openError }) : null
     ));
 
     const data = ui.inboxData;
-    if (ui.inboxLoading && !data) {
-      inner.appendChild(el('div', { class: 'empty-state' },
-        el('span', { class: 'spinner' }),
-        el('p', { class: 'empty-body', text: 'Loading Inbox...' })
+    if (!data && (ui.inboxLoading || (ui.state && ui.state.repo))) {
+      inner.appendChild(el('div', { class: 'boot-inner' },
+        el('div', { class: 'skeleton skeleton-row' }),
+        el('div', { class: 'skeleton skeleton-row' }),
+        el('div', { class: 'skeleton skeleton-row' }),
+        el('div', { class: 'skeleton skeleton-row' })
       ));
       els.viewInbox.appendChild(inner);
       return;
@@ -560,6 +771,8 @@
       return;
     }
 
+    const listWrap = el('div', { id: 'inbox-list-panel', role: 'tabpanel' });
+
     const filterInput = el('input', {
       type: 'search',
       id: 'inbox-filter',
@@ -569,32 +782,36 @@
       'aria-label': 'Filter Inbox',
       oninput: (ev) => {
         ui.inboxFilter = ev.target.value;
+        ui.inboxSelectedIdx = -1;
         renderInboxListOnly(listWrap);
       },
     });
 
-    const tabs = el('div', { class: 'segmented', role: 'tablist' },
+    const tabs = el('div', { class: 'segmented', role: 'tablist', 'aria-label': 'Inbox source' },
       el('button', {
         type: 'button',
         role: 'tab',
-        class: 'seg-btn' + (ui.inboxTab === 'prs' ? ' is-active' : ''),
+        class: 'seg-btn',
         'aria-selected': String(ui.inboxTab === 'prs'),
-        onclick: () => { ui.inboxTab = 'prs'; renderInbox(); },
+        'aria-controls': 'inbox-list-panel',
+        onclick: () => { ui.inboxTab = 'prs'; ui.inboxSelectedIdx = -1; renderInbox(); },
       }, 'Pull Requests'),
       !data.bare ? el('button', {
         type: 'button',
         role: 'tab',
-        class: 'seg-btn' + (ui.inboxTab === 'commits' ? ' is-active' : ''),
+        class: 'seg-btn',
         'aria-selected': String(ui.inboxTab === 'commits'),
-        onclick: () => { ui.inboxTab = 'commits'; renderInbox(); },
+        'aria-controls': 'inbox-list-panel',
+        onclick: () => { ui.inboxTab = 'commits'; ui.inboxSelectedIdx = -1; renderInbox(); },
       }, 'Commits') : null
     );
 
     const refreshInboxBtn = el('button', {
       type: 'button',
-      class: 'btn btn-ghost btn-sm',
+      class: 'btn btn-flat btn-sm',
+      disabled: ui.inboxLoading,
       onclick: () => fetchInbox(),
-    }, 'Reload');
+    }, ui.inboxLoading ? [el('span', { class: 'spinner' }), 'Reloading...'] : 'Reload');
 
     inner.appendChild(el('div', { class: 'inbox-toolbar' },
       tabs,
@@ -602,10 +819,9 @@
     ));
 
     if (data.error && ui.inboxTab === 'prs') {
-      inner.appendChild(el('div', { class: 'notice-bar is-error', text: data.error }));
+      inner.appendChild(el('div', { class: 'drawer-error', role: 'alert', text: data.error }));
     }
 
-    const listWrap = el('div', {});
     inner.appendChild(listWrap);
     renderInboxListOnly(listWrap);
     els.viewInbox.appendChild(inner);
@@ -615,22 +831,28 @@
     container.textContent = '';
     const data = ui.inboxData;
     const q = ui.inboxFilter.trim();
+    let flatIdx = 0;
 
     if (ui.inboxTab === 'commits' && !data.bare) {
       const commits = (data.commits || []).filter((c) => !q || fuzzyMatch(q, `${c.short_sha} ${c.subject} @${c.author}`));
       if (commits.length === 0) {
         container.appendChild(el('div', { class: 'empty-state' },
           el('h2', { class: 'empty-title', text: 'No matching commits' }),
-          el('p', { class: 'empty-body', text: 'Try clearing your filter or paste a commit SHA above.' })
+          el('p', { class: 'empty-body', text: 'Clear the filter or paste a commit SHA above.' }),
+          q ? el('button', { type: 'button', class: 'btn btn-secondary btn-sm', onclick: () => { ui.inboxFilter = ''; renderInbox(); } }, 'Clear filter') : null
         ));
         return;
       }
       const list = el('div', { class: 'inbox-list' });
       for (const c of commits) {
+        const idx = flatIdx++;
+        const busy = ui.openingTarget === c.sha;
         list.appendChild(el('button', {
           type: 'button',
-          class: 'inbox-row',
-          onclick: () => openTarget(c.sha),
+          class: 'inbox-row' + (ui.inboxSelectedIdx === idx ? ' is-selected' : ''),
+          'data-inbox-target': c.sha,
+          disabled: Boolean(ui.openingTarget),
+          onclick: () => openPRTarget(c.sha, false),
         },
         el('div', { class: 'inbox-row-main' },
           el('div', { class: 'inbox-row-top' },
@@ -642,7 +864,8 @@
             el('span', { text: c.author }),
             el('span', { text: formatRelative(c.date) })
           )
-        )));
+        ),
+        busy ? el('span', { class: 'spinner' }) : null));
       }
       container.appendChild(list);
       return;
@@ -655,6 +878,9 @@
       renderedCount += items.length;
       const list = el('div', { class: 'inbox-list' });
       for (const it of items) {
+        const idx = flatIdx++;
+        const targetStr = String(it.number);
+        const busy = ui.openingTarget === targetStr;
         const statusPill = it.status ? el('span', {
           class: 'pill ' + (it.status === 'approved' ? 'pill-add' : it.status === 'changes req' ? 'pill-risk' : it.status === 'draft' ? '' : 'pill-info'),
           text: it.status,
@@ -662,8 +888,10 @@
 
         list.appendChild(el('button', {
           type: 'button',
-          class: 'inbox-row',
-          onclick: () => openTarget(String(it.number)),
+          class: 'inbox-row' + (ui.inboxSelectedIdx === idx ? ' is-selected' : ''),
+          'data-inbox-target': targetStr,
+          disabled: Boolean(ui.openingTarget),
+          onclick: () => openPRTarget(targetStr, false),
         },
         el('div', { class: 'inbox-row-main' },
           el('div', { class: 'inbox-row-top' },
@@ -678,6 +906,7 @@
           )
         ),
         el('div', { class: 'inbox-row-right' },
+          busy ? el('span', { class: 'spinner' }) : null,
           it.progress ? renderProgress(it.progress.done, it.progress.total) : null,
           el('span', { class: 'stat-pair' },
             el('span', { class: 'stat-add', text: '+' + it.additions }),
@@ -686,7 +915,10 @@
         )));
       }
       container.appendChild(el('div', { class: 'inbox-section' },
-        el('div', { class: 'inbox-section-head' + (sec.highlight ? ' is-highlight' : '') }, sec.title),
+        el('div', { class: 'inbox-section-head' + (sec.highlight ? ' is-highlight' : '') },
+          el('span', { text: sec.title }),
+          el('span', { class: 'pill pill-mono', text: String(items.length) })
+        ),
         list
       ));
     }
@@ -699,23 +931,32 @@
           text: q
             ? 'Clear the filter to see all open pull requests in this repository.'
             : 'Paste any GitHub PR URL or owner/repo#N above to review another repository.',
-        })
+        }),
+        q ? el('button', { type: 'button', class: 'btn btn-secondary btn-sm', onclick: () => { ui.inboxFilter = ''; renderInbox(); } }, 'Clear filter') : null
       ));
     }
   }
 
-  async function openTarget(target) {
-    try {
-      const next = await api('/api/open', { method: 'POST', body: { target } });
-      applyState(next);
-      ui.prTab = 'map';
-      ui.openAreas = new Set([0]);
-      ui.activeChangeId = firstVisibleChangeId(next);
-      render();
-      if (next.screen === 'pr') loadDraft();
-    } catch (err) {
-      showToast(err.message, 'error');
+  function stepInbox(delta) {
+    const rows = Array.from(els.viewInbox.querySelectorAll('.inbox-row'));
+    if (rows.length === 0) return;
+    ui.inboxSelectedIdx = ui.inboxSelectedIdx < 0
+      ? (delta > 0 ? 0 : rows.length - 1)
+      : (ui.inboxSelectedIdx + delta + rows.length) % rows.length;
+    rows.forEach((row, i) => row.classList.toggle('is-selected', i === ui.inboxSelectedIdx));
+    rows[ui.inboxSelectedIdx].scrollIntoView({ block: 'nearest' });
+  }
+
+  function areaDelta(area, st) {
+    let add = 0;
+    let del = 0;
+    for (const id of (area.change_ids || [])) {
+      const c = st.changes && st.changes[id];
+      if (!c) continue;
+      add += c.add || 0;
+      del += c.del || 0;
     }
+    return { add, del };
   }
 
   function renderMap() {
@@ -724,16 +965,24 @@
     const inner = el('div', { class: 'map-inner' });
 
     if (!st.areas || st.areas.length === 0) {
-      inner.appendChild(el('div', { class: 'empty-state' },
-        st.parsing ? el('span', { class: 'spinner' }) : null,
-        el('h2', { class: 'empty-title', text: st.parsing ? 'Analyzing pull request...' : 'No Changes in this pull request' }),
-        el('p', {
-          class: 'empty-body',
-          text: st.parsing
-            ? 'Extracting symbols, Signals, and Code Areas.'
-            : 'There are no modified files or hunks to review.',
-        })
-      ));
+      if (st.parsing) {
+        inner.appendChild(el('div', { class: 'map-header' },
+          el('div', { class: 'map-header-left' },
+            el('h1', { class: 'map-title', text: 'Analyzing pull request...' }),
+            el('p', { class: 'map-subtitle', text: 'Extracting symbols, Signals, and Code Areas.' })
+          )
+        ));
+        inner.appendChild(el('div', { class: 'boot-inner' },
+          el('div', { class: 'skeleton skeleton-row' }),
+          el('div', { class: 'skeleton skeleton-row' }),
+          el('div', { class: 'skeleton skeleton-row' })
+        ));
+      } else {
+        inner.appendChild(el('div', { class: 'empty-state' },
+          el('h2', { class: 'empty-title', text: 'No Changes in this pull request' }),
+          el('p', { class: 'empty-body', text: 'There are no modified files or hunks to review.' })
+        ));
+      }
       els.viewMap.appendChild(inner);
       return;
     }
@@ -742,6 +991,9 @@
     const noiseAreas = st.areas.filter((a) => a.noise);
 
     const headerMeta = [];
+    if (st.pr && st.pr.files > 0) {
+      headerMeta.push(`${st.pr.files} file${st.pr.files === 1 ? '' : 's'}`);
+    }
     if (st.progress && st.progress.total > 0) {
       headerMeta.push(`${st.progress.done}/${st.progress.total} Reviewed`);
     }
@@ -750,14 +1002,41 @@
     } else if (st.threads_count > 0) {
       headerMeta.push(`${st.threads_count} thread${st.threads_count === 1 ? '' : 's'}`);
     }
-    if (st.overview_ask && st.llm_enabled && !st.parsing) {
-      headerMeta.push('Deterministic grouping (click Write Overview for LLM Code Areas)');
-    }
+
+    const hasUnreviewed = st.progress && st.progress.done < st.progress.total;
+    const startBtn = el('button', {
+      type: 'button',
+      class: 'btn btn-primary btn-sm',
+      onclick: () => {
+        if (hasUnreviewed && !st.parsing) {
+          nextUnreviewed();
+        } else {
+          const first = firstVisibleChangeId(st);
+          if (first) jumpToArea(areaOfChange(first), first);
+        }
+      },
+    }, hasUnreviewed && st.progress.done > 0 ? 'Next unreviewed' : 'Start reviewing');
 
     inner.appendChild(el('div', { class: 'map-header' },
-      el('h1', { class: 'map-title', text: `${nonNoise.length} Code Area${nonNoise.length === 1 ? '' : 's'}` }),
-      el('p', { class: 'map-subtitle', text: headerMeta.join(' · ') })
+      el('div', { class: 'map-header-left' },
+        el('h1', { class: 'map-title', text: `${nonNoise.length} Code Area${nonNoise.length === 1 ? '' : 's'}` }),
+        el('p', { class: 'map-subtitle', text: headerMeta.join(' · ') })
+      ),
+      el('div', { class: 'map-header-actions' }, startBtn)
     ));
+
+    if (st.overview_ask && st.llm_enabled && !st.parsing) {
+      const running = Boolean(st.overview_status && st.overview_status.includes('writing'));
+      inner.appendChild(el('div', { class: 'overview-callout' },
+        el('span', { text: 'Grouped deterministically by file and symbol. Generate an Overview for intent-based Code Areas and roles.' }),
+        el('button', {
+          type: 'button',
+          class: 'btn btn-secondary btn-sm',
+          disabled: running,
+          onclick: () => triggerOverview(),
+        }, running ? [el('span', { class: 'spinner' }), 'Writing...'] : 'Write Overview')
+      ));
+    }
 
     const edgesByArea = new Map();
     for (const e of (st.graph || [])) {
@@ -791,12 +1070,20 @@
 
   function buildAreaRow(area, numLabel, links, st) {
     const firstId = area.change_ids[0];
-    const row = el('div', { class: 'area-row' },
+    const delta = areaDelta(area, st);
+    const openArea = () => jumpToArea(area.index, firstId);
+    const row = el('div', {
+      class: 'area-row',
+      onclick: (ev) => {
+        if (ev.target && ev.target.closest('button')) return;
+        openArea();
+      },
+    },
       el('div', { class: 'area-row-top' },
         el('button', {
           type: 'button',
           class: 'area-title-btn',
-          onclick: () => jumpToArea(area.index, firstId),
+          onclick: openArea,
         },
         numLabel !== '' ? el('span', { class: 'area-index', text: String(numLabel) }) : null,
         el('span', { class: 'area-name', text: area.title })
@@ -804,7 +1091,13 @@
         el('div', { class: 'area-meta' },
           area.risky ? el('span', { class: 'pill pill-risk', text: 'risk' }) : null,
           area.raised_signals > 0 ? el('span', { class: 'pill pill-warn', text: `${area.raised_signals} signal${area.raised_signals === 1 ? '' : 's'} over` }) : null,
-          !area.noise && !st.parsing && area.total > 0 ? renderProgress(area.done, area.total) : el('span', { class: 'pill pill-mono', text: `${area.change_ids.length} change${area.change_ids.length === 1 ? '' : 's'}` })
+          (delta.add > 0 || delta.del > 0) ? el('span', { class: 'stat-pair' },
+            el('span', { class: 'stat-add', text: '+' + delta.add }),
+            el('span', { class: 'stat-del', text: '-' + delta.del })
+          ) : null,
+          !area.noise && !st.parsing && area.total > 0
+            ? renderProgress(area.done, area.total)
+            : el('span', { class: 'pill pill-mono', text: `${area.change_ids.length} change${area.change_ids.length === 1 ? '' : 's'}` })
         )
       ),
       area.summary ? el('p', { class: 'area-summary' }, renderRich(area.summary)) : null,
@@ -816,7 +1109,8 @@
 
     if (links.length > 0) {
       const chips = el('div', { class: 'area-chips' });
-      for (const item of links.slice(0, 8)) {
+      const shown = links.slice(0, 8);
+      for (const item of shown) {
         const otherIdx = item.dir === 'out' ? item.edge.to : item.edge.from;
         const otherArea = st.areas.find((a) => a.index === otherIdx);
         if (!otherArea) continue;
@@ -824,10 +1118,16 @@
         const txt = `${arrow} ${item.edge.kind} ${otherArea.title} (${item.edge.count})`;
         chips.appendChild(el('button', {
           type: 'button',
-          class: 'chip-link',
+          class: 'chip-link' + (item.edge.semantic ? ' is-semantic' : ''),
           title: item.edge.label || txt,
-          onclick: () => jumpToArea(otherArea.index, otherArea.change_ids[0]),
+          onclick: (ev) => {
+            ev.stopPropagation();
+            jumpToArea(otherArea.index, otherArea.change_ids[0]);
+          },
         }, txt));
+      }
+      if (links.length > shown.length) {
+        chips.appendChild(el('span', { class: 'pill pill-mono', text: `+${links.length - shown.length} more` }));
       }
       row.appendChild(chips);
     }
@@ -836,7 +1136,7 @@
 
   function jumpToArea(areaIdx, changeId) {
     ui.prTab = 'diff';
-    ui.openAreas.add(areaIdx);
+    if (areaIdx >= 0) ui.openAreas.add(areaIdx);
     if (changeId) ui.activeChangeId = changeId;
     render();
     if (ui.activeChangeId) loadChange(ui.activeChangeId, false);
@@ -849,12 +1149,9 @@
 
     els.sidebarProgress.textContent = '';
     if (st.parsing) {
-      els.sidebarProgress.textContent = 'Parsing symbols...';
+      els.sidebarProgress.textContent = 'Parsing...';
     } else if (st.progress && st.progress.total > 0) {
-      els.sidebarProgress.append(
-        el('span', { text: 'Reviewed' }),
-        renderProgress(st.progress.done, st.progress.total)
-      );
+      els.sidebarProgress.appendChild(renderProgress(st.progress.done, st.progress.total));
     }
 
     els.sidebarTree.textContent = '';
@@ -898,25 +1195,33 @@
       if (isOpen) {
         for (const c of items) {
           const active = c.id === ui.activeChangeId;
+          const parts = splitPath(c.file || '');
           group.appendChild(el('button', {
             type: 'button',
             class: 'tree-change-btn' + (active ? ' is-active' : ''),
             'data-change-id': c.id,
+            'aria-current': active ? 'true' : null,
             onclick: () => selectChange(c.id),
           },
           el('span', { class: 'tree-change-main' },
-            el('span', { class: 'tree-change-sym', text: c.symbol || c.file }),
-            el('span', { class: 'tree-change-file', text: c.file })
+            el('span', { class: 'tree-change-sym', text: c.symbol || parts.base || c.file }),
+            el('span', { class: 'tree-change-file', title: c.file },
+              parts.dir ? el('span', { class: 'tree-file-dir', text: parts.dir }) : null,
+              el('span', { class: 'tree-file-base', text: parts.base })
+            )
           ),
           el('span', { class: 'tree-change-badges' },
-            c.risk ? el('span', { class: 'risk-dot', title: 'Risk: ' + c.risk }) : null,
+            (c.add > 0 || c.del > 0) ? el('span', { class: 'tree-delta', text: `+${c.add}/-${c.del}` }) : null,
+            c.risk ? el('span', { class: 'risk-dot', title: 'Risk: ' + c.risk },
+              el('span', { class: 'sr-only', text: 'Risk: ' + c.risk })
+            ) : null,
             c.raised_signals > 0 ? el('span', { class: 'pill pill-warn pill-mono', text: '▲' + c.raised_signals, title: `${c.raised_signals} raised Signal${c.raised_signals === 1 ? '' : 's'}` }) : null,
             c.threads_count > 0 ? el('span', {
               class: 'pill pill-mono ' + (c.unresolved_count > 0 ? 'pill-info' : ''),
               text: String(c.threads_count),
               title: `${c.threads_count} thread${c.threads_count === 1 ? '' : 's'} (${c.unresolved_count} unresolved)`,
             }) : null,
-            c.reviewed ? el('span', { class: 'check-mark', text: '✓', title: 'Reviewed' }) : null
+            c.reviewed ? el('span', { class: 'check-mark', text: '✓', title: 'Reviewed', 'aria-label': 'Reviewed' }) : null
           )));
         }
       }
@@ -924,11 +1229,20 @@
     }
 
     if (!shownAny) {
-      els.sidebarTree.appendChild(el('div', { class: 'empty-state' },
+      els.sidebarTree.appendChild(el('div', { class: 'empty-state is-compact' },
         el('p', {
           class: 'empty-body',
-          text: ui.unreviewedOnly ? 'All Changes are marked Reviewed.' : 'No Changes match this filter.',
-        })
+          text: ui.unreviewedOnly && !q ? 'All Changes are marked Reviewed.' : 'No Changes match this filter.',
+        }),
+        el('button', {
+          type: 'button',
+          class: 'btn btn-secondary btn-xs',
+          onclick: () => {
+            ui.diffFilter = '';
+            ui.unreviewedOnly = false;
+            renderSidebar();
+          },
+        }, 'Clear filters')
       ));
     }
   }
@@ -940,6 +1254,7 @@
     if (areaIdx >= 0) ui.openAreas.add(areaIdx);
     ui.inlineDraft = null;
     ui.inlineReply = null;
+    ui.inlineReplyBody = '';
     renderSidebar();
     const activeBtn = els.sidebarTree.querySelector(`[data-change-id="${CSS.escape(id)}"]`);
     if (activeBtn) activeBtn.scrollIntoView({ block: 'nearest' });
@@ -952,38 +1267,56 @@
     const detail = ui.changeCache;
 
     if (!ui.activeChangeId) {
-      els.codePane.appendChild(el('div', { class: 'empty-state' },
+      els.codePane.appendChild(el('div', { class: 'empty-state is-compact' },
         el('h2', { class: 'empty-title', text: 'Select a Change' }),
         el('p', { class: 'empty-body', text: 'Choose a Change from the sidebar to inspect its diff and Signals.' })
       ));
       return;
     }
 
-    if (!detail || detail.id !== ui.activeChangeId) {
-      els.codePane.appendChild(el('div', { class: 'empty-state' },
-        el('span', { class: 'spinner' }),
-        el('p', { class: 'empty-body', text: 'Loading Change diff...' })
+    if (ui.changeError && (!detail || detail.id !== ui.activeChangeId)) {
+      els.codePane.appendChild(el('div', { class: 'empty-state is-compact' },
+        el('h2', { class: 'empty-title', text: 'Failed to load Change diff' }),
+        el('p', { class: 'empty-body', text: ui.changeError }),
+        el('button', {
+          type: 'button',
+          class: 'btn btn-primary btn-sm',
+          onclick: () => loadChange(ui.activeChangeId, false),
+        }, 'Retry')
       ));
+      return;
+    }
+
+    if (ui.changeLoading || !detail || detail.id !== ui.activeChangeId) {
+      const wrap = el('div', { class: 'diff-skeleton-wrap' });
+      wrap.appendChild(el('div', { class: 'skeleton skeleton-title' }));
+      for (let i = 0; i < 12; i++) {
+        wrap.appendChild(el('div', { class: 'skeleton skeleton-code' }));
+      }
+      els.codePane.appendChild(wrap);
       return;
     }
 
     const revBtn = el('button', {
       type: 'button',
       class: 'btn btn-sm btn-reviewed' + (detail.reviewed ? ' is-active' : ''),
+      'aria-pressed': String(Boolean(detail.reviewed)),
       disabled: st.parsing,
       title: st.parsing ? 'Waiting for symbol analysis' : 'Toggle Reviewed (x)',
-      onclick: () => toggleReviewed(detail.id, !detail.reviewed),
+      onclick: () => toggleReviewed(detail.id, !detail.reviewed, revBtn),
     }, detail.reviewed ? '✓ Reviewed' : 'Mark Reviewed');
 
     const modeSwitch = el('div', { class: 'segmented', role: 'group', 'aria-label': 'Diff layout' },
       el('button', {
         type: 'button',
-        class: 'seg-btn' + (ui.diffMode === 'unified' ? ' is-active' : ''),
+        class: 'seg-btn',
+        'aria-pressed': String(ui.diffMode === 'unified'),
         onclick: () => setDiffMode('unified'),
       }, 'Unified'),
       el('button', {
         type: 'button',
-        class: 'seg-btn' + (ui.diffMode === 'split' ? ' is-active' : ''),
+        class: 'seg-btn',
+        'aria-pressed': String(ui.diffMode === 'split'),
         onclick: () => setDiffMode('split'),
       }, 'Split')
     );
@@ -1015,6 +1348,7 @@
           class: 'pill pill-mono ' + (s.raised ? 'pill-warn' : ''),
           text: fullText,
           title: tip,
+          'aria-label': `${fullText}. ${tip}`,
         }));
       }
       header.appendChild(sigRow);
@@ -1024,7 +1358,7 @@
 
     const scroll = el('div', { class: 'diff-scroll' });
     if (!detail.lines || detail.lines.length === 0) {
-      scroll.appendChild(el('div', { class: 'empty-state' },
+      scroll.appendChild(el('div', { class: 'empty-state is-compact' },
         el('p', { class: 'empty-body', text: `No text diff lines (${detail.kind}).` })
       ));
       els.codePane.appendChild(scroll);
@@ -1047,19 +1381,20 @@
       }
     }
 
-    const table = el('table', { class: 'diff-table' });
+    const table = el('table', { class: 'diff-table ' + (ui.diffMode === 'split' ? 'is-split' : 'is-unified') });
     const tbody = el('tbody');
-    const colSpan = ui.diffMode === 'split' ? 6 : 4;
+    const colSpan = ui.diffMode === 'split' ? 8 : 5;
 
     if (ui.diffMode === 'unified') {
       for (const line of detail.lines) {
-        const kindCls = line.kind === '+' ? 'kind-add' : line.kind === '-' ? 'kind-del' : 'kind-ctx';
+        const kindCls = line.kind === '+' ? 'kind-add' : line.kind === '-' ? 'kind-del' : '';
+        const signCls = line.kind === '+' ? 'is-add' : line.kind === '-' ? 'is-del' : '';
         const side = line.kind === '-' ? 'LEFT' : 'RIGHT';
         const lineNum = side === 'LEFT' ? line.old : line.new;
         const codeCell = el('td', { class: 'code-cell' });
         codeCell.innerHTML = line.html || ' ';
 
-        tbody.appendChild(el('tr', { class: `diff-line-row ${kindCls}`, 'data-line-index': String(line.index) },
+        tbody.appendChild(el('tr', { class: `diff-line-row ${kindCls}`.trim(), 'data-line-index': String(line.index) },
           el('td', { class: 'gutter-num', text: line.old ? String(line.old) : '' }),
           el('td', { class: 'gutter-num', text: line.new ? String(line.new) : '' }),
           el('td', { class: 'gutter-act' },
@@ -1071,6 +1406,7 @@
               onclick: () => openInlineComposer({ path: detail.file, side, line: lineNum, lineIndex: line.index, index: -1, body: '', suggestion: null }),
             }, '+') : null
           ),
+          el('td', { class: `gutter-sign ${signCls}`.trim(), 'aria-hidden': 'true', text: line.kind === '+' || line.kind === '-' ? line.kind : ' ' }),
           codeCell
         ));
 
@@ -1112,31 +1448,39 @@
 
   function appendSplitHalf(tr, line, file, defaultSide, isCommit, isRightHalf) {
     const midCls = isRightHalf ? ' split-mid' : '';
+    const activeCls = isRightHalf ? 'split-right-active' : 'split-left-active';
+    const btnSideCls = isRightHalf ? 'split-right-btn' : 'split-left-btn';
+    const enter = () => tr.classList.add(activeCls);
+    const leave = () => tr.classList.remove(activeCls);
+
     if (!line) {
       tr.append(
         el('td', { class: 'gutter-num split-cell-empty' + midCls }),
         el('td', { class: 'gutter-act split-cell-empty' }),
+        el('td', { class: 'gutter-sign split-cell-empty' }),
         el('td', { class: 'split-code-cell split-cell-empty' })
       );
       return;
     }
     const cls = line.kind === '+' ? 'split-kind-add' : line.kind === '-' ? 'split-kind-del' : '';
+    const signCls = line.kind === '+' ? 'is-add' : line.kind === '-' ? 'is-del' : '';
     const side = line.kind === '-' ? 'LEFT' : (line.kind === '+' ? 'RIGHT' : defaultSide);
     const num = side === 'LEFT' ? line.old : line.new;
-    const codeTd = el('td', { class: `split-code-cell split-cell ${cls}` });
+    const codeTd = el('td', { class: `split-code-cell ${cls}`.trim(), onmouseenter: enter, onmouseleave: leave });
     codeTd.innerHTML = line.html || ' ';
 
     tr.append(
-      el('td', { class: `gutter-num ${cls}${midCls}`, 'data-line-index': String(line.index), text: num ? String(num) : '' }),
-      el('td', { class: `gutter-act split-cell ${cls}` },
+      el('td', { class: `gutter-num ${cls}${midCls}`.trim(), onmouseenter: enter, onmouseleave: leave, text: num ? String(num) : '' }),
+      el('td', { class: `gutter-act ${cls}`.trim(), onmouseenter: enter, onmouseleave: leave },
         !isCommit && num > 0 ? el('button', {
           type: 'button',
-          class: 'add-comment-btn',
+          class: `add-comment-btn ${btnSideCls}`,
           title: 'Add Draft Comment',
-          'aria-label': `Add Draft Comment on line ${num}`,
+          'aria-label': `Add Draft Comment on ${side.toLowerCase()} line ${num}`,
           onclick: () => openInlineComposer({ path: file, side, line: num, lineIndex: line.index, index: -1, body: '', suggestion: null }),
         }, '+') : null
       ),
+      el('td', { class: `gutter-sign ${cls} ${signCls}`.trim(), 'aria-hidden': 'true', onmouseenter: enter, onmouseleave: leave, text: line.kind === '+' || line.kind === '-' ? line.kind : ' ' }),
       codeTd
     );
   }
@@ -1175,7 +1519,7 @@
         el('div', { class: 'inline-actions' },
           el('button', {
             type: 'button',
-            class: 'btn btn-ghost btn-sm',
+            class: 'btn btn-flat btn-sm',
             onclick: () => openInlineComposer({
               path: file,
               side: d.side,
@@ -1200,6 +1544,8 @@
   }
 
   function openInlineComposer(draft) {
+    ui.inlineReply = null;
+    ui.inlineReplyBody = '';
     ui.inlineDraft = Object.assign({ start: 0, useSuggestion: draft.suggestion !== null && draft.suggestion !== undefined }, draft);
     renderCodePane();
     const ta = els.codePane.querySelector('#inline-draft-body');
@@ -1208,21 +1554,69 @@
 
   function buildDraftComposer(d) {
     const canSuggest = d.side === 'RIGHT';
+    const errNode = el('div', { class: 'inline-error', role: 'alert', hidden: true });
+    const submitDraft = async () => {
+      const body = bodyArea.value;
+      const hasSug = d.useSuggestion && canSuggest;
+      if (!body.trim() && !hasSug) {
+        errNode.textContent = 'Write a comment or include a code suggestion.';
+        errNode.hidden = false;
+        bodyArea.focus();
+        return;
+      }
+      errNode.hidden = true;
+      const payload = {
+        index: d.index >= 0 ? d.index : -1,
+        path: d.path,
+        side: d.side,
+        start: d.start || 0,
+        line: d.line,
+        body,
+      };
+      if (hasSug) payload.suggestion = sugArea.value;
+      saveBtn.disabled = true;
+      try {
+        const updated = await api('/api/pr/draft/comment', { method: 'POST', body: payload });
+        ui.draft = { comments: updated.comments || [], summary: updated.summary || '' };
+        ui.inlineDraft = null;
+        showToast('Draft Comment saved', 'ok');
+        await refreshState();
+        await loadChange(ui.activeChangeId, true);
+      } catch (err) {
+        errNode.textContent = err.message;
+        errNode.hidden = false;
+      } finally {
+        saveBtn.disabled = false;
+      }
+    };
+
+    const onModEnter = (ev) => {
+      if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
+        ev.preventDefault();
+        submitDraft();
+      }
+    };
+
     const bodyArea = el('textarea', {
       id: 'inline-draft-body',
       class: 'textarea',
       rows: 3,
       value: d.body || '',
       placeholder: 'Write a Draft Comment (held locally until you submit your Review)...',
+      oninput: (ev) => { d.body = ev.target.value; },
+      onkeydown: onModEnter,
     });
     const sugArea = el('textarea', {
-      class: 'textarea',
+      id: 'inline-draft-suggestion',
+      class: 'textarea textarea-mono',
       rows: 2,
       value: d.suggestion || '',
       placeholder: 'Replacement code for this line...',
+      oninput: (ev) => { d.suggestion = ev.target.value; },
+      onkeydown: onModEnter,
     });
     const sugWrap = el('div', { hidden: !d.useSuggestion },
-      el('label', { class: 'field-label', text: 'Suggestion replacement' }),
+      el('label', { class: 'field-label', for: 'inline-draft-suggestion', text: 'Suggestion replacement' }),
       sugArea
     );
     const sugCheck = canSuggest ? el('label', { class: 'toggle-label' },
@@ -1240,58 +1634,44 @@
     const saveBtn = el('button', {
       type: 'button',
       class: 'btn btn-primary btn-sm',
-      onclick: async () => {
-        const body = bodyArea.value;
-        const payload = {
-          index: d.index >= 0 ? d.index : -1,
-          path: d.path,
-          side: d.side,
-          start: d.start || 0,
-          line: d.line,
-          body,
-        };
-        if (d.useSuggestion && canSuggest) {
-          payload.suggestion = sugArea.value;
-        }
-        saveBtn.disabled = true;
-        try {
-          const updated = await api('/api/pr/draft/comment', { method: 'POST', body: payload });
-          ui.draft = { comments: updated.comments || [], summary: updated.summary || '' };
-          ui.inlineDraft = null;
-          showToast('Draft Comment saved', 'ok');
-          await refreshState();
-          await loadChange(ui.activeChangeId, true);
-        } catch (err) {
-          showToast(err.message, 'error');
-        } finally {
-          saveBtn.disabled = false;
-        }
-      },
+      onclick: submitDraft,
     }, d.index >= 0 ? 'Update Draft' : 'Save Draft');
 
     return el('div', { class: 'inline-card is-draft' },
       el('div', { class: 'inline-card-head' },
-        el('span', { text: `${d.index >= 0 ? 'Edit Draft Comment' : 'New Draft Comment'} · ${d.side} line ${d.line}` }),
+        el('label', {
+          for: 'inline-draft-body',
+          class: 'inline-card-author',
+          text: `${d.index >= 0 ? 'Edit Draft Comment' : 'New Draft Comment'} · ${d.side} line ${d.line}`,
+        }),
         sugCheck
       ),
       bodyArea,
       sugWrap,
+      errNode,
       el('div', { class: 'inline-actions' },
         saveBtn,
         el('button', {
           type: 'button',
-          class: 'btn btn-ghost btn-sm',
+          class: 'btn btn-flat btn-sm',
           onclick: () => {
             ui.inlineDraft = null;
             renderCodePane();
           },
-        }, 'Cancel')
+        }, 'Cancel'),
+        el('span', { class: 'shortcut-hint', text: 'Cmd/Ctrl+Enter to save' })
       )
     );
   }
 
   function buildThreadCard(t) {
     const replying = ui.inlineReply === t.id;
+    const resolveBtn = el('button', {
+      type: 'button',
+      class: 'btn btn-flat btn-sm',
+      onclick: () => setThreadResolved(t.id, !t.resolved, resolveBtn),
+    }, t.resolved ? 'Unresolve' : 'Resolve');
+
     const card = el('div', { class: 'inline-card' + (t.resolved ? ' is-resolved' : '') },
       el('div', { class: 'inline-card-head' },
         el('span', {},
@@ -1302,9 +1682,11 @@
         el('div', { class: 'inline-actions' },
           el('button', {
             type: 'button',
-            class: 'btn btn-ghost btn-sm',
+            class: 'btn btn-flat btn-sm',
             onclick: () => {
+              ui.inlineDraft = null;
               ui.inlineReply = replying ? null : t.id;
+              ui.inlineReplyBody = '';
               renderCodePane();
               if (!replying) {
                 const ta = els.codePane.querySelector('#inline-reply-body');
@@ -1312,11 +1694,7 @@
               }
             },
           }, 'Reply'),
-          el('button', {
-            type: 'button',
-            class: 'btn btn-ghost btn-sm',
-            onclick: () => setThreadResolved(t.id, !t.resolved),
-          }, t.resolved ? 'Unresolve' : 'Resolve')
+          resolveBtn
         )
       )
     );
@@ -1327,48 +1705,62 @@
       ));
     }
     if (replying) {
+      const submitReply = async () => {
+        const body = ta.value.trim();
+        if (!body) return;
+        sendBtn.disabled = true;
+        try {
+          const st = await api('/api/pr/threads/reply', { method: 'POST', body: { thread_id: t.id, body } });
+          applyState(st);
+          ui.inlineReply = null;
+          ui.inlineReplyBody = '';
+          showToast('Reply posted', 'ok');
+          await loadChange(ui.activeChangeId, true);
+        } catch (err) {
+          showToast(err.message, 'error');
+        } finally {
+          sendBtn.disabled = false;
+        }
+      };
+
       const ta = el('textarea', {
         id: 'inline-reply-body',
         class: 'textarea',
         rows: 2,
+        value: ui.inlineReplyBody,
         placeholder: 'Write a reply to this thread...',
+        oninput: (ev) => { ui.inlineReplyBody = ev.target.value; },
+        onkeydown: (ev) => {
+          if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
+            ev.preventDefault();
+            submitReply();
+          }
+        },
       });
       const sendBtn = el('button', {
         type: 'button',
         class: 'btn btn-primary btn-sm',
-        onclick: async () => {
-          const body = ta.value.trim();
-          if (!body) return;
-          sendBtn.disabled = true;
-          try {
-            const st = await api('/api/pr/threads/reply', { method: 'POST', body: { thread_id: t.id, body } });
-            applyState(st);
-            ui.inlineReply = null;
-            showToast('Reply posted', 'ok');
-            await loadChange(ui.activeChangeId, true);
-          } catch (err) {
-            showToast(err.message, 'error');
-          } finally {
-            sendBtn.disabled = false;
-          }
-        },
+        onclick: submitReply,
       }, 'Post Reply');
       card.appendChild(el('div', { class: 'thread-comment' },
+        el('label', { class: 'sr-only', for: 'inline-reply-body', text: 'Reply to thread' }),
         ta,
         el('div', { class: 'inline-actions' },
           sendBtn,
           el('button', {
             type: 'button',
-            class: 'btn btn-ghost btn-sm',
-            onclick: () => { ui.inlineReply = null; renderCodePane(); },
-          }, 'Cancel')
+            class: 'btn btn-flat btn-sm',
+            onclick: () => { ui.inlineReply = null; ui.inlineReplyBody = ''; renderCodePane(); },
+          }, 'Cancel'),
+          el('span', { class: 'shortcut-hint', text: 'Cmd/Ctrl+Enter to post' })
         )
       ));
     }
     return card;
   }
 
-  async function setThreadResolved(threadId, resolved) {
+  async function setThreadResolved(threadId, resolved, btn) {
+    if (btn) btn.disabled = true;
     try {
       const st = await api('/api/pr/threads/resolve', { method: 'POST', body: { thread_id: threadId, resolved } });
       applyState(st);
@@ -1376,6 +1768,8 @@
       await loadChange(ui.activeChangeId, true);
     } catch (err) {
       showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -1403,7 +1797,8 @@
     }
   }
 
-  async function toggleReviewed(changeId, reviewed) {
+  async function toggleReviewed(changeId, reviewed, btn) {
+    if (btn) btn.disabled = true;
     try {
       const st = await api('/api/pr/reviewed', { method: 'POST', body: { change_id: changeId, reviewed } });
       applyState(st);
@@ -1413,6 +1808,8 @@
       render();
     } catch (err) {
       showToast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -1420,6 +1817,23 @@
     ui.diffMode = mode;
     localStorage.setItem('r3_diff_mode', mode);
     renderCodePane();
+  }
+
+  function updateSummaryHint(savedText) {
+    if (savedText) {
+      els.summaryHint.textContent = savedText;
+      return;
+    }
+    const checked = els.reviewDrawer.querySelector('input[name="review-event"]:checked');
+    const event = checked ? checked.value : 'COMMENT';
+    const hasComments = ui.draft.comments.length > 0;
+    if (event === 'REQUEST_CHANGES') {
+      els.summaryHint.textContent = 'Required for request changes';
+    } else if (event === 'COMMENT' && !hasComments) {
+      els.summaryHint.textContent = 'Required with no Draft Comments';
+    } else {
+      els.summaryHint.textContent = 'Optional';
+    }
   }
 
   function renderDrawer() {
@@ -1441,10 +1855,11 @@
       const fallback = els.reviewDrawer.querySelector('input[name="review-event"][value="COMMENT"]');
       if (fallback) fallback.checked = true;
     }
+    updateSummaryHint();
 
     els.drawerBody.textContent = '';
     if (count === 0) {
-      els.drawerBody.appendChild(el('div', { class: 'empty-state' },
+      els.drawerBody.appendChild(el('div', { class: 'empty-state is-compact' },
         el('p', { class: 'empty-body', text: 'No Draft Comments yet. Hover any diff line in Diff view and click + to add one.' })
       ));
       return;
@@ -1452,11 +1867,41 @@
 
     ui.draft.comments.forEach((d, idx) => {
       if (ui.drawerEditIdx === idx) {
-        const ta = el('textarea', { class: 'textarea', rows: 3, value: d.body || '' });
+        const canSuggest = d.side === 'RIGHT';
+        const bodyTa = el('textarea', {
+          class: 'textarea',
+          rows: 3,
+          value: ui.drawerEditBody,
+          oninput: (ev) => { ui.drawerEditBody = ev.target.value; },
+        });
+        const sugTa = el('textarea', {
+          class: 'textarea textarea-mono',
+          rows: 2,
+          value: ui.drawerEditSuggestion || '',
+          placeholder: 'Replacement code for this line...',
+          oninput: (ev) => { ui.drawerEditSuggestion = ev.target.value; },
+        });
+        const sugWrap = el('div', { hidden: !ui.drawerEditUseSuggestion },
+          el('label', { class: 'field-label', text: 'Suggestion replacement' }),
+          sugTa
+        );
+        const sugToggle = canSuggest ? el('label', { class: 'toggle-label' },
+          el('input', {
+            type: 'checkbox',
+            checked: ui.drawerEditUseSuggestion,
+            onchange: (ev) => {
+              ui.drawerEditUseSuggestion = ev.target.checked;
+              sugWrap.hidden = !ui.drawerEditUseSuggestion;
+            },
+          }),
+          el('span', { text: 'Include suggestion' })
+        ) : null;
+
         const save = el('button', {
           type: 'button',
           class: 'btn btn-primary btn-sm',
           onclick: async () => {
+            save.disabled = true;
             try {
               const payload = {
                 index: idx,
@@ -1464,9 +1909,11 @@
                 side: d.side,
                 start: d.start || 0,
                 line: d.line,
-                body: ta.value,
+                body: bodyTa.value,
               };
-              if (d.suggestion !== undefined) payload.suggestion = d.suggestion;
+              if (ui.drawerEditUseSuggestion && canSuggest) {
+                payload.suggestion = sugTa.value;
+              }
               const updated = await api('/api/pr/draft/comment', { method: 'POST', body: payload });
               ui.draft = { comments: updated.comments || [], summary: updated.summary || '' };
               ui.drawerEditIdx = -1;
@@ -1474,15 +1921,19 @@
               if (ui.prTab === 'diff' && ui.activeChangeId) loadChange(ui.activeChangeId, true);
             } catch (err) {
               setDrawerError(err.message);
+            } finally {
+              save.disabled = false;
             }
           },
         }, 'Save');
         els.drawerBody.appendChild(el('div', { class: 'drawer-item' },
           el('span', { class: 'inline-card-author', text: `${d.path}:${d.line} (${d.side})` }),
-          ta,
+          bodyTa,
+          sugToggle,
+          sugWrap,
           el('div', { class: 'inline-actions' },
             save,
-            el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => { ui.drawerEditIdx = -1; renderDrawer(); } }, 'Cancel')
+            el('button', { type: 'button', class: 'btn btn-flat btn-sm', onclick: () => { ui.drawerEditIdx = -1; renderDrawer(); } }, 'Cancel')
           )
         ));
         return;
@@ -1498,8 +1949,14 @@
           el('div', { class: 'inline-actions' },
             el('button', {
               type: 'button',
-              class: 'btn btn-ghost btn-sm',
-              onclick: () => { ui.drawerEditIdx = idx; renderDrawer(); },
+              class: 'btn btn-flat btn-sm',
+              onclick: () => {
+                ui.drawerEditIdx = idx;
+                ui.drawerEditBody = d.body || '';
+                ui.drawerEditSuggestion = d.suggestion !== undefined && d.suggestion !== null ? d.suggestion : '';
+                ui.drawerEditUseSuggestion = d.suggestion !== undefined && d.suggestion !== null;
+                renderDrawer();
+              },
             }, 'Edit'),
             el('button', {
               type: 'button',
@@ -1535,7 +1992,7 @@
         continue;
       }
     }
-    ui.drawerOpen = false;
+    setDrawerOpen(false);
     ui.prTab = 'diff';
     ui.activeChangeId = matchedChange.id;
     const areaIdx = areaOfChange(matchedChange.id);
@@ -1567,12 +2024,14 @@
   }
 
   async function saveSummary() {
+    clearTimeout(ui.summarySaveTimer);
     if (!ui.state || ui.state.screen !== 'pr' || ui.state.is_commit) return;
     const next = els.reviewSummary.value;
     if (next === ui.draft.summary) return;
     try {
       const updated = await api('/api/pr/draft/summary', { method: 'PUT', body: { summary: next } });
       ui.draft = { comments: updated.comments || [], summary: updated.summary || '' };
+      updateSummaryHint('Saved');
     } catch (err) {
       setDrawerError(err.message);
     }
@@ -1584,7 +2043,19 @@
     const checked = els.reviewDrawer.querySelector('input[name="review-event"]:checked');
     const event = checked ? checked.value : 'COMMENT';
     const summary = els.reviewSummary.value.trim();
+    if (event === 'REQUEST_CHANGES' && !summary) {
+      setDrawerError('Write a Review summary when requesting changes.');
+      els.reviewSummary.focus();
+      return;
+    }
+    if (event === 'COMMENT' && !summary && ui.draft.comments.length === 0) {
+      setDrawerError('Add a Review summary or at least one Draft Comment.');
+      els.reviewSummary.focus();
+      return;
+    }
     els.btnSubmitReview.disabled = true;
+    els.btnSubmitReview.textContent = '';
+    els.btnSubmitReview.append(el('span', { class: 'spinner' }), ' Submitting...');
     setDrawerError('');
     try {
       const res = await api('/api/pr/review/submit', {
@@ -1606,6 +2077,7 @@
       }
     } finally {
       els.btnSubmitReview.disabled = false;
+      els.btnSubmitReview.textContent = 'Submit Review';
     }
   }
 
@@ -1642,6 +2114,15 @@
     } catch (err) {
       showToast(err.message, 'error');
       renderTopbar(st);
+    }
+  }
+
+  async function triggerOverview() {
+    try {
+      applyState(await api('/api/pr/overview', { method: 'POST' }));
+      render();
+    } catch (err) {
+      showToast(err.message, 'error');
     }
   }
 
@@ -1694,19 +2175,18 @@
         return;
       }
       if (ui.helpOpen) {
-        ui.helpOpen = false;
-        render();
+        setHelpOpen(false);
         return;
       }
       if (ui.inlineDraft || ui.inlineReply) {
         ui.inlineDraft = null;
         ui.inlineReply = null;
+        ui.inlineReplyBody = '';
         renderCodePane();
         return;
       }
       if (ui.drawerOpen) {
-        ui.drawerOpen = false;
-        renderDrawer();
+        setDrawerOpen(false);
         return;
       }
       return;
@@ -1719,8 +2199,7 @@
     switch (ev.key) {
       case '?':
         ev.preventDefault();
-        ui.helpOpen = !ui.helpOpen;
-        render();
+        setHelpOpen(!ui.helpOpen);
         break;
       case '/':
         ev.preventDefault();
@@ -1729,20 +2208,29 @@
           if (inp) inp.focus();
         } else {
           ui.prTab = 'diff';
+          if (ui.sidebarCollapsed) toggleSidebar();
           render();
           els.diffFilter.focus();
         }
         break;
       case 'j':
-        if (st.screen === 'pr') {
-          ev.preventDefault();
-          stepChange(1);
-        }
+        ev.preventDefault();
+        if (st.screen === 'inbox') stepInbox(1);
+        else if (st.screen === 'pr') stepChange(1);
         break;
       case 'k':
-        if (st.screen === 'pr') {
-          ev.preventDefault();
-          stepChange(-1);
+        ev.preventDefault();
+        if (st.screen === 'inbox') stepInbox(-1);
+        else if (st.screen === 'pr') stepChange(-1);
+        break;
+      case 'Enter':
+        if (st.screen === 'inbox' && ui.inboxSelectedIdx >= 0) {
+          const rows = els.viewInbox.querySelectorAll('.inbox-row');
+          const sel = rows[ui.inboxSelectedIdx];
+          if (sel && sel.dataset.inboxTarget) {
+            ev.preventDefault();
+            openPRTarget(sel.dataset.inboxTarget, false);
+          }
         }
         break;
       case 'x':
@@ -1780,13 +2268,16 @@
           setDiffMode(ui.diffMode === 'unified' ? 'split' : 'unified');
         }
         break;
+      case '[':
+        if (st.screen === 'pr' && ui.prTab === 'diff') {
+          ev.preventDefault();
+          toggleSidebar();
+        }
+        break;
       case 'p':
         if (st.screen === 'pr' && !st.is_commit) {
           ev.preventDefault();
-          ui.drawerOpen = !ui.drawerOpen;
-          setDrawerError('');
-          els.drawerSuccess.hidden = true;
-          renderDrawer();
+          setDrawerOpen(!ui.drawerOpen);
         }
         break;
     }
@@ -1801,9 +2292,7 @@
     });
     els.splitHandle.addEventListener('pointermove', (ev) => {
       if (!dragging) return;
-      const w = Math.min(520, Math.max(240, ev.clientX));
-      document.documentElement.style.setProperty('--sidebar-w', w + 'px');
-      localStorage.setItem('r3_sidebar_w', String(Math.round(w)));
+      setSidebarWidth(ev.clientX);
     });
     const end = () => {
       dragging = false;
@@ -1811,6 +2300,23 @@
     };
     els.splitHandle.addEventListener('pointerup', end);
     els.splitHandle.addEventListener('pointercancel', end);
+    els.splitHandle.addEventListener('dblclick', () => setSidebarWidth(310));
+    els.splitHandle.addEventListener('keydown', (ev) => {
+      const cur = Number(els.splitHandle.getAttribute('aria-valuenow')) || 310;
+      if (ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        setSidebarWidth(cur - 20);
+      } else if (ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        setSidebarWidth(cur + 20);
+      } else if (ev.key === 'Home') {
+        ev.preventDefault();
+        setSidebarWidth(240);
+      } else if (ev.key === 'End') {
+        ev.preventDefault();
+        setSidebarWidth(520);
+      }
+    });
   }
 
   function bindElements() {
@@ -1818,6 +2324,7 @@
     els.topbarPRNav = document.getElementById('topbar-pr-nav');
     els.btnBrand = document.getElementById('btn-brand');
     els.btnInbox = document.getElementById('btn-inbox');
+    els.btnToggleSidebar = document.getElementById('btn-toggle-sidebar');
     els.tabMap = document.getElementById('tab-map');
     els.tabDiff = document.getElementById('tab-diff');
     els.btnRefresh = document.getElementById('btn-refresh');
@@ -1831,6 +2338,9 @@
     els.goalText = document.getElementById('goal-text');
     els.goalStatus = document.getElementById('goal-status');
     els.noticeBar = document.getElementById('notice-bar');
+    els.noticeText = document.getElementById('notice-text');
+    els.btnDismissNotice = document.getElementById('btn-dismiss-notice');
+    els.viewBoot = document.getElementById('view-boot');
     els.viewInbox = document.getElementById('view-inbox');
     els.viewMap = document.getElementById('view-map');
     els.viewDiff = document.getElementById('view-diff');
@@ -1840,12 +2350,14 @@
     els.sidebarTree = document.getElementById('sidebar-tree');
     els.splitHandle = document.getElementById('split-handle');
     els.codePane = document.getElementById('code-pane');
+    els.overlayScrim = document.getElementById('overlay-scrim');
     els.reviewDrawer = document.getElementById('review-drawer');
     els.drawerSub = document.getElementById('drawer-sub');
     els.drawerBody = document.getElementById('drawer-body');
     els.drawerError = document.getElementById('drawer-error');
     els.drawerSuccess = document.getElementById('drawer-success');
     els.reviewSummary = document.getElementById('review-summary');
+    els.summaryHint = document.getElementById('summary-hint');
     els.verdictApprove = document.getElementById('verdict-approve');
     els.verdictApproveWrap = document.getElementById('verdict-approve-wrap');
     els.btnCloseDrawer = document.getElementById('btn-close-drawer');
@@ -1853,22 +2365,38 @@
     els.helpPopover = document.getElementById('shortcuts-popover');
     els.btnCloseHelp = document.getElementById('btn-close-help');
     els.toast = document.getElementById('toast');
+    els.toastMsg = document.getElementById('toast-msg');
+    els.toastDismiss = document.getElementById('toast-dismiss');
   }
 
   function wireEvents() {
+    let leavingToInbox = false;
     const goInbox = async () => {
+      if (leavingToInbox) return;
+      if (ui.state && ui.state.screen === 'inbox') {
+        await fetchInbox();
+        return;
+      }
+      leavingToInbox = true;
+      els.btnInbox.disabled = true;
       try {
         applyState(await api('/api/inbox/show', { method: 'POST' }));
-        ui.drawerOpen = false;
+        setDrawerOpen(false);
         ui.openError = '';
+        ui.inboxLoading = true;
         render();
         await fetchInbox();
       } catch (err) {
         showToast(err.message, 'error');
+      } finally {
+        leavingToInbox = false;
+        els.btnInbox.disabled = false;
       }
     };
+
     els.btnBrand.addEventListener('click', goInbox);
     els.btnInbox.addEventListener('click', goInbox);
+    els.btnToggleSidebar.addEventListener('click', toggleSidebar);
     els.tabMap.addEventListener('click', () => {
       ui.prTab = 'map';
       render();
@@ -1880,6 +2408,8 @@
     });
     els.btnRefresh.addEventListener('click', async () => {
       els.btnRefresh.disabled = true;
+      els.btnRefresh.textContent = '';
+      els.btnRefresh.append(el('span', { class: 'spinner' }), ' Refreshing...');
       try {
         const next = await api('/api/pr/refresh', { method: 'POST' });
         const changed = applyState(next);
@@ -1898,35 +2428,27 @@
         showToast(err.message, 'error');
       } finally {
         els.btnRefresh.disabled = false;
+        els.btnRefresh.textContent = 'Refresh';
       }
     });
-    els.btnOverview.addEventListener('click', async () => {
-      try {
-        applyState(await api('/api/pr/overview', { method: 'POST' }));
-        render();
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
-    });
-    els.btnReview.addEventListener('click', () => {
-      ui.drawerOpen = !ui.drawerOpen;
-      setDrawerError('');
-      els.drawerSuccess.hidden = true;
-      renderDrawer();
-    });
-    els.btnCloseDrawer.addEventListener('click', () => {
-      ui.drawerOpen = false;
-      renderDrawer();
-    });
+    els.btnOverview.addEventListener('click', triggerOverview);
+    els.btnReview.addEventListener('click', () => setDrawerOpen(!ui.drawerOpen));
+    els.btnCloseDrawer.addEventListener('click', () => setDrawerOpen(false));
     els.btnApprove.addEventListener('click', handleApproveClick);
-    els.btnTheme.addEventListener('click', toggleTheme);
-    els.btnHelp.addEventListener('click', () => {
-      ui.helpOpen = !ui.helpOpen;
-      render();
+    els.btnTheme.addEventListener('click', toggleColorMode);
+    els.btnHelp.addEventListener('click', () => setHelpOpen(!ui.helpOpen));
+    els.btnCloseHelp.addEventListener('click', () => setHelpOpen(false));
+    els.overlayScrim.addEventListener('click', () => {
+      if (ui.drawerOpen) setDrawerOpen(false);
+      if (ui.helpOpen) setHelpOpen(false);
     });
-    els.btnCloseHelp.addEventListener('click', () => {
-      ui.helpOpen = false;
-      render();
+    els.btnDismissNotice.addEventListener('click', () => {
+      ui.noticeDismissedKey = els.noticeBar.dataset.noticeKey || '';
+      els.noticeBar.hidden = true;
+    });
+    els.toastDismiss.addEventListener('click', () => {
+      clearTimeout(ui.toastTimer);
+      els.toast.hidden = true;
     });
     els.diffFilter.addEventListener('input', (ev) => {
       ui.diffFilter = ev.target.value;
@@ -1936,16 +2458,30 @@
       ui.unreviewedOnly = ev.target.checked;
       renderSidebar();
     });
+    els.reviewSummary.addEventListener('input', () => {
+      updateSummaryHint('Saving...');
+      clearTimeout(ui.summarySaveTimer);
+      ui.summarySaveTimer = setTimeout(saveSummary, 700);
+    });
     els.reviewSummary.addEventListener('blur', saveSummary);
+    els.reviewSummary.addEventListener('keydown', (ev) => {
+      if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
+        ev.preventDefault();
+        submitReview();
+      }
+    });
+    els.reviewDrawer.querySelectorAll('input[name="review-event"]').forEach((radio) => {
+      radio.addEventListener('change', () => updateSummaryHint());
+    });
     els.btnSubmitReview.addEventListener('click', submitReview);
     document.addEventListener('keydown', handleKeydown);
     wireSidebarResize();
   }
 
   document.addEventListener('DOMContentLoaded', () => {
-    initTheme();
-    initSidebarWidth();
+    initColorMode();
     bindElements();
+    initSidebar();
     wireEvents();
     refreshState().then(connectEvents);
   });
