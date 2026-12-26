@@ -35,4 +35,7 @@ func TestRichMarkup(t *testing.T) {
 	if got := ansi.Strip(rich("see (**note**) and <warn>**x**</warn>", lipgloss.NewStyle())); got != "see (note) and x" {
 		t.Errorf("nested and parenthesised bold = %q", got)
 	}
+	if got := ansi.Strip(rich("led by **(*Server).Handler** and **(*Highlighter).HighlightLine**", lipgloss.NewStyle())); got != "led by (*Server).Handler and (*Highlighter).HighlightLine" {
+		t.Errorf("pointer receiver bold = %q", got)
+	}
 }

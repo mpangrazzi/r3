@@ -11,8 +11,9 @@ import (
 
 // richMark matches the highlight markup the Overview and Insight prompts ask
 // for (agent.HighlightRules): <good>, <warn> and <risk> spans, and **bold**
-// whose content neither starts nor ends with a space.
-var richMark = regexp.MustCompile(`<good>(.*?)</good>|<warn>(.*?)</warn>|<risk>(.*?)</risk>|\*\*(\S(?:[^*]*?\S)?)\*\*`)
+// whose content neither starts nor ends with a space (single * inside symbols
+// like (*Server).Handler is allowed).
+var richMark = regexp.MustCompile(`<good>(.*?)</good>|<warn>(.*?)</warn>|<risk>(.*?)</risk>|\*\*(\S(?:[^*]|\*[^*])*?\S|\S)\*\*`)
 
 // span is a run of s that is plain (kind 0), good, warn, risk or bold.
 type span struct {

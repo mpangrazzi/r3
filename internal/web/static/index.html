@@ -29,19 +29,19 @@
       </div>
 
       <div class="topbar-right">
-        <button type="button" class="icon-btn" id="btn-toggle-sidebar" hidden title="Toggle sidebar ([)" aria-label="Toggle sidebar" aria-expanded="true" aria-controls="diff-sidebar">
+        <button type="button" class="icon-btn" id="btn-toggle-sidebar" hidden title="Toggle full-width code (z)" aria-label="Toggle sidebar" aria-expanded="true" aria-controls="diff-sidebar">
           <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
             <rect x="3" y="4" width="14" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
             <line x1="8" y1="4" x2="8" y2="16" stroke="currentColor" stroke-width="1.5"/>
           </svg>
         </button>
         <button type="button" class="btn btn-flat btn-sm" id="btn-refresh" hidden title="Refresh PR metadata and head">Refresh</button>
-        <button type="button" class="btn btn-flat btn-sm" id="btn-overview" hidden>Write Overview</button>
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-review" hidden aria-expanded="false" aria-controls="review-drawer">
+        <button type="button" class="btn btn-flat btn-sm" id="btn-overview" hidden title="Write Overview (g g)">Write Overview</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-review" hidden title="Pending Review (P)" aria-expanded="false" aria-controls="review-drawer">
           Pending Review <span class="badge-count" id="draft-badge">0</span>
         </button>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-approve" hidden>Approve</button>
-        <button type="button" class="icon-btn" id="btn-theme" title="Toggle light or dark colors" aria-label="Toggle light or dark colors">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-approve" hidden title="Approve PR (Y Y)">Approve</button>
+        <button type="button" class="icon-btn" id="btn-theme" title="Toggle light or dark colors (T)" aria-label="Toggle light or dark colors">
           <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
             <path class="icon-sun" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M10 3v1.5M10 15.5V17M3 10h1.5M15.5 10H17M5.05 5.05l1.06 1.06M13.89 13.89l1.06 1.06M14.95 5.05l-1.06 1.06M6.11 13.89l-1.06 1.06M13 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/>
             <path class="icon-moon" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M15.5 12.2A5.8 5.8 0 0 1 7.8 4.5a5.8 5.8 0 1 0 7.7 7.7z"/>
@@ -53,7 +53,7 @@
 
     <section class="goal-bar" id="goal-bar" hidden aria-label="Pull request Goal">
       <div class="goal-inner">
-        <span class="goal-label">Goal</span>
+        <span class="goal-badge">Goal</span>
         <p class="goal-text" id="goal-text"></p>
         <div class="goal-status" id="goal-status"></div>
       </div>
@@ -79,6 +79,10 @@
       <section class="view-map" id="view-map" role="tabpanel" aria-labelledby="tab-map" hidden></section>
       <section class="view-diff" id="view-diff" role="tabpanel" aria-labelledby="tab-diff" hidden>
         <aside class="sidebar" id="diff-sidebar" aria-label="Code Areas and Changes">
+          <div class="sidebar-pane-bar">
+            <span class="pane-title">Code Areas</span>
+            <span class="pane-focus-pill" id="sidebar-focus-pill">Focused</span>
+          </div>
           <div class="sidebar-controls">
             <input type="search" id="diff-filter" class="input input-sm" placeholder="Filter Changes (/)" aria-label="Filter Changes">
             <div class="sidebar-meta-row">
@@ -91,10 +95,12 @@
           </div>
           <div class="sidebar-tree" id="sidebar-tree"></div>
         </aside>
-        <div class="split-handle" id="split-handle" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin="240" aria-valuemax="520" aria-valuenow="310"></div>
+        <div class="split-handle" id="split-handle" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin="250" aria-valuemax="540" aria-valuenow="330"></div>
         <div class="code-pane" id="code-pane"></div>
       </section>
     </main>
+
+    <footer class="keybar" id="keybar" aria-live="polite"></footer>
 
     <div class="scrim" id="overlay-scrim" hidden></div>
 
@@ -143,18 +149,21 @@
         <button type="button" class="btn btn-flat btn-sm" id="btn-close-help">Close</button>
       </div>
       <dl class="shortcut-grid">
-        <dt><kbd>j</kbd> / <kbd>k</kbd></dt><dd>Next or previous item</dd>
-        <dt><kbd>Enter</kbd></dt><dd>Open selected Inbox item</dd>
-        <dt><kbd>x</kbd></dt><dd>Toggle Reviewed</dd>
-        <dt><kbd>n</kbd></dt><dd>Next unreviewed Change</dd>
-        <dt><kbd>u</kbd></dt><dd>Toggle unreviewed filter</dd>
-        <dt><kbd>m</kbd></dt><dd>Toggle Map and Diff</dd>
-        <dt><kbd>s</kbd></dt><dd>Toggle Split and Unified diff</dd>
-        <dt><kbd>[</kbd></dt><dd>Toggle Diff sidebar</dd>
-        <dt><kbd>/</kbd></dt><dd>Focus filter input</dd>
-        <dt><kbd>p</kbd></dt><dd>Toggle Pending Review</dd>
-        <dt><kbd>?</kbd></dt><dd>Toggle this help</dd>
-        <dt><kbd>Esc</kbd></dt><dd>Close active panel or form</dd>
+        <dt><kbd>&uarr;</kbd> <kbd>&darr;</kbd> / <kbd>j</kbd> <kbd>k</kbd></dt><dd>Move selection or diff line cursor</dd>
+        <dt><kbd>&rarr;</kbd> / <kbd>l</kbd> / <kbd>Enter</kbd></dt><dd>Open Code Area or enter Code pane</dd>
+        <dt><kbd>&larr;</kbd> / <kbd>h</kbd> / <kbd>Esc</kbd></dt><dd>Leave Code pane or collapse area</dd>
+        <dt><kbd>Tab</kbd> / <kbd>m</kbd></dt><dd>Switch Map and Diff (or Inbox tabs)</dd>
+        <dt><kbd>x</kbd></dt><dd>Toggle Reviewed on active Change</dd>
+        <dt><kbd>n</kbd> / <kbd>N</kbd></dt><dd>Next or previous unreviewed Change</dd>
+        <dt><kbd>u</kbd></dt><dd>Toggle unreviewed-only filter</dd>
+        <dt><kbd>c</kbd> / <kbd>S</kbd></dt><dd>Draft Comment or Suggestion at cursor</dd>
+        <dt><kbd>v</kbd></dt><dd>Select multi-line range in Code pane</dd>
+        <dt><kbd>r</kbd> / <kbd>R</kbd> / <kbd>&gt;</kbd></dt><dd>Reply, resolve, or jump to next thread</dd>
+        <dt><kbd>X</kbd> <kbd>X</kbd></dt><dd>Delete Draft Comment at cursor</dd>
+        <dt><kbd>s</kbd> / <kbd>z</kbd></dt><dd>Split diff / full-width code pane</dd>
+        <dt><kbd>P</kbd></dt><dd>Pending Review drawer (arrows + e/x/s)</dd>
+        <dt><kbd>g</kbd> <kbd>g</kbd> / <kbd>Y</kbd> <kbd>Y</kbd></dt><dd>Write Overview / Approve PR</dd>
+        <dt><kbd>/</kbd> / <kbd>T</kbd> / <kbd>?</kbd></dt><dd>Filter / Toggle colors / Help</dd>
       </dl>
     </div>
 

@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
 )
@@ -26,7 +27,7 @@ type ChangeLink struct {
 }
 
 // ThemeSummary returns t's rich summary if authored by the Overview LLM,
-// otherwise a concise factual fallback describing its files and diff size.
+// otherwise a highlighted factual fallback naming its size and leading symbols.
 func ThemeSummary(r *analysis.Review, ti int) string {
 	if r == nil || ti < 0 || ti >= len(r.Themes) {
 		return ""
@@ -36,9 +37,17 @@ func ThemeSummary(r *analysis.Review, ti int) string {
 		return t.Summary
 	}
 	files := map[string]bool{}
+	seenSym := map[string]bool{}
+	var syms []string
 	for _, id := range t.ChangeIDs {
-		if c := r.Changes[id]; c != nil {
-			files[c.File] = true
+		c := r.Changes[id]
+		if c == nil {
+			continue
+		}
+		files[c.File] = true
+		if c.Symbol != "" && !seenSym[c.Symbol] && len(syms) < 3 {
+			seenSym[c.Symbol] = true
+			syms = append(syms, "**"+c.Symbol+"**")
 		}
 	}
 	add, del := r.ThemeStat(t)
@@ -50,7 +59,97 @@ func ThemeSummary(r *analysis.Review, ti int) string {
 	if len(files) == 1 {
 		fileNoun = "file"
 	}
-	return fmt.Sprintf("%d %s across %d %s (+%d -%d).", len(t.ChangeIDs), noun, len(files), fileNoun, add, del)
+	var delta string
+	switch {
+	case add > 0 && del > 0:
+		delta = fmt.Sprintf("<good>+%d</good> <risk>-%d</risk>", add, del)
+	case add > 0:
+		delta = fmt.Sprintf("<good>+%d</good>", add)
+	case del > 0:
+		delta = fmt.Sprintf("<risk>-%d</risk>", del)
+	default:
+		delta = "+0 -0"
+	}
+	base := fmt.Sprintf("**%d %s** across **%d %s** (%s)", len(t.ChangeIDs), noun, len(files), fileNoun, delta)
+	if len(syms) > 0 && !t.Noise {
+		return base + ", led by " + strings.Join(syms, ", ") + "."
+	}
+	return base + "."
+}
+
+// ThemeWhy returns t's LLM-authored verification note when present, otherwise
+// a deterministic highlighted note when the Code Area carries risk tags or
+// Signals over threshold.
+func ThemeWhy(r *analysis.Review, ti int) string {
+	if r == nil || ti < 0 || ti >= len(r.Themes) {
+		return ""
+	}
+	t := r.Themes[ti]
+	if t.Why != "" {
+		return t.Why
+	}
+	if t.Noise {
+		return ""
+	}
+	var risks []string
+	seenRisk := map[string]bool{}
+	var riskSyms []string
+	seenRiskSym := map[string]bool{}
+	var sigSyms []string
+	seenSigSym := map[string]bool{}
+	raised := 0
+	for _, id := range t.ChangeIDs {
+		c := r.Changes[id]
+		if c == nil {
+			continue
+		}
+		if c.Risk != "" {
+			if !seenRisk[c.Risk] && len(risks) < 3 {
+				seenRisk[c.Risk] = true
+				risks = append(risks, c.Risk)
+			}
+			if c.Symbol != "" && !seenRiskSym[c.Symbol] && len(riskSyms) < 2 {
+				seenRiskSym[c.Symbol] = true
+				riskSyms = append(riskSyms, "**"+c.Symbol+"**")
+			}
+		}
+		cRaised := 0
+		for _, sig := range c.Signals {
+			if sig.Raised() {
+				cRaised++
+			}
+		}
+		if cRaised > 0 {
+			raised += cRaised
+			if c.Symbol != "" && !seenSigSym[c.Symbol] && len(sigSyms) < 2 {
+				seenSigSym[c.Symbol] = true
+				sigSyms = append(sigSyms, "**"+c.Symbol+"**")
+			}
+		}
+	}
+	var parts []string
+	if len(risks) > 0 {
+		msg := "Check <risk>" + strings.Join(risks, ", ") + "</risk>"
+		if len(riskSyms) > 0 {
+			msg += " in " + strings.Join(riskSyms, ", ")
+		}
+		parts = append(parts, msg)
+	}
+	if raised > 0 {
+		noun := "signals"
+		if raised == 1 {
+			noun = "signal"
+		}
+		msg := fmt.Sprintf("<warn>%d %s over threshold</warn>", raised, noun)
+		if len(sigSyms) > 0 {
+			msg += " in " + strings.Join(sigSyms, ", ")
+		}
+		parts = append(parts, msg)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, "; ") + "."
 }
 
 // RelatedThemeLinks resolves incoming and outgoing Theme connections for ti.

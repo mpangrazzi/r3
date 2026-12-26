@@ -5,13 +5,18 @@
     state: null,
     bootError: '',
     prTab: 'map',
+    mapSelectedIdx: 0,
+    diffFocus: 'tree',
+    treeCursor: null,
+    codeLineCursor: 0,
+    visualAnchor: null,
     diffMode: localStorage.getItem('r3_diff_mode') === 'split' ? 'split' : 'unified',
     sidebarCollapsed: localStorage.getItem('r3_sidebar_collapsed') === '1' || window.innerWidth <= 900,
     inboxTab: 'prs',
     inboxFilter: '',
     inboxData: null,
     inboxLoading: false,
-    inboxSelectedIdx: -1,
+    inboxSelectedIdx: 0,
     openTargetValue: '',
     openingTarget: '',
     diffFilter: '',
@@ -26,14 +31,15 @@
     inlineReply: null,
     inlineReplyBody: '',
     drawerOpen: false,
+    drawerSelectedIdx: 0,
     drawerEditIdx: -1,
     drawerEditBody: '',
     drawerEditSuggestion: null,
     drawerEditUseSuggestion: false,
     summarySaveTimer: null,
     deletingDraft: false,
-    approveArmed: false,
-    approveTimer: null,
+    armedKey: null,
+    armedTimer: null,
     toastTimer: null,
     helpOpen: false,
     lastFocusBeforeOverlay: null,
@@ -87,7 +93,7 @@
   }
 
   function setSidebarWidth(w) {
-    const clamped = Math.min(520, Math.max(240, Math.round(w)));
+    const clamped = Math.min(540, Math.max(250, Math.round(w)));
     document.documentElement.style.setProperty('--sidebar-w', clamped + 'px');
     localStorage.setItem('r3_sidebar_w', String(clamped));
     if (els.splitHandle) els.splitHandle.setAttribute('aria-valuenow', String(clamped));
@@ -95,7 +101,7 @@
 
   function initSidebar() {
     const saved = Number(localStorage.getItem('r3_sidebar_w'));
-    if (Number.isFinite(saved) && saved >= 240 && saved <= 520) {
+    if (Number.isFinite(saved) && saved >= 250 && saved <= 540) {
       setSidebarWidth(saved);
     }
     applySidebarCollapsed();
@@ -111,7 +117,12 @@
   function toggleSidebar() {
     ui.sidebarCollapsed = !ui.sidebarCollapsed;
     localStorage.setItem('r3_sidebar_collapsed', ui.sidebarCollapsed ? '1' : '0');
+    if (ui.sidebarCollapsed && ui.prTab === 'diff' && ui.activeChangeId) {
+      ui.diffFocus = 'code';
+      document.body.dataset.diffFocus = 'code';
+    }
     applySidebarCollapsed();
+    renderKeybar();
   }
 
   function showToast(msg, kind) {
@@ -193,7 +204,7 @@
     return { dir: path.slice(0, idx + 1), base: path.slice(idx + 1) };
   }
 
-  const richMarkRe = /<good>(.*?)<\/good>|<warn>(.*?)<\/warn>|<risk>(.*?)<\/risk>|\*\*(\S(?:[^*]*?\S)?)\*\*/g;
+  const richMarkRe = /<good>(.*?)<\/good>|<warn>(.*?)<\/warn>|<risk>(.*?)<\/risk>|\*\*(\S(?:[^*]|\*[^*])*?\S|\S)\*\*/g;
   const wordCharRe = /[\p{L}\p{N}_]/u;
 
   function renderRich(text) {
@@ -234,6 +245,24 @@
     return frag;
   }
 
+  function disarmKey() {
+    ui.armedKey = null;
+    clearTimeout(ui.armedTimer);
+    ui.armedTimer = null;
+  }
+
+  function armKey(key) {
+    disarmKey();
+    ui.armedKey = key;
+    if (ui.state) renderTopbar(ui.state);
+    renderKeybar();
+    ui.armedTimer = setTimeout(() => {
+      disarmKey();
+      if (ui.state) renderTopbar(ui.state);
+      renderKeybar();
+    }, 5000);
+  }
+
   function applyState(st) {
     const prev = ui.state;
     const prevScreen = prev ? prev.screen : '';
@@ -246,11 +275,17 @@
     const nextHead = st ? st.head_sha : '';
     const changed = nextScreen !== 'pr' || prevScreen !== nextScreen || prevRepo !== nextRepo || prevPR !== nextPR || prevHead !== nextHead;
     if (changed) {
-      disarmApprove();
+      disarmKey();
+      ui.mapSelectedIdx = 0;
+      ui.diffFocus = 'tree';
+      ui.treeCursor = null;
+      ui.codeLineCursor = 0;
+      ui.visualAnchor = null;
       ui.inlineDraft = null;
       ui.inlineReply = null;
       ui.inlineReplyBody = '';
       ui.drawerEditIdx = -1;
+      ui.drawerSelectedIdx = 0;
       ui.changeCache = null;
       ui.changeError = '';
       ui.noticeDismissedKey = '';
@@ -279,13 +314,21 @@
           ui.openAreas = new Set();
           if (st.areas.length > 0) ui.openAreas.add(st.areas[0].index);
           ui.activeChangeId = firstVisibleChangeId(st);
+          if (ui.activeChangeId) {
+            ui.treeCursor = { kind: 'change', areaIdx: areaOfChange(ui.activeChangeId), changeId: ui.activeChangeId };
+          } else if (st.areas.length > 0) {
+            ui.treeCursor = { kind: 'area', areaIdx: st.areas[0].index };
+          }
         } else if (!ui.activeChangeId || !st.changes[ui.activeChangeId]) {
           ui.activeChangeId = firstVisibleChangeId(st);
           ui.changeCache = null;
+          if (ui.activeChangeId) {
+            ui.treeCursor = { kind: 'change', areaIdx: areaOfChange(ui.activeChangeId), changeId: ui.activeChangeId };
+          }
         }
         await loadDraft();
         render({ preserveCodePane: !prChanged && isInlineEditing(), preserveDrawerEdit: !prChanged && ui.drawerEditIdx >= 0 });
-        if (ui.prTab === 'diff' && ui.activeChangeId && !isInlineEditing()) {
+        if (ui.prTab === 'diff' && ui.treeCursor && ui.treeCursor.kind === 'change' && ui.activeChangeId && !isInlineEditing()) {
           await loadChange(ui.activeChangeId, !prChanged);
         }
       } else {
@@ -344,13 +387,41 @@
     renderInbox();
     try {
       ui.inboxData = await api('/api/inbox');
-      ui.inboxSelectedIdx = -1;
+      ui.inboxSelectedIdx = 0;
     } catch (err) {
-      ui.inboxData = { has_repo: false, bare: false, repo: '', sections: [], commits: [], error: err.message };
+      ui.inboxData = { has_repo: false, bare: false, sections: [], commits: [], error: err.message };
     } finally {
       ui.inboxLoading = false;
       renderInbox();
+      renderKeybar();
     }
+  }
+
+  function defaultCursorRow(detail) {
+    if (!detail) return 0;
+    if (ui.diffMode === 'split') {
+      const rows = detail.split_rows || [];
+      const firstChanged = rows.findIndex((r) => (r.left && r.left.kind !== ' ') || (r.right && r.right.kind !== ' '));
+      return firstChanged >= 0 ? firstChanged : 0;
+    }
+    const lines = detail.lines || [];
+    const firstChanged = lines.findIndex((l) => l.kind !== ' ');
+    return firstChanged >= 0 ? firstChanged : 0;
+  }
+
+  function rowCountForDetail(detail) {
+    if (!detail) return 0;
+    return ui.diffMode === 'split' ? (detail.split_rows || []).length : (detail.lines || []).length;
+  }
+
+  function rowIndexForLineIndex(detail, lineIndex) {
+    if (!detail || lineIndex === null || lineIndex === undefined) return 0;
+    if (ui.diffMode === 'split') {
+      const idx = (detail.split_rows || []).findIndex((r) => (r.left && r.left.index === lineIndex) || (r.right && r.right.index === lineIndex));
+      return idx >= 0 ? idx : 0;
+    }
+    const idx = (detail.lines || []).findIndex((l) => l.index === lineIndex);
+    return idx >= 0 ? idx : 0;
   }
 
   async function loadChange(id, preserveScroll) {
@@ -367,6 +438,7 @@
     ui.changeError = '';
     if (switching) {
       ui.changeLoading = true;
+      ui.visualAnchor = null;
       renderCodePane();
     }
     try {
@@ -375,9 +447,17 @@
       ui.changeCache = detail;
       ui.changeLoading = false;
       ui.changeError = '';
+      if (ui.pendingScrollLine !== null) {
+        ui.codeLineCursor = rowIndexForLineIndex(detail, ui.pendingScrollLine);
+      } else if (switching) {
+        ui.codeLineCursor = defaultCursorRow(detail);
+      } else {
+        const maxRow = Math.max(0, rowCountForDetail(detail) - 1);
+        ui.codeLineCursor = Math.min(ui.codeLineCursor, maxRow);
+      }
       renderCodePane();
       if (ui.pendingScrollLine !== null) {
-        const target = els.codePane.querySelector(`[data-line-index="${ui.pendingScrollLine}"]`);
+        const target = els.codePane.querySelector(`[data-row-idx="${ui.codeLineCursor}"]`);
         if (target) target.scrollIntoView({ block: 'center' });
         ui.pendingScrollLine = null;
       } else if (preserveScroll) {
@@ -439,21 +519,32 @@
     return null;
   }
 
-  function visibleChangeIds() {
+  function visibleTreeRows() {
     const st = ui.state;
     if (!st || !st.areas) return [];
     const q = ui.diffFilter.trim().toLowerCase();
-    const ids = [];
+    const rows = [];
+    let displayNum = 0;
     for (const area of st.areas) {
-      for (const id of area.change_ids) {
-        const c = st.changes[id];
-        if (!c) continue;
-        if (ui.unreviewedOnly && (c.reviewed || area.noise || c.noise)) continue;
-        if (q && !fuzzyMatch(q, `${c.symbol} ${c.file} ${area.title}`)) continue;
-        ids.push(id);
+      const items = area.change_ids
+        .map((id) => st.changes[id])
+        .filter((c) => {
+          if (!c) return false;
+          if (ui.unreviewedOnly && (c.reviewed || area.noise || c.noise)) return false;
+          if (q && !fuzzyMatch(q, `${c.symbol} ${c.file} ${area.title}`)) return false;
+          return true;
+        });
+      if (items.length === 0) continue;
+      if (!area.noise) displayNum++;
+      const open = q ? true : ui.openAreas.has(area.index);
+      rows.push({ kind: 'area', areaIdx: area.index, area, items, open, numLabel: area.noise ? 'N' : String(displayNum) });
+      if (open) {
+        for (const c of items) {
+          rows.push({ kind: 'change', areaIdx: area.index, changeId: c.id, change: c });
+        }
       }
     }
-    return ids;
+    return rows;
   }
 
   function areaOfChange(changeId) {
@@ -486,6 +577,7 @@
     ui.drawerOpen = Boolean(open);
     if (ui.drawerOpen && !wasOpen) {
       ui.helpOpen = false;
+      ui.drawerSelectedIdx = 0;
       ui.lastFocusBeforeOverlay = document.activeElement;
       setDrawerError('');
       els.drawerSuccess.hidden = true;
@@ -495,6 +587,7 @@
     els.btnHelp.setAttribute('aria-expanded', String(ui.helpOpen));
     els.btnReview.setAttribute('aria-expanded', String(ui.drawerOpen));
     syncScrim();
+    renderKeybar();
     if (ui.drawerOpen && !wasOpen) {
       els.btnCloseDrawer.focus();
     } else if (!ui.drawerOpen && wasOpen && ui.lastFocusBeforeOverlay && ui.lastFocusBeforeOverlay.focus) {
@@ -515,6 +608,7 @@
     els.btnHelp.setAttribute('aria-expanded', String(ui.helpOpen));
     els.btnReview.setAttribute('aria-expanded', String(ui.drawerOpen));
     syncScrim();
+    renderKeybar();
     if (ui.helpOpen && !wasOpen) {
       els.btnCloseHelp.focus();
     } else if (!ui.helpOpen && wasOpen && ui.lastFocusBeforeOverlay && ui.lastFocusBeforeOverlay.focus) {
@@ -536,6 +630,7 @@
 
     const onInbox = st.screen === 'inbox';
     document.body.dataset.view = onInbox ? 'inbox' : ui.prTab;
+    document.body.dataset.diffFocus = ui.diffFocus;
     els.viewInbox.hidden = !onInbox;
     els.viewMap.hidden = onInbox || ui.prTab !== 'map';
     els.viewDiff.hidden = onInbox || ui.prTab !== 'diff';
@@ -553,6 +648,116 @@
     els.btnHelp.setAttribute('aria-expanded', String(ui.helpOpen));
     els.btnReview.setAttribute('aria-expanded', String(ui.drawerOpen));
     syncScrim();
+    renderKeybar();
+  }
+
+  function renderKeybar() {
+    const st = ui.state;
+    els.keybar.textContent = '';
+    els.keybar.className = 'keybar';
+    if (!st) return;
+
+    if (ui.armedKey === 'g') {
+      els.keybar.className = 'keybar is-armed';
+      els.keybar.appendChild(el('span', { text: 'Press g again to write the LLM Overview (any other key cancels)' }));
+      return;
+    }
+    if (ui.armedKey === 'Y') {
+      els.keybar.className = 'keybar is-armed';
+      els.keybar.appendChild(el('span', { text: `Press Y again to approve #${st.pr ? st.pr.number : ''} on GitHub (any other key cancels)` }));
+      return;
+    }
+    if (ui.armedKey === 'X') {
+      els.keybar.className = 'keybar is-armed';
+      els.keybar.appendChild(el('span', { text: 'Press X again to delete the Draft Comment at cursor (any other key cancels)' }));
+      return;
+    }
+
+    const hint = (keys, label, primary) => el('span', { class: 'keybar-item' + (primary ? ' is-primary' : '') },
+      el('span', { class: 'keybar-key', text: keys }),
+      el('span', { text: label })
+    );
+
+    const hints = [];
+    let modeLabel = '';
+
+    if (ui.drawerOpen) {
+      modeLabel = 'Pending Review';
+      hints.push(
+        hint('↑↓', 'select'),
+        hint('e/Enter', 'edit', true),
+        hint('x', 'delete'),
+        hint('s', 'summary'),
+        hint('Cmd+Enter', 'submit', true),
+        hint('Esc', 'close')
+      );
+    } else if (st.screen === 'inbox') {
+      modeLabel = ui.inboxTab === 'prs' ? 'Inbox · PRs' : 'Inbox · Commits';
+      hints.push(
+        hint('↑↓', 'select'),
+        hint('Enter', 'open', true),
+        hint('Tab', 'PRs / Commits'),
+        hint('/', 'filter'),
+        hint('T', 'colors'),
+        hint('?', 'help')
+      );
+    } else if (ui.prTab === 'map') {
+      modeLabel = 'Map';
+      hints.push(
+        hint('↑↓', 'Code Area'),
+        hint('Enter/→', 'open', true),
+        hint('Tab', 'Diff'),
+        hint('n/N', 'unreviewed'),
+        hint('>', 'thread'),
+        st.llm_enabled ? hint('g g', 'Overview') : null,
+        !st.is_commit ? hint('P', 'Review') : null,
+        !st.is_commit && st.pr && !st.pr.viewer_did_author ? hint('Y Y', 'approve', true) : null,
+        hint('?', 'help')
+      );
+    } else if (ui.diffFocus === 'code') {
+      if (ui.visualAnchor !== null) {
+        modeLabel = 'Diff · Visual Range';
+        hints.push(
+          hint('↑↓', 'extend range', true),
+          hint('c', 'comment range', true),
+          hint('S', 'suggest range'),
+          hint('Esc', 'cancel range')
+        );
+      } else {
+        modeLabel = `Diff · Code (${ui.diffMode})`;
+        hints.push(
+          hint('↑↓', 'line'),
+          hint('←/Esc', 'tree'),
+          !st.is_commit ? hint('c', 'comment', true) : null,
+          !st.is_commit ? hint('S', 'suggest') : null,
+          !st.is_commit ? hint('v', 'range') : null,
+          !st.is_commit ? hint('r/R', 'thread') : null,
+          hint('x', 'reviewed', true),
+          hint('n/N', 'next'),
+          hint('s', 'split'),
+          hint('z', 'zoom'),
+          hint('Tab', 'Map')
+        );
+      }
+    } else {
+      const onArea = ui.treeCursor && ui.treeCursor.kind === 'area';
+      modeLabel = onArea ? 'Diff · Code Area' : 'Diff · Tree';
+      hints.push(
+        hint('↑↓', 'move'),
+        hint('→/Enter', onArea ? 'expand / enter' : 'code', true),
+        hint('←', onArea ? 'collapse' : 'parent area'),
+        hint('x', 'reviewed', true),
+        hint('n/N', 'unreviewed'),
+        hint('>', 'thread'),
+        hint('u', 'unreviewed only'),
+        hint('z', 'zoom'),
+        hint('Tab', 'Map'),
+        !st.is_commit ? hint('P', 'Review') : null
+      );
+    }
+
+    const left = el('div', { class: 'keybar-hints' }, hints);
+    els.keybar.append(left, el('span', { class: 'keybar-mode', text: modeLabel }));
   }
 
   function renderTopbar(st) {
@@ -607,14 +812,14 @@
         els.btnApprove.title = 'GitHub does not let the author approve their own PR';
         els.btnApprove.textContent = 'Approve';
         els.btnApprove.className = 'btn btn-primary btn-sm';
-      } else if (ui.approveArmed) {
-        els.btnApprove.title = 'Click again to approve this PR on GitHub';
+      } else if (ui.armedKey === 'Y') {
+        els.btnApprove.title = 'Click again or press Y to approve this PR on GitHub';
         els.btnApprove.textContent = 'Confirm Approve?';
         els.btnApprove.className = 'btn btn-confirm btn-sm';
       } else {
         els.btnApprove.title = st.draft_count > 0
-          ? `Approve with ${st.draft_count} Draft Comment${st.draft_count === 1 ? '' : 's'}`
-          : 'Approve this PR on GitHub';
+          ? `Approve with ${st.draft_count} Draft Comment${st.draft_count === 1 ? '' : 's'} (Y Y)`
+          : 'Approve this PR on GitHub (Y Y)';
         els.btnApprove.textContent = 'Approve';
         els.btnApprove.className = 'btn btn-primary btn-sm';
       }
@@ -640,10 +845,14 @@
       if (st.overview_status.includes('writing')) {
         els.goalStatus.append(el('span', { class: 'spinner' }), ' ' + st.overview_status);
       } else {
-        els.goalStatus.textContent = st.overview_status;
+        els.goalStatus.appendChild(el('span', { class: 'pill pill-mono', text: st.overview_status }));
       }
-    } else if (ui.prTab === 'map' && st.progress && st.progress.total > 0) {
-      els.goalStatus.appendChild(renderProgress(st.progress.done, st.progress.total));
+    } else {
+      const modeText = st.overview_ask ? 'Deterministic' : 'Overview';
+      els.goalStatus.appendChild(el('span', { class: 'pill ' + (st.overview_ask ? '' : 'pill-add'), text: modeText }));
+      if (ui.prTab === 'map' && st.progress && st.progress.total > 0) {
+        els.goalStatus.appendChild(renderProgress(st.progress.done, st.progress.total));
+      }
     }
   }
 
@@ -694,6 +903,11 @@
       ui.openAreas = new Set();
       if (next.areas && next.areas.length > 0) ui.openAreas.add(next.areas[0].index);
       ui.activeChangeId = firstVisibleChangeId(next);
+      if (ui.activeChangeId) {
+        ui.treeCursor = { kind: 'change', areaIdx: areaOfChange(ui.activeChangeId), changeId: ui.activeChangeId };
+      } else if (next.areas && next.areas.length > 0) {
+        ui.treeCursor = { kind: 'area', areaIdx: next.areas[0].index };
+      }
       render();
       if (next.screen === 'pr') loadDraft();
     } catch (err) {
@@ -782,7 +996,7 @@
       'aria-label': 'Filter Inbox',
       oninput: (ev) => {
         ui.inboxFilter = ev.target.value;
-        ui.inboxSelectedIdx = -1;
+        ui.inboxSelectedIdx = 0;
         renderInboxListOnly(listWrap);
       },
     });
@@ -794,7 +1008,7 @@
         class: 'seg-btn',
         'aria-selected': String(ui.inboxTab === 'prs'),
         'aria-controls': 'inbox-list-panel',
-        onclick: () => { ui.inboxTab = 'prs'; ui.inboxSelectedIdx = -1; renderInbox(); },
+        onclick: () => { ui.inboxTab = 'prs'; ui.inboxSelectedIdx = 0; renderInbox(); renderKeybar(); },
       }, 'Pull Requests'),
       !data.bare ? el('button', {
         type: 'button',
@@ -802,7 +1016,7 @@
         class: 'seg-btn',
         'aria-selected': String(ui.inboxTab === 'commits'),
         'aria-controls': 'inbox-list-panel',
-        onclick: () => { ui.inboxTab = 'commits'; ui.inboxSelectedIdx = -1; renderInbox(); },
+        onclick: () => { ui.inboxTab = 'commits'; ui.inboxSelectedIdx = 0; renderInbox(); renderKeybar(); },
       }, 'Commits') : null
     );
 
@@ -843,6 +1057,7 @@
         ));
         return;
       }
+      ui.inboxSelectedIdx = Math.min(Math.max(0, ui.inboxSelectedIdx), commits.length - 1);
       const list = el('div', { class: 'inbox-list' });
       for (const c of commits) {
         const idx = flatIdx++;
@@ -871,11 +1086,19 @@
       return;
     }
 
-    let renderedCount = 0;
+    let totalItems = 0;
+    const filteredSections = [];
     for (const sec of (data.sections || [])) {
       const items = (sec.items || []).filter((it) => !q || fuzzyMatch(q, `#${it.number} ${it.title} @${it.author} ${it.status} ${it.is_bot ? 'bot' : ''}`));
       if (items.length === 0) continue;
-      renderedCount += items.length;
+      totalItems += items.length;
+      filteredSections.push({ sec, items });
+    }
+    if (totalItems > 0) {
+      ui.inboxSelectedIdx = Math.min(Math.max(0, ui.inboxSelectedIdx), totalItems - 1);
+    }
+
+    for (const { sec, items } of filteredSections) {
       const list = el('div', { class: 'inbox-list' });
       for (const it of items) {
         const idx = flatIdx++;
@@ -923,7 +1146,7 @@
       ));
     }
 
-    if (renderedCount === 0) {
+    if (totalItems === 0) {
       container.appendChild(el('div', { class: 'empty-state' },
         el('h2', { class: 'empty-title', text: q ? 'No matching pull requests' : 'No open pull requests' }),
         el('p', {
@@ -940,9 +1163,7 @@
   function stepInbox(delta) {
     const rows = Array.from(els.viewInbox.querySelectorAll('.inbox-row'));
     if (rows.length === 0) return;
-    ui.inboxSelectedIdx = ui.inboxSelectedIdx < 0
-      ? (delta > 0 ? 0 : rows.length - 1)
-      : (ui.inboxSelectedIdx + delta + rows.length) % rows.length;
+    ui.inboxSelectedIdx = Math.min(rows.length - 1, Math.max(0, ui.inboxSelectedIdx + delta));
     rows.forEach((row, i) => row.classList.toggle('is-selected', i === ui.inboxSelectedIdx));
     rows[ui.inboxSelectedIdx].scrollIntoView({ block: 'nearest' });
   }
@@ -957,6 +1178,17 @@
       del += c.del || 0;
     }
     return { add, del };
+  }
+
+  function edgesByAreaMap(st) {
+    const map = new Map();
+    for (const e of (st.graph || [])) {
+      if (!map.has(e.from)) map.set(e.from, []);
+      map.get(e.from).push({ dir: 'out', edge: e });
+      if (!map.has(e.to)) map.set(e.to, []);
+      map.get(e.to).push({ dir: 'in', edge: e });
+    }
+    return map;
   }
 
   function renderMap() {
@@ -989,6 +1221,9 @@
 
     const nonNoise = st.areas.filter((a) => !a.noise);
     const noiseAreas = st.areas.filter((a) => a.noise);
+    if (nonNoise.length > 0) {
+      ui.mapSelectedIdx = Math.min(Math.max(0, ui.mapSelectedIdx), nonNoise.length - 1);
+    }
 
     const headerMeta = [];
     if (st.pr && st.pr.files > 0) {
@@ -1009,10 +1244,10 @@
       class: 'btn btn-primary btn-sm',
       onclick: () => {
         if (hasUnreviewed && !st.parsing) {
-          nextUnreviewed();
+          stepUnreviewed(1);
         } else {
           const first = firstVisibleChangeId(st);
-          if (first) jumpToArea(areaOfChange(first), first);
+          if (first) jumpToChange(areaOfChange(first), first, 'tree');
         }
       },
     }, hasUnreviewed && st.progress.done > 0 ? 'Next unreviewed' : 'Start reviewing');
@@ -1028,7 +1263,7 @@
     if (st.overview_ask && st.llm_enabled && !st.parsing) {
       const running = Boolean(st.overview_status && st.overview_status.includes('writing'));
       inner.appendChild(el('div', { class: 'overview-callout' },
-        el('span', { text: 'Grouped deterministically by file and symbol. Generate an Overview for intent-based Code Areas and roles.' }),
+        el('span', { text: 'Grouped deterministically by file and symbol. Press g twice or click Write Overview for intent-based Code Areas and roles.' }),
         el('button', {
           type: 'button',
           class: 'btn btn-secondary btn-sm',
@@ -1038,17 +1273,10 @@
       ));
     }
 
-    const edgesByArea = new Map();
-    for (const e of (st.graph || [])) {
-      if (!edgesByArea.has(e.from)) edgesByArea.set(e.from, []);
-      edgesByArea.get(e.from).push({ dir: 'out', edge: e });
-      if (!edgesByArea.has(e.to)) edgesByArea.set(e.to, []);
-      edgesByArea.get(e.to).push({ dir: 'in', edge: e });
-    }
-
+    const edgesByArea = edgesByAreaMap(st);
     const areaList = el('div', { class: 'area-list' });
     nonNoise.forEach((area, displayIdx) => {
-      areaList.appendChild(buildAreaRow(area, displayIdx + 1, edgesByArea.get(area.index) || [], st));
+      areaList.appendChild(buildAreaRow(area, displayIdx + 1, edgesByArea.get(area.index) || [], st, displayIdx === ui.mapSelectedIdx, displayIdx));
     });
     inner.appendChild(areaList);
 
@@ -1059,7 +1287,7 @@
       );
       const noiseList = el('div', { class: 'area-list' });
       for (const area of noiseAreas) {
-        noiseList.appendChild(buildAreaRow(area, '', [], st));
+        noiseList.appendChild(buildAreaRow(area, 'N', [], st, false, -1));
       }
       details.appendChild(noiseList);
       inner.appendChild(details);
@@ -1068,12 +1296,15 @@
     els.viewMap.appendChild(inner);
   }
 
-  function buildAreaRow(area, numLabel, links, st) {
-    const firstId = area.change_ids[0];
+  function buildAreaRow(area, numLabel, links, st, isSelected, mapIdx) {
     const delta = areaDelta(area, st);
-    const openArea = () => jumpToArea(area.index, firstId);
+    const openArea = () => {
+      if (mapIdx >= 0) ui.mapSelectedIdx = mapIdx;
+      openAreaInDiff(area.index);
+    };
     const row = el('div', {
-      class: 'area-row',
+      class: 'area-row' + (isSelected ? ' is-selected' : ''),
+      'data-map-idx': mapIdx >= 0 ? String(mapIdx) : null,
       onclick: (ev) => {
         if (ev.target && ev.target.closest('button')) return;
         openArea();
@@ -1085,12 +1316,12 @@
           class: 'area-title-btn',
           onclick: openArea,
         },
-        numLabel !== '' ? el('span', { class: 'area-index', text: String(numLabel) }) : null,
+        el('span', { class: 'area-index', text: isSelected ? `▸ ${numLabel}` : String(numLabel) }),
         el('span', { class: 'area-name', text: area.title })
         ),
         el('div', { class: 'area-meta' },
           area.risky ? el('span', { class: 'pill pill-risk', text: 'risk' }) : null,
-          area.raised_signals > 0 ? el('span', { class: 'pill pill-warn', text: `${area.raised_signals} signal${area.raised_signals === 1 ? '' : 's'} over` }) : null,
+          area.raised_signals > 0 ? el('span', { class: 'pill pill-warn pill-mono', text: `▲${area.raised_signals} over` }) : null,
           (delta.add > 0 || delta.del > 0) ? el('span', { class: 'stat-pair' },
             el('span', { class: 'stat-add', text: '+' + delta.add }),
             el('span', { class: 'stat-del', text: '-' + delta.del })
@@ -1102,8 +1333,8 @@
       ),
       area.summary ? el('p', { class: 'area-summary' }, renderRich(area.summary)) : null,
       area.why ? el('p', { class: 'area-why' },
-        el('span', { class: 'area-why-label', text: 'Why' }),
-        renderRich(area.why)
+        el('span', { class: 'area-why-label', text: '⚑ Check' }),
+        el('span', {}, renderRich(area.why))
       ) : null
     );
 
@@ -1122,7 +1353,7 @@
           title: item.edge.label || txt,
           onclick: (ev) => {
             ev.stopPropagation();
-            jumpToArea(otherArea.index, otherArea.change_ids[0]);
+            openAreaInDiff(otherArea.index);
           },
         }, txt));
       }
@@ -1134,18 +1365,63 @@
     return row;
   }
 
-  function jumpToArea(areaIdx, changeId) {
+  function stepMapArea(delta) {
+    const st = ui.state;
+    if (!st || !st.areas) return;
+    const nonNoise = st.areas.filter((a) => !a.noise);
+    if (nonNoise.length === 0) return;
+    ui.mapSelectedIdx = Math.min(nonNoise.length - 1, Math.max(0, ui.mapSelectedIdx + delta));
+    renderMap();
+    const sel = els.viewMap.querySelector(`[data-map-idx="${ui.mapSelectedIdx}"]`);
+    if (sel) sel.scrollIntoView({ block: 'nearest' });
+  }
+
+  function openAreaInDiff(areaIdx) {
+    const st = ui.state;
+    if (!st) return;
+    const area = (st.areas || []).find((a) => a.index === areaIdx);
+    if (!area) return;
     ui.prTab = 'diff';
-    if (areaIdx >= 0) ui.openAreas.add(areaIdx);
-    if (changeId) ui.activeChangeId = changeId;
+    ui.diffFocus = 'tree';
+    ui.openAreas.add(areaIdx);
+    ui.treeCursor = { kind: 'area', areaIdx };
+    if (area.change_ids && area.change_ids.length > 0) {
+      ui.activeChangeId = area.change_ids[0];
+    }
     render();
+    scrollSidebarToCursor();
+  }
+
+  function jumpToChange(areaIdx, changeId, focusMode) {
+    ui.prTab = 'diff';
+    ui.diffFocus = focusMode || 'tree';
+    if (areaIdx >= 0) ui.openAreas.add(areaIdx);
+    if (changeId) {
+      ui.activeChangeId = changeId;
+      ui.treeCursor = { kind: 'change', areaIdx: areaIdx >= 0 ? areaIdx : areaOfChange(changeId), changeId };
+    }
+    ui.inlineDraft = null;
+    ui.inlineReply = null;
+    ui.inlineReplyBody = '';
+    ui.visualAnchor = null;
+    render();
+    scrollSidebarToCursor();
     if (ui.activeChangeId) loadChange(ui.activeChangeId, false);
+  }
+
+  function scrollSidebarToCursor() {
+    if (!ui.treeCursor) return;
+    const sel = ui.treeCursor.kind === 'area'
+      ? els.sidebarTree.querySelector(`[data-area-idx="${ui.treeCursor.areaIdx}"]`)
+      : els.sidebarTree.querySelector(`[data-change-id="${CSS.escape(ui.treeCursor.changeId)}"]`);
+    if (sel) sel.scrollIntoView({ block: 'nearest' });
   }
 
   function renderSidebar() {
     const st = ui.state;
     els.diffFilter.value = ui.diffFilter;
     els.toggleUnreviewed.checked = ui.unreviewedOnly;
+    els.sidebarFocusPill.textContent = ui.diffFocus === 'tree' ? 'Focused' : '← to focus';
 
     els.sidebarProgress.textContent = '';
     if (st.parsing) {
@@ -1155,84 +1431,12 @@
     }
 
     els.sidebarTree.textContent = '';
-    const q = ui.diffFilter.trim().toLowerCase();
-    let shownAny = false;
-
-    for (const area of (st.areas || [])) {
-      const items = area.change_ids
-        .map((id) => st.changes[id])
-        .filter((c) => {
-          if (!c) return false;
-          if (ui.unreviewedOnly && (c.reviewed || area.noise || c.noise)) return false;
-          if (q && !fuzzyMatch(q, `${c.symbol} ${c.file} ${area.title}`)) return false;
-          return true;
-        });
-
-      if (items.length === 0) continue;
-      shownAny = true;
-
-      const isOpen = q ? true : ui.openAreas.has(area.index);
-      const group = el('div', { class: 'tree-group' });
-      group.appendChild(el('button', {
-        type: 'button',
-        class: 'tree-area-btn',
-        'aria-expanded': String(isOpen),
-        onclick: () => {
-          if (ui.openAreas.has(area.index)) ui.openAreas.delete(area.index);
-          else ui.openAreas.add(area.index);
-          renderSidebar();
-        },
-      },
-      el('span', { class: 'tree-area-left' },
-        el('span', { class: 'tree-caret', text: isOpen ? '▾' : '▸' }),
-        el('span', { class: 'tree-area-title', text: area.title })
-      ),
-      el('span', {
-        class: 'tree-area-count',
-        text: area.noise ? String(items.length) : `${area.done}/${area.total}`,
-      })));
-
-      if (isOpen) {
-        for (const c of items) {
-          const active = c.id === ui.activeChangeId;
-          const parts = splitPath(c.file || '');
-          group.appendChild(el('button', {
-            type: 'button',
-            class: 'tree-change-btn' + (active ? ' is-active' : ''),
-            'data-change-id': c.id,
-            'aria-current': active ? 'true' : null,
-            onclick: () => selectChange(c.id),
-          },
-          el('span', { class: 'tree-change-main' },
-            el('span', { class: 'tree-change-sym', text: c.symbol || parts.base || c.file }),
-            el('span', { class: 'tree-change-file', title: c.file },
-              parts.dir ? el('span', { class: 'tree-file-dir', text: parts.dir }) : null,
-              el('span', { class: 'tree-file-base', text: parts.base })
-            )
-          ),
-          el('span', { class: 'tree-change-badges' },
-            (c.add > 0 || c.del > 0) ? el('span', { class: 'tree-delta', text: `+${c.add}/-${c.del}` }) : null,
-            c.risk ? el('span', { class: 'risk-dot', title: 'Risk: ' + c.risk },
-              el('span', { class: 'sr-only', text: 'Risk: ' + c.risk })
-            ) : null,
-            c.raised_signals > 0 ? el('span', { class: 'pill pill-warn pill-mono', text: '▲' + c.raised_signals, title: `${c.raised_signals} raised Signal${c.raised_signals === 1 ? '' : 's'}` }) : null,
-            c.threads_count > 0 ? el('span', {
-              class: 'pill pill-mono ' + (c.unresolved_count > 0 ? 'pill-info' : ''),
-              text: String(c.threads_count),
-              title: `${c.threads_count} thread${c.threads_count === 1 ? '' : 's'} (${c.unresolved_count} unresolved)`,
-            }) : null,
-            c.reviewed ? el('span', { class: 'check-mark', text: '✓', title: 'Reviewed', 'aria-label': 'Reviewed' }) : null
-          )));
-        }
-      }
-      els.sidebarTree.appendChild(group);
-    }
-
-    if (!shownAny) {
+    const rows = visibleTreeRows();
+    if (rows.length === 0) {
       els.sidebarTree.appendChild(el('div', { class: 'empty-state is-compact' },
         el('p', {
           class: 'empty-body',
-          text: ui.unreviewedOnly && !q ? 'All Changes are marked Reviewed.' : 'No Changes match this filter.',
+          text: ui.unreviewedOnly && !ui.diffFilter.trim() ? 'All Changes are marked Reviewed.' : 'No Changes match this filter.',
         }),
         el('button', {
           type: 'button',
@@ -1244,26 +1448,186 @@
           },
         }, 'Clear filters')
       ));
+      return;
+    }
+
+    let currentGroup = null;
+    let currentList = null;
+
+    for (const row of rows) {
+      if (row.kind === 'area') {
+        const a = row.area;
+        const activeArea = ui.treeCursor && ui.treeCursor.kind === 'area' && ui.treeCursor.areaIdx === a.index;
+        const doneAll = !a.noise && a.total > 0 && a.done === a.total;
+        currentGroup = el('div', {
+          class: 'tree-group' + (row.open ? ' is-open' : '') + (a.noise ? ' is-noise' : ''),
+        });
+        const hasSub = a.risky || a.raised_signals > 0;
+        const areaBtn = el('button', {
+          type: 'button',
+          class: 'tree-area-btn' + (activeArea ? ' is-active' : ''),
+          'data-area-idx': String(a.index),
+          'aria-expanded': String(row.open),
+          'aria-current': activeArea ? 'true' : null,
+          onclick: () => {
+            ui.diffFocus = 'tree';
+            if (activeArea) {
+              if (ui.openAreas.has(a.index)) ui.openAreas.delete(a.index);
+              else ui.openAreas.add(a.index);
+            } else {
+              ui.openAreas.add(a.index);
+              ui.treeCursor = { kind: 'area', areaIdx: a.index };
+            }
+            render();
+          },
+        },
+        el('span', { class: 'tree-area-top' },
+          el('span', { class: 'tree-area-left' },
+            el('span', { class: 'tree-area-idx', text: row.numLabel }),
+            el('span', { class: 'tree-caret', text: row.open ? '▾' : '▸' }),
+            el('span', { class: 'tree-area-title', text: a.title })
+          ),
+          el('span', { class: 'tree-area-badges' },
+            el('span', {
+              class: 'tree-area-count' + (doneAll ? ' is-done' : ''),
+              text: a.noise ? String(row.items.length) : `${a.done}/${a.total}`,
+            })
+          )
+        ),
+        hasSub ? el('span', { class: 'tree-area-sub' },
+          a.risky ? el('span', { class: 'pill pill-risk', text: 'risk' }) : null,
+          a.raised_signals > 0 ? el('span', { class: 'pill pill-warn pill-mono', text: `▲${a.raised_signals} over` }) : null
+        ) : null);
+
+        currentGroup.appendChild(areaBtn);
+        currentList = row.open ? el('div', { class: 'tree-change-list' }) : null;
+        if (currentList) currentGroup.appendChild(currentList);
+        els.sidebarTree.appendChild(currentGroup);
+      } else if (currentList) {
+        const c = row.change;
+        const active = ui.treeCursor && ui.treeCursor.kind === 'change' && ui.treeCursor.changeId === c.id;
+        const parts = splitPath(c.file || '');
+        currentList.appendChild(el('button', {
+          type: 'button',
+          class: 'tree-change-btn' + (active ? ' is-active' : '') + (c.reviewed ? ' is-reviewed' : ''),
+          'data-change-id': c.id,
+          'aria-current': active ? 'true' : null,
+          onclick: () => jumpToChange(row.areaIdx, c.id, 'tree'),
+        },
+        el('span', { class: 'tree-cursor-glyph', 'aria-hidden': 'true', text: active && ui.diffFocus === 'tree' ? '▶' : '' }),
+        el('span', { class: 'tree-change-main' },
+          el('span', { class: 'tree-change-sym', text: c.symbol || parts.base || c.file }),
+          el('span', { class: 'tree-change-file', title: c.file },
+            parts.dir ? el('span', { class: 'tree-file-dir', text: parts.dir }) : null,
+            el('span', { class: 'tree-file-base', text: parts.base })
+          )
+        ),
+        el('span', { class: 'tree-change-badges' },
+          (c.add > 0 || c.del > 0) ? el('span', { class: 'tree-delta', text: `+${c.add}/-${c.del}` }) : null,
+          c.risk ? el('span', { class: 'risk-dot', title: 'Risk: ' + c.risk },
+            el('span', { class: 'sr-only', text: 'Risk: ' + c.risk })
+          ) : null,
+          c.raised_signals > 0 ? el('span', { class: 'pill pill-warn pill-mono', text: '▲' + c.raised_signals, title: `${c.raised_signals} raised Signal${c.raised_signals === 1 ? '' : 's'}` }) : null,
+          c.threads_count > 0 ? el('span', {
+            class: 'pill pill-mono ' + (c.unresolved_count > 0 ? 'pill-info' : ''),
+            text: String(c.threads_count),
+            title: `${c.threads_count} thread${c.threads_count === 1 ? '' : 's'} (${c.unresolved_count} unresolved)`,
+          }) : null,
+          c.reviewed ? el('span', { class: 'check-mark', text: '✓', title: 'Reviewed', 'aria-label': 'Reviewed' }) : null
+        )));
+      }
     }
   }
 
-  function selectChange(id) {
-    if (!id) return;
-    ui.activeChangeId = id;
-    const areaIdx = areaOfChange(id);
-    if (areaIdx >= 0) ui.openAreas.add(areaIdx);
-    ui.inlineDraft = null;
-    ui.inlineReply = null;
-    ui.inlineReplyBody = '';
-    renderSidebar();
-    const activeBtn = els.sidebarTree.querySelector(`[data-change-id="${CSS.escape(id)}"]`);
-    if (activeBtn) activeBtn.scrollIntoView({ block: 'nearest' });
-    loadChange(id, false);
+  function renderAreaOverview(area) {
+    const st = ui.state;
+    const delta = areaDelta(area, st);
+    const links = edgesByAreaMap(st).get(area.index) || [];
+
+    const card = el('div', { class: 'area-overview-card' },
+      el('div', { class: 'area-overview-top' },
+        el('h2', { class: 'area-overview-title', text: area.title }),
+        el('div', { class: 'area-meta' },
+          area.risky ? el('span', { class: 'pill pill-risk', text: 'risk' }) : null,
+          area.raised_signals > 0 ? el('span', { class: 'pill pill-warn pill-mono', text: `▲${area.raised_signals} over` }) : null,
+          el('span', { class: 'stat-pair' },
+            el('span', { class: 'stat-add', text: '+' + delta.add }),
+            el('span', { class: 'stat-del', text: '-' + delta.del })
+          ),
+          !area.noise && !st.parsing && area.total > 0 ? renderProgress(area.done, area.total) : null
+        )
+      ),
+      area.summary ? el('p', { class: 'overview-summary' }, renderRich(area.summary)) : null,
+      area.why ? el('p', { class: 'area-why', style: 'margin-left:0' },
+        el('span', { class: 'area-why-label', text: '⚑ Check' }),
+        el('span', {}, renderRich(area.why))
+      ) : null
+    );
+
+    if (links.length > 0) {
+      const chips = el('div', { class: 'related-row' });
+      for (const item of links.slice(0, 10)) {
+        const otherIdx = item.dir === 'out' ? item.edge.to : item.edge.from;
+        const otherArea = st.areas.find((a) => a.index === otherIdx);
+        if (!otherArea) continue;
+        const arrow = item.dir === 'out' ? '→' : '←';
+        const txt = `${arrow} ${item.edge.kind} ${otherArea.title} (${item.edge.count})`;
+        chips.appendChild(el('button', {
+          type: 'button',
+          class: 'chip-link' + (item.edge.semantic ? ' is-semantic' : ''),
+          title: item.edge.label || txt,
+          onclick: () => openAreaInDiff(otherArea.index),
+        }, txt));
+      }
+      card.appendChild(chips);
+    }
+
+    const changeList = el('div', { class: 'overview-changes-list' });
+    for (const id of (area.change_ids || [])) {
+      const c = st.changes[id];
+      if (!c) continue;
+      changeList.appendChild(el('button', {
+        type: 'button',
+        class: 'overview-change-row' + (c.reviewed ? ' is-reviewed' : ''),
+        onclick: () => jumpToChange(area.index, c.id, 'code'),
+      },
+      el('span', { class: 'overview-change-main' },
+        el('span', { class: 'tree-change-sym', text: c.symbol || c.file }),
+        el('span', { class: 'change-file', text: c.file }),
+        c.role ? el('span', { class: 'change-role' }, renderRich(c.role)) : null
+      ),
+      el('span', { class: 'tree-change-badges' },
+        c.risk ? el('span', { class: 'pill pill-risk', text: c.risk }) : null,
+        c.raised_signals > 0 ? el('span', { class: 'pill pill-warn pill-mono', text: '▲' + c.raised_signals }) : null,
+        el('span', { class: 'stat-pair' },
+          el('span', { class: 'stat-add', text: '+' + c.add }),
+          el('span', { class: 'stat-del', text: '-' + c.del })
+        ),
+        c.reviewed ? el('span', { class: 'check-mark', text: '✓' }) : null
+      )));
+    }
+
+    els.codePane.appendChild(el('div', { class: 'area-overview' },
+      el('div', { class: 'area-overview-inner' },
+        card,
+        el('div', { class: 'pane-title', text: `Changes (${(area.change_ids || []).length})` }),
+        changeList
+      )
+    ));
   }
 
   function renderCodePane() {
     els.codePane.textContent = '';
     const st = ui.state;
+
+    if (ui.treeCursor && ui.treeCursor.kind === 'area') {
+      const area = (st.areas || []).find((a) => a.index === ui.treeCursor.areaIdx);
+      if (area) {
+        renderAreaOverview(area);
+        return;
+      }
+    }
+
     const detail = ui.changeCache;
 
     if (!ui.activeChangeId) {
@@ -1321,6 +1685,11 @@
       }, 'Split')
     );
 
+    const focusBadge = el('span', {
+      class: 'pill ' + (ui.diffFocus === 'code' ? 'pill-accent' : ''),
+      text: ui.diffFocus === 'code' ? 'Code focused' : '→ for line cursor',
+    });
+
     const header = el('div', { class: 'change-header' },
       el('div', { class: 'change-header-top' },
         el('div', { class: 'change-title-group' },
@@ -1333,7 +1702,7 @@
           detail.risk ? el('span', { class: 'pill pill-risk', text: 'risk: ' + detail.risk }) : null,
           detail.noise ? el('span', { class: 'pill', text: detail.noise }) : null
         ),
-        el('div', { class: 'change-actions' }, modeSwitch, revBtn)
+        el('div', { class: 'change-actions' }, focusBadge, modeSwitch, revBtn)
       ),
       detail.role ? el('p', { class: 'change-role' }, renderRich(detail.role)) : null
     );
@@ -1352,6 +1721,35 @@
         }));
       }
       header.appendChild(sigRow);
+    }
+
+    const relIn = detail.related_in || [];
+    const relOut = detail.related_out || [];
+    if (relIn.length > 0 || relOut.length > 0) {
+      const relRow = el('div', { class: 'related-row' });
+      if (relIn.length > 0) {
+        relRow.appendChild(el('span', { class: 'related-label', text: '← used by' }));
+        for (const lk of relIn.slice(0, 5)) {
+          relRow.appendChild(el('button', {
+            type: 'button',
+            class: 'chip-link is-semantic',
+            title: `${lk.kind}: ${lk.file}`,
+            onclick: () => jumpToChange(lk.area_index, lk.change_id, 'tree'),
+          }, lk.symbol || lk.file));
+        }
+      }
+      if (relOut.length > 0) {
+        relRow.appendChild(el('span', { class: 'related-label', text: '→ uses' }));
+        for (const lk of relOut.slice(0, 5)) {
+          relRow.appendChild(el('button', {
+            type: 'button',
+            class: 'chip-link is-semantic',
+            title: `${lk.kind}: ${lk.file}`,
+            onclick: () => jumpToChange(lk.area_index, lk.change_id, 'tree'),
+          }, lk.symbol || lk.file));
+        }
+      }
+      header.appendChild(relRow);
     }
 
     els.codePane.appendChild(header);
@@ -1381,12 +1779,17 @@
       }
     }
 
+    const rangeMin = ui.visualAnchor !== null ? Math.min(ui.visualAnchor, ui.codeLineCursor) : -1;
+    const rangeMax = ui.visualAnchor !== null ? Math.max(ui.visualAnchor, ui.codeLineCursor) : -1;
+
     const table = el('table', { class: 'diff-table ' + (ui.diffMode === 'split' ? 'is-split' : 'is-unified') });
     const tbody = el('tbody');
-    const colSpan = ui.diffMode === 'split' ? 8 : 5;
+    const colSpan = ui.diffMode === 'split' ? 9 : 6;
 
     if (ui.diffMode === 'unified') {
-      for (const line of detail.lines) {
+      detail.lines.forEach((line, rowIdx) => {
+        const isCursor = ui.diffFocus === 'code' && rowIdx === ui.codeLineCursor;
+        const inRange = ui.diffFocus === 'code' && rangeMin >= 0 && rowIdx >= rangeMin && rowIdx <= rangeMax;
         const kindCls = line.kind === '+' ? 'kind-add' : line.kind === '-' ? 'kind-del' : '';
         const signCls = line.kind === '+' ? 'is-add' : line.kind === '-' ? 'is-del' : '';
         const side = line.kind === '-' ? 'LEFT' : 'RIGHT';
@@ -1394,14 +1797,23 @@
         const codeCell = el('td', { class: 'code-cell' });
         codeCell.innerHTML = line.html || ' ';
 
-        tbody.appendChild(el('tr', { class: `diff-line-row ${kindCls}`.trim(), 'data-line-index': String(line.index) },
+        tbody.appendChild(el('tr', {
+          class: `diff-line-row ${kindCls}${isCursor ? ' is-cursor' : ''}${inRange ? ' is-in-range' : ''}`.trim(),
+          'data-row-idx': String(rowIdx),
+          'data-line-index': String(line.index),
+          onclick: (ev) => {
+            if (ev.target && ev.target.closest('button')) return;
+            setCodeCursor(rowIdx, false);
+          },
+        },
+          el('td', { class: 'gutter-cursor', 'aria-hidden': 'true', text: isCursor ? '▸' : '' }),
           el('td', { class: 'gutter-num', text: line.old ? String(line.old) : '' }),
           el('td', { class: 'gutter-num', text: line.new ? String(line.new) : '' }),
           el('td', { class: 'gutter-act' },
             !st.is_commit && lineNum > 0 ? el('button', {
               type: 'button',
               class: 'add-comment-btn',
-              title: 'Add Draft Comment',
+              title: 'Add Draft Comment (c)',
               'aria-label': `Add Draft Comment on line ${lineNum}`,
               onclick: () => openInlineComposer({ path: detail.file, side, line: lineNum, lineIndex: line.index, index: -1, body: '', suggestion: null }),
             }, '+') : null
@@ -1411,15 +1823,25 @@
         ));
 
         appendAnnotations(tbody, colSpan, detail, line.index, draftsByLine.get(line.index), threadsByLine.get(line.index));
-      }
+      });
     } else {
-      for (const row of (detail.split_rows || [])) {
-        const tr = el('tr', { class: 'diff-line-row' });
+      (detail.split_rows || []).forEach((row, rowIdx) => {
+        const isCursor = ui.diffFocus === 'code' && rowIdx === ui.codeLineCursor;
+        const inRange = ui.diffFocus === 'code' && rangeMin >= 0 && rowIdx >= rangeMin && rowIdx <= rangeMax;
+        const tr = el('tr', {
+          class: `diff-line-row${isCursor ? ' is-cursor' : ''}${inRange ? ' is-in-range' : ''}`,
+          'data-row-idx': String(rowIdx),
+          onclick: (ev) => {
+            if (ev.target && ev.target.closest('button')) return;
+            setCodeCursor(rowIdx, false);
+          },
+        });
         const lineIndices = [];
         if (row.left) lineIndices.push(row.left.index);
         if (row.right && (!row.left || row.right.index !== row.left.index)) lineIndices.push(row.right.index);
         if (lineIndices.length > 0) tr.setAttribute('data-line-index', String(lineIndices[0]));
 
+        tr.appendChild(el('td', { class: 'gutter-cursor', 'aria-hidden': 'true', text: isCursor ? '▸' : '' }));
         appendSplitHalf(tr, row.left, detail.file, 'LEFT', st.is_commit, false);
         appendSplitHalf(tr, row.right, detail.file, 'RIGHT', st.is_commit, true);
         tbody.appendChild(tr);
@@ -1427,7 +1849,7 @@
         for (const li of lineIndices) {
           appendAnnotations(tbody, colSpan, detail, li, draftsByLine.get(li), threadsByLine.get(li));
         }
-      }
+      });
     }
 
     table.appendChild(tbody);
@@ -1444,6 +1866,96 @@
     }
 
     els.codePane.appendChild(scroll);
+  }
+
+  function setCodeCursor(rowIdx, scrollIntoView) {
+    const detail = ui.changeCache;
+    if (!detail) return;
+    const total = rowCountForDetail(detail);
+    if (total === 0) return;
+    const clamped = Math.min(total - 1, Math.max(0, rowIdx));
+    const focusChanged = ui.diffFocus !== 'code';
+    ui.diffFocus = 'code';
+    document.body.dataset.diffFocus = 'code';
+    ui.codeLineCursor = clamped;
+
+    if (focusChanged || ui.visualAnchor !== null) {
+      renderSidebar();
+      renderCodePane();
+      renderKeybar();
+    } else {
+      const prev = els.codePane.querySelector('tr.is-cursor');
+      if (prev) {
+        prev.classList.remove('is-cursor');
+        const g = prev.querySelector('.gutter-cursor');
+        if (g) g.textContent = '';
+      }
+      const next = els.codePane.querySelector(`tr[data-row-idx="${clamped}"]`);
+      if (next) {
+        next.classList.add('is-cursor');
+        const g = next.querySelector('.gutter-cursor');
+        if (g) g.textContent = '▸';
+      }
+    }
+    if (scrollIntoView) {
+      const target = els.codePane.querySelector(`tr[data-row-idx="${clamped}"]`);
+      if (target) target.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function activeLineAtCursor(preferRight) {
+    const detail = ui.changeCache;
+    if (!detail) return null;
+    if (ui.diffMode === 'split') {
+      const row = (detail.split_rows || [])[ui.codeLineCursor];
+      if (!row) return null;
+      const line = preferRight ? (row.right || row.left) : (row.right || row.left);
+      if (!line) return null;
+      const side = line.kind === '-' ? 'LEFT' : 'RIGHT';
+      const num = side === 'LEFT' ? line.old : line.new;
+      return { line, side, num, lineIndex: line.index };
+    }
+    const line = (detail.lines || [])[ui.codeLineCursor];
+    if (!line) return null;
+    const side = line.kind === '-' ? 'LEFT' : 'RIGHT';
+    const num = side === 'LEFT' ? line.old : line.new;
+    return { line, side, num, lineIndex: line.index };
+  }
+
+  function activeRangeAtCursor(preferRight) {
+    const detail = ui.changeCache;
+    const single = activeLineAtCursor(preferRight);
+    if (!single || ui.visualAnchor === null) return single ? Object.assign({ start: 0 }, single) : null;
+    const lo = Math.min(ui.visualAnchor, ui.codeLineCursor);
+    const hi = Math.max(ui.visualAnchor, ui.codeLineCursor);
+    const lineAt = (r) => {
+      if (ui.diffMode === 'split') {
+        const row = (detail.split_rows || [])[r];
+        return row ? (single.side === 'LEFT' ? row.left : (row.right || row.left)) : null;
+      }
+      return (detail.lines || [])[r] || null;
+    };
+    const nums = [];
+    let endLineIndex = single.lineIndex;
+    for (let r = lo; r <= hi; r++) {
+      const l = lineAt(r);
+      if (!l) continue;
+      const n = single.side === 'LEFT' ? l.old : l.new;
+      if (n > 0) {
+        nums.push(n);
+        endLineIndex = l.index;
+      }
+    }
+    if (nums.length === 0) return Object.assign({ start: 0 }, single);
+    const start = nums[0];
+    const end = nums[nums.length - 1];
+    return {
+      line: single.line,
+      side: single.side,
+      start: start === end ? 0 : start,
+      num: end,
+      lineIndex: endLineIndex,
+    };
   }
 
   function appendSplitHalf(tr, line, file, defaultSide, isCommit, isRightHalf) {
@@ -1475,7 +1987,7 @@
         !isCommit && num > 0 ? el('button', {
           type: 'button',
           class: `add-comment-btn ${btnSideCls}`,
-          title: 'Add Draft Comment',
+          title: 'Add Draft Comment (c)',
           'aria-label': `Add Draft Comment on ${side.toLowerCase()} line ${num}`,
           onclick: () => openInlineComposer({ path: file, side, line: num, lineIndex: line.index, index: -1, body: '', suggestion: null }),
         }, '+') : null
@@ -1546,10 +2058,14 @@
   function openInlineComposer(draft) {
     ui.inlineReply = null;
     ui.inlineReplyBody = '';
+    ui.visualAnchor = null;
     ui.inlineDraft = Object.assign({ start: 0, useSuggestion: draft.suggestion !== null && draft.suggestion !== undefined }, draft);
     renderCodePane();
-    const ta = els.codePane.querySelector('#inline-draft-body');
-    if (ta) ta.focus();
+    const ta = els.codePane.querySelector(draft.focusSuggestion ? '#inline-draft-suggestion' : '#inline-draft-body');
+    if (ta) {
+      ta.focus();
+      ta.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   function buildDraftComposer(d) {
@@ -1637,12 +2153,13 @@
       onclick: submitDraft,
     }, d.index >= 0 ? 'Update Draft' : 'Save Draft');
 
+    const lineRange = d.start ? `${d.start}-${d.line}` : String(d.line);
     return el('div', { class: 'inline-card is-draft' },
       el('div', { class: 'inline-card-head' },
         el('label', {
           for: 'inline-draft-body',
           class: 'inline-card-author',
-          text: `${d.index >= 0 ? 'Edit Draft Comment' : 'New Draft Comment'} · ${d.side} line ${d.line}`,
+          text: `${d.index >= 0 ? 'Edit Draft Comment' : 'New Draft Comment'} · ${d.side} line ${lineRange}`,
         }),
         sugCheck
       ),
@@ -1806,6 +2323,9 @@
         ui.changeCache.reviewed = reviewed;
       }
       render();
+      if (reviewed && ui.unreviewedOnly) {
+        stepUnreviewed(1);
+      }
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
@@ -1816,7 +2336,12 @@
   function setDiffMode(mode) {
     ui.diffMode = mode;
     localStorage.setItem('r3_diff_mode', mode);
+    ui.visualAnchor = null;
+    if (ui.changeCache) {
+      ui.codeLineCursor = Math.min(ui.codeLineCursor, Math.max(0, rowCountForDetail(ui.changeCache) - 1));
+    }
     renderCodePane();
+    renderKeybar();
   }
 
   function updateSummaryHint(savedText) {
@@ -1836,6 +2361,19 @@
     }
   }
 
+  function startDrawerEdit(idx) {
+    const d = ui.draft.comments[idx];
+    if (!d) return;
+    ui.drawerSelectedIdx = idx;
+    ui.drawerEditIdx = idx;
+    ui.drawerEditBody = d.body || '';
+    ui.drawerEditSuggestion = d.suggestion !== undefined && d.suggestion !== null ? d.suggestion : '';
+    ui.drawerEditUseSuggestion = d.suggestion !== undefined && d.suggestion !== null;
+    renderDrawer();
+    const ta = els.drawerBody.querySelector('textarea');
+    if (ta) ta.focus();
+  }
+
   function renderDrawer() {
     const st = ui.state;
     const show = ui.drawerOpen && st && st.screen === 'pr' && !st.is_commit;
@@ -1843,6 +2381,11 @@
     if (!show) return;
 
     const count = ui.draft.comments.length;
+    if (count > 0) {
+      ui.drawerSelectedIdx = Math.min(Math.max(0, ui.drawerSelectedIdx), count - 1);
+    } else {
+      ui.drawerSelectedIdx = 0;
+    }
     els.drawerSub.textContent = `${count} Draft Comment${count === 1 ? '' : 's'} ready to submit`;
     if (document.activeElement !== els.reviewSummary) {
       els.reviewSummary.value = ui.draft.summary || '';
@@ -1860,7 +2403,7 @@
     els.drawerBody.textContent = '';
     if (count === 0) {
       els.drawerBody.appendChild(el('div', { class: 'empty-state is-compact' },
-        el('p', { class: 'empty-body', text: 'No Draft Comments yet. Hover any diff line in Diff view and click + to add one.' })
+        el('p', { class: 'empty-body', text: 'No Draft Comments yet. Enter a Change in Diff view and press c (or click + on a line) to add one.' })
       ));
       return;
     }
@@ -1926,7 +2469,7 @@
             }
           },
         }, 'Save');
-        els.drawerBody.appendChild(el('div', { class: 'drawer-item' },
+        els.drawerBody.appendChild(el('div', { class: 'drawer-item is-selected' },
           el('span', { class: 'inline-card-author', text: `${d.path}:${d.line} (${d.side})` }),
           bodyTa,
           sugToggle,
@@ -1939,29 +2482,26 @@
         return;
       }
 
-      els.drawerBody.appendChild(el('div', { class: 'drawer-item' },
+      els.drawerBody.appendChild(el('div', {
+        class: 'drawer-item' + (ui.drawerSelectedIdx === idx ? ' is-selected' : ''),
+        onclick: () => { ui.drawerSelectedIdx = idx; renderDrawer(); },
+      },
         el('div', { class: 'inline-card-head' },
           el('button', {
             type: 'button',
             class: 'drawer-item-loc',
-            onclick: () => jumpToDraft(d),
+            onclick: (ev) => { ev.stopPropagation(); jumpToDraft(d); },
           }, `${d.path}:${d.start ? d.start + '-' : ''}${d.line} · ${d.side}`),
           el('div', { class: 'inline-actions' },
             el('button', {
               type: 'button',
               class: 'btn btn-flat btn-sm',
-              onclick: () => {
-                ui.drawerEditIdx = idx;
-                ui.drawerEditBody = d.body || '';
-                ui.drawerEditSuggestion = d.suggestion !== undefined && d.suggestion !== null ? d.suggestion : '';
-                ui.drawerEditUseSuggestion = d.suggestion !== undefined && d.suggestion !== null;
-                renderDrawer();
-              },
+              onclick: (ev) => { ev.stopPropagation(); startDrawerEdit(idx); },
             }, 'Edit'),
             el('button', {
               type: 'button',
               class: 'btn btn-danger btn-sm',
-              onclick: () => deleteDraftComment(idx),
+              onclick: (ev) => { ev.stopPropagation(); deleteDraftComment(idx); },
             }, 'Delete')
           )
         ),
@@ -1993,16 +2533,21 @@
       }
     }
     setDrawerOpen(false);
-    ui.prTab = 'diff';
-    ui.activeChangeId = matchedChange.id;
     const areaIdx = areaOfChange(matchedChange.id);
+    ui.prTab = 'diff';
+    ui.diffFocus = 'code';
+    ui.activeChangeId = matchedChange.id;
+    ui.treeCursor = { kind: 'change', areaIdx, changeId: matchedChange.id };
     if (areaIdx >= 0) ui.openAreas.add(areaIdx);
     render();
     if (matchedDetail) {
       ui.changeCache = matchedDetail;
+      if (ui.pendingScrollLine !== null) {
+        ui.codeLineCursor = rowIndexForLineIndex(matchedDetail, ui.pendingScrollLine);
+      }
       renderCodePane();
       if (ui.pendingScrollLine !== null) {
-        const row = els.codePane.querySelector(`[data-line-index="${ui.pendingScrollLine}"]`);
+        const row = els.codePane.querySelector(`[data-row-idx="${ui.codeLineCursor}"]`);
         if (row) row.scrollIntoView({ block: 'center' });
         ui.pendingScrollLine = null;
       }
@@ -2081,25 +2626,14 @@
     }
   }
 
-  function disarmApprove() {
-    ui.approveArmed = false;
-    clearTimeout(ui.approveTimer);
-    ui.approveTimer = null;
-  }
-
-  async function handleApproveClick() {
+  async function handleApproveAction() {
     const st = ui.state;
-    if (!st || !st.pr || st.pr.viewer_did_author) return;
-    if (!ui.approveArmed) {
-      ui.approveArmed = true;
-      renderTopbar(st);
-      ui.approveTimer = setTimeout(() => {
-        disarmApprove();
-        if (ui.state) renderTopbar(ui.state);
-      }, 5000);
+    if (!st || !st.pr || st.is_commit || st.pr.viewer_did_author) return;
+    if (ui.armedKey !== 'Y') {
+      armKey('Y');
       return;
     }
-    disarmApprove();
+    disarmKey();
     els.btnApprove.disabled = true;
     try {
       const res = await api('/api/pr/approve', {
@@ -2114,10 +2648,13 @@
     } catch (err) {
       showToast(err.message, 'error');
       renderTopbar(st);
+      renderKeybar();
     }
   }
 
   async function triggerOverview() {
+    const st = ui.state;
+    if (!st || !st.llm_enabled || st.parsing) return;
     try {
       applyState(await api('/api/pr/overview', { method: 'POST' }));
       render();
@@ -2126,17 +2663,27 @@
     }
   }
 
-  function stepChange(delta) {
-    const ids = visibleChangeIds();
-    if (ids.length === 0) return;
-    if (ui.prTab !== 'diff') ui.prTab = 'diff';
-    const idx = ids.indexOf(ui.activeChangeId);
-    const nextIdx = idx < 0 ? 0 : (idx + delta + ids.length) % ids.length;
-    render();
-    selectChange(ids[nextIdx]);
+  function stepTreeRow(delta) {
+    const rows = visibleTreeRows();
+    if (rows.length === 0) return;
+    let idx = rows.findIndex((r) => {
+      if (!ui.treeCursor) return false;
+      if (ui.treeCursor.kind === 'area') return r.kind === 'area' && r.areaIdx === ui.treeCursor.areaIdx;
+      return r.kind === 'change' && r.changeId === ui.treeCursor.changeId;
+    });
+    if (idx < 0) idx = 0;
+    else idx = Math.min(rows.length - 1, Math.max(0, idx + delta));
+    const target = rows[idx];
+    if (target.kind === 'area') {
+      ui.treeCursor = { kind: 'area', areaIdx: target.areaIdx };
+      render();
+      scrollSidebarToCursor();
+    } else {
+      jumpToChange(target.areaIdx, target.changeId, 'tree');
+    }
   }
 
-  function nextUnreviewed() {
+  function stepUnreviewed(delta) {
     const st = ui.state;
     if (!st || st.screen !== 'pr' || st.parsing) return;
     const all = [];
@@ -2144,21 +2691,114 @@
       if (area.noise) continue;
       for (const id of area.change_ids) {
         const c = st.changes[id];
-        if (c && !c.noise) all.push(id);
+        if (c && !c.noise) all.push({ areaIdx: area.index, id });
       }
     }
     if (all.length === 0) return;
-    const start = Math.max(0, all.indexOf(ui.activeChangeId) + 1);
-    for (let i = 0; i < all.length; i++) {
-      const id = all[(start + i) % all.length];
-      if (!st.changes[id].reviewed) {
-        ui.prTab = 'diff';
-        render();
-        selectChange(id);
+    const curIdx = all.findIndex((x) => x.id === ui.activeChangeId);
+    for (let step = 1; step <= all.length; step++) {
+      const idx = curIdx < 0
+        ? (delta > 0 ? step - 1 : all.length - step)
+        : (curIdx + delta * step + all.length * 2) % all.length;
+      const item = all[idx];
+      if (!st.changes[item.id].reviewed) {
+        jumpToChange(item.areaIdx, item.id, ui.diffFocus === 'code' ? 'code' : 'tree');
         return;
       }
     }
     showToast('All Changes are Reviewed', 'ok');
+  }
+
+  async function jumpToNextUnresolvedThread() {
+    const st = ui.state;
+    if (!st || st.screen !== 'pr') return;
+    const ordered = [];
+    for (const area of (st.areas || [])) {
+      for (const id of area.change_ids) {
+        const c = st.changes[id];
+        if (c && c.unresolved_count > 0) ordered.push({ areaIdx: area.index, id });
+      }
+    }
+    if (ordered.length === 0) {
+      showToast('No unresolved threads in this PR', 'ok');
+      return;
+    }
+    const curIdx = ordered.findIndex((x) => x.id === ui.activeChangeId);
+    const next = ordered[(curIdx + 1) % ordered.length];
+    try {
+      const detail = await api('/api/change?id=' + encodeURIComponent(next.id));
+      const thread = (detail.threads || []).find((t) => !t.resolved && t.line_index >= 0);
+      ui.prTab = 'diff';
+      ui.diffFocus = 'code';
+      ui.openAreas.add(next.areaIdx);
+      ui.activeChangeId = next.id;
+      ui.treeCursor = { kind: 'change', areaIdx: next.areaIdx, changeId: next.id };
+      ui.changeCache = detail;
+      ui.codeLineCursor = thread ? rowIndexForLineIndex(detail, thread.line_index) : defaultCursorRow(detail);
+      render();
+      scrollSidebarToCursor();
+      const row = els.codePane.querySelector(`[data-row-idx="${ui.codeLineCursor}"]`);
+      if (row) row.scrollIntoView({ block: 'center' });
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  function openComposerAtCursor(asSuggestion) {
+    const st = ui.state;
+    const detail = ui.changeCache;
+    if (!st || st.is_commit || !detail) return;
+    const info = activeRangeAtCursor(asSuggestion);
+    if (!info || info.num <= 0) {
+      showToast('No commentable line at cursor', 'error');
+      return;
+    }
+    if (asSuggestion && info.side !== 'RIGHT') {
+      showToast('Suggestions only apply to added or context (RIGHT) lines', 'error');
+      return;
+    }
+    const existing = (detail.drafts || []).find((d) => d.line_index === info.lineIndex && d.side === info.side);
+    if (existing && !ui.visualAnchor) {
+      openInlineComposer({
+        path: detail.file,
+        side: existing.side,
+        start: existing.start || 0,
+        line: existing.line,
+        lineIndex: info.lineIndex,
+        index: existing.index,
+        body: existing.body || '',
+        suggestion: existing.suggestion !== undefined ? existing.suggestion : (asSuggestion ? '' : null),
+        useSuggestion: asSuggestion || (existing.suggestion !== undefined && existing.suggestion !== null),
+        focusSuggestion: asSuggestion,
+      });
+      return;
+    }
+    openInlineComposer({
+      path: detail.file,
+      side: info.side,
+      start: info.start || 0,
+      line: info.num,
+      lineIndex: info.lineIndex,
+      index: -1,
+      body: '',
+      suggestion: asSuggestion ? '' : null,
+      useSuggestion: Boolean(asSuggestion),
+      focusSuggestion: asSuggestion,
+    });
+  }
+
+  function threadAtCursor() {
+    const detail = ui.changeCache;
+    const info = activeLineAtCursor(true);
+    if (!detail || !info) return null;
+    return (detail.threads || []).find((t) => t.line_index === info.lineIndex) || null;
+  }
+
+  function draftAtCursor() {
+    const detail = ui.changeCache;
+    const info = activeLineAtCursor(true);
+    if (!detail || !info) return null;
+    return (detail.drafts || []).find((d) => d.line_index === info.lineIndex) || null;
   }
 
   function isEditableTarget(node) {
@@ -2169,9 +2809,10 @@
 
   function handleKeydown(ev) {
     if (ev.key === 'Escape') {
-      if (ui.approveArmed) {
-        disarmApprove();
+      if (ui.armedKey) {
+        disarmKey();
         if (ui.state) renderTopbar(ui.state);
+        renderKeybar();
         return;
       }
       if (ui.helpOpen) {
@@ -2186,100 +2827,364 @@
         return;
       }
       if (ui.drawerOpen) {
-        setDrawerOpen(false);
+        if (ui.drawerEditIdx >= 0) {
+          ui.drawerEditIdx = -1;
+          renderDrawer();
+        } else {
+          setDrawerOpen(false);
+        }
         return;
+      }
+      if (isEditableTarget(document.activeElement)) {
+        document.activeElement.blur();
+        return;
+      }
+      if (ui.state && ui.state.screen === 'pr' && ui.prTab === 'diff') {
+        if (ui.visualAnchor !== null) {
+          ui.visualAnchor = null;
+          renderCodePane();
+          renderKeybar();
+          return;
+        }
+        if (ui.diffFocus === 'code') {
+          ui.diffFocus = 'tree';
+          render();
+          scrollSidebarToCursor();
+          return;
+        }
       }
       return;
     }
+
     if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
     if (isEditableTarget(document.activeElement)) return;
     const st = ui.state;
     if (!st) return;
 
-    switch (ev.key) {
-      case '?':
+    // Disarm any armed double-press key when a different key is pressed.
+    if (ui.armedKey && ev.key !== ui.armedKey) {
+      disarmKey();
+      renderTopbar(st);
+      renderKeybar();
+    }
+
+    // Pending Review drawer keyboard navigation.
+    if (ui.drawerOpen) {
+      const count = ui.draft.comments.length;
+      if (ev.key === 'ArrowDown' || ev.key === 'j') {
+        if (count > 0) {
+          ev.preventDefault();
+          ui.drawerSelectedIdx = Math.min(count - 1, ui.drawerSelectedIdx + 1);
+          renderDrawer();
+        }
+        return;
+      }
+      if (ev.key === 'ArrowUp' || ev.key === 'k') {
+        if (count > 0) {
+          ev.preventDefault();
+          ui.drawerSelectedIdx = Math.max(0, ui.drawerSelectedIdx - 1);
+          renderDrawer();
+        }
+        return;
+      }
+      if ((ev.key === 'e' || ev.key === 'Enter') && count > 0) {
         ev.preventDefault();
-        setHelpOpen(!ui.helpOpen);
-        break;
-      case '/':
+        startDrawerEdit(ui.drawerSelectedIdx);
+        return;
+      }
+      if (ev.key === 'x' && count > 0) {
         ev.preventDefault();
-        if (st.screen === 'inbox') {
-          const inp = document.getElementById('inbox-filter');
-          if (inp) inp.focus();
+        deleteDraftComment(ui.drawerSelectedIdx);
+        return;
+      }
+      if (ev.key === 's') {
+        ev.preventDefault();
+        els.reviewSummary.focus();
+        return;
+      }
+      if (ev.key === 'P' || ev.key === 'p') {
+        ev.preventDefault();
+        setDrawerOpen(false);
+        return;
+      }
+      return;
+    }
+
+    if (ev.key === '?') {
+      ev.preventDefault();
+      setHelpOpen(!ui.helpOpen);
+      return;
+    }
+    if (ev.key === 'T') {
+      ev.preventDefault();
+      toggleColorMode();
+      return;
+    }
+    if (ev.key === '/') {
+      ev.preventDefault();
+      if (st.screen === 'inbox') {
+        const inp = document.getElementById('inbox-filter');
+        if (inp) inp.focus();
+      } else {
+        ui.prTab = 'diff';
+        if (ui.sidebarCollapsed) toggleSidebar();
+        ui.diffFocus = 'tree';
+        render();
+        els.diffFilter.focus();
+      }
+      return;
+    }
+
+    // Inbox screen navigation.
+    if (st.screen === 'inbox') {
+      if (ev.key === 'ArrowDown' || ev.key === 'j') {
+        ev.preventDefault();
+        stepInbox(1);
+      } else if (ev.key === 'ArrowUp' || ev.key === 'k') {
+        ev.preventDefault();
+        stepInbox(-1);
+      } else if (ev.key === 'Tab' && ui.inboxData && ui.inboxData.has_repo && !ui.inboxData.bare) {
+        ev.preventDefault();
+        ui.inboxTab = ui.inboxTab === 'prs' ? 'commits' : 'prs';
+        ui.inboxSelectedIdx = 0;
+        renderInbox();
+        renderKeybar();
+      } else if (ev.key === 'Enter') {
+        const rows = els.viewInbox.querySelectorAll('.inbox-row');
+        const sel = rows[ui.inboxSelectedIdx];
+        if (sel && sel.dataset.inboxTarget) {
+          ev.preventDefault();
+          openPRTarget(sel.dataset.inboxTarget, false);
+        }
+      }
+      return;
+    }
+
+    // PR global shortcuts (Map and Diff).
+    if (ev.key === 'Tab' || ev.key === 'm') {
+      ev.preventDefault();
+      ui.visualAnchor = null;
+      if (ui.prTab === 'map') {
+        const nonNoise = (st.areas || []).filter((a) => !a.noise);
+        const targetArea = nonNoise[ui.mapSelectedIdx] || (st.areas || [])[0];
+        if (targetArea) {
+          openAreaInDiff(targetArea.index);
         } else {
           ui.prTab = 'diff';
-          if (ui.sidebarCollapsed) toggleSidebar();
           render();
-          els.diffFilter.focus();
         }
-        break;
-      case 'j':
+      } else {
+        ui.prTab = 'map';
+        render();
+      }
+      return;
+    }
+    if (ev.key === 'g' && st.llm_enabled && !st.parsing) {
+      ev.preventDefault();
+      if (ui.armedKey === 'g') {
+        disarmKey();
+        renderKeybar();
+        triggerOverview();
+      } else {
+        armKey('g');
+      }
+      return;
+    }
+    if (ev.key === 'Y' && !st.is_commit && st.pr && !st.pr.viewer_did_author) {
+      ev.preventDefault();
+      handleApproveAction();
+      return;
+    }
+    if ((ev.key === 'P' || ev.key === 'p') && !st.is_commit) {
+      ev.preventDefault();
+      setDrawerOpen(!ui.drawerOpen);
+      return;
+    }
+    if (ev.key === 'n') {
+      ev.preventDefault();
+      stepUnreviewed(1);
+      return;
+    }
+    if (ev.key === 'N') {
+      ev.preventDefault();
+      stepUnreviewed(-1);
+      return;
+    }
+    if (ev.key === '>') {
+      ev.preventDefault();
+      jumpToNextUnresolvedThread();
+      return;
+    }
+    if (ev.key === 'u') {
+      ev.preventDefault();
+      ui.unreviewedOnly = !ui.unreviewedOnly;
+      ui.prTab = 'diff';
+      render();
+      if (ui.unreviewedOnly && ui.activeChangeId && st.changes[ui.activeChangeId] && st.changes[ui.activeChangeId].reviewed) {
+        stepUnreviewed(1);
+      }
+      return;
+    }
+
+    // Map view shortcuts.
+    if (ui.prTab === 'map') {
+      if (ev.key === 'ArrowDown' || ev.key === 'j') {
         ev.preventDefault();
-        if (st.screen === 'inbox') stepInbox(1);
-        else if (st.screen === 'pr') stepChange(1);
-        break;
-      case 'k':
+        stepMapArea(1);
+      } else if (ev.key === 'ArrowUp' || ev.key === 'k') {
         ev.preventDefault();
-        if (st.screen === 'inbox') stepInbox(-1);
-        else if (st.screen === 'pr') stepChange(-1);
-        break;
-      case 'Enter':
-        if (st.screen === 'inbox' && ui.inboxSelectedIdx >= 0) {
-          const rows = els.viewInbox.querySelectorAll('.inbox-row');
-          const sel = rows[ui.inboxSelectedIdx];
-          if (sel && sel.dataset.inboxTarget) {
-            ev.preventDefault();
-            openPRTarget(sel.dataset.inboxTarget, false);
+        stepMapArea(-1);
+      } else if (ev.key === 'Enter' || ev.key === 'ArrowRight' || ev.key === 'l') {
+        const nonNoise = (st.areas || []).filter((a) => !a.noise);
+        const sel = nonNoise[ui.mapSelectedIdx] || (st.areas || [])[0];
+        if (sel) {
+          ev.preventDefault();
+          openAreaInDiff(sel.index);
+        }
+      }
+      return;
+    }
+
+    // Diff view shortcuts.
+    if (ev.key === 's') {
+      ev.preventDefault();
+      setDiffMode(ui.diffMode === 'unified' ? 'split' : 'unified');
+      return;
+    }
+    if (ev.key === 'z' || ev.key === '[') {
+      ev.preventDefault();
+      toggleSidebar();
+      return;
+    }
+    if (ev.key === 'x' && !st.parsing && ui.treeCursor && ui.treeCursor.kind === 'change' && ui.activeChangeId) {
+      ev.preventDefault();
+      const cur = st.changes[ui.activeChangeId];
+      if (cur) toggleReviewed(cur.id, !cur.reviewed);
+      return;
+    }
+
+    if (ui.diffFocus === 'code') {
+      const total = rowCountForDetail(ui.changeCache);
+      if (ev.key === 'ArrowDown' || ev.key === 'j') {
+        ev.preventDefault();
+        if (total > 0) setCodeCursor(ui.codeLineCursor + 1, true);
+      } else if (ev.key === 'ArrowUp' || ev.key === 'k') {
+        ev.preventDefault();
+        if (total > 0) setCodeCursor(ui.codeLineCursor - 1, true);
+      } else if (ev.key === 'PageDown') {
+        ev.preventDefault();
+        if (total > 0) setCodeCursor(ui.codeLineCursor + 15, true);
+      } else if (ev.key === 'PageUp') {
+        ev.preventDefault();
+        if (total > 0) setCodeCursor(ui.codeLineCursor - 15, true);
+      } else if (ev.key === 'ArrowLeft' || ev.key === 'h') {
+        ev.preventDefault();
+        ui.visualAnchor = null;
+        if (ui.sidebarCollapsed) toggleSidebar();
+        ui.diffFocus = 'tree';
+        render();
+        scrollSidebarToCursor();
+      } else if (ev.key === 'v' && !st.is_commit) {
+        ev.preventDefault();
+        ui.visualAnchor = ui.visualAnchor === null ? ui.codeLineCursor : null;
+        renderCodePane();
+        renderKeybar();
+      } else if (ev.key === 'c' && !st.is_commit) {
+        ev.preventDefault();
+        openComposerAtCursor(false);
+      } else if (ev.key === 'S' && !st.is_commit) {
+        ev.preventDefault();
+        openComposerAtCursor(true);
+      } else if (ev.key === 'r' && !st.is_commit) {
+        const th = threadAtCursor();
+        if (th) {
+          ev.preventDefault();
+          ui.inlineDraft = null;
+          ui.inlineReply = th.id;
+          ui.inlineReplyBody = '';
+          renderCodePane();
+          const ta = els.codePane.querySelector('#inline-reply-body');
+          if (ta) ta.focus();
+        }
+      } else if (ev.key === 'R' && !st.is_commit) {
+        const th = threadAtCursor();
+        if (th) {
+          ev.preventDefault();
+          setThreadResolved(th.id, !th.resolved);
+        }
+      } else if (ev.key === 'X' && !st.is_commit) {
+        const dr = draftAtCursor();
+        if (dr) {
+          ev.preventDefault();
+          if (ui.armedKey === 'X') {
+            disarmKey();
+            renderKeybar();
+            deleteDraftComment(dr.index);
+          } else {
+            armKey('X');
           }
         }
-        break;
-      case 'x':
-        if (st.screen === 'pr' && ui.prTab === 'diff' && ui.activeChangeId && !st.parsing) {
-          ev.preventDefault();
-          const cur = st.changes[ui.activeChangeId];
-          if (cur) toggleReviewed(cur.id, !cur.reviewed);
-        }
-        break;
-      case 'n':
-        if (st.screen === 'pr') {
-          ev.preventDefault();
-          nextUnreviewed();
-        }
-        break;
-      case 'u':
-        if (st.screen === 'pr') {
-          ev.preventDefault();
-          ui.unreviewedOnly = !ui.unreviewedOnly;
-          ui.prTab = 'diff';
+      }
+      return;
+    }
+
+    // Diff Tree focus shortcuts.
+    if (ev.key === 'ArrowDown' || ev.key === 'j') {
+      ev.preventDefault();
+      stepTreeRow(1);
+    } else if (ev.key === 'ArrowUp' || ev.key === 'k') {
+      ev.preventDefault();
+      stepTreeRow(-1);
+    } else if (ev.key === 'ArrowRight' || ev.key === 'l' || ev.key === 'Enter') {
+      ev.preventDefault();
+      if (!ui.treeCursor) {
+        stepTreeRow(0);
+        return;
+      }
+      if (ui.treeCursor.kind === 'area') {
+        const areaIdx = ui.treeCursor.areaIdx;
+        const area = (st.areas || []).find((a) => a.index === areaIdx);
+        if (!area) return;
+        if (!ui.openAreas.has(areaIdx)) {
+          ui.openAreas.add(areaIdx);
           render();
+        } else {
+          const rows = visibleTreeRows();
+          const firstChild = rows.find((r) => r.kind === 'change' && r.areaIdx === areaIdx);
+          if (firstChild) {
+            jumpToChange(areaIdx, firstChild.changeId, 'tree');
+          }
         }
-        break;
-      case 'm':
-        if (st.screen === 'pr') {
-          ev.preventDefault();
-          ui.prTab = ui.prTab === 'map' ? 'diff' : 'map';
-          render();
-          if (ui.prTab === 'diff' && ui.activeChangeId) loadChange(ui.activeChangeId, false);
+      } else if (ui.activeChangeId) {
+        ui.diffFocus = 'code';
+        render();
+        if (!ui.changeCache || ui.changeCache.id !== ui.activeChangeId) {
+          loadChange(ui.activeChangeId, false);
+        } else {
+          setCodeCursor(ui.codeLineCursor, true);
         }
-        break;
-      case 's':
-        if (st.screen === 'pr' && ui.prTab === 'diff') {
-          ev.preventDefault();
-          setDiffMode(ui.diffMode === 'unified' ? 'split' : 'unified');
-        }
-        break;
-      case '[':
-        if (st.screen === 'pr' && ui.prTab === 'diff') {
-          ev.preventDefault();
-          toggleSidebar();
-        }
-        break;
-      case 'p':
-        if (st.screen === 'pr' && !st.is_commit) {
-          ev.preventDefault();
-          setDrawerOpen(!ui.drawerOpen);
-        }
-        break;
+      }
+    } else if (ev.key === 'ArrowLeft' || ev.key === 'h') {
+      ev.preventDefault();
+      if (!ui.treeCursor) return;
+      if (ui.treeCursor.kind === 'change') {
+        ui.treeCursor = { kind: 'area', areaIdx: ui.treeCursor.areaIdx };
+        render();
+        scrollSidebarToCursor();
+      } else {
+        ui.openAreas.delete(ui.treeCursor.areaIdx);
+        render();
+      }
+    } else if ((ev.key === 'c' || ev.key === 'S') && !st.is_commit && ui.treeCursor && ui.treeCursor.kind === 'change' && ui.activeChangeId) {
+      ev.preventDefault();
+      ui.diffFocus = 'code';
+      render();
+      const afterLoad = () => openComposerAtCursor(ev.key === 'S');
+      if (!ui.changeCache || ui.changeCache.id !== ui.activeChangeId) {
+        loadChange(ui.activeChangeId, false).then(afterLoad);
+      } else {
+        afterLoad();
+      }
     }
   }
 
@@ -2300,9 +3205,9 @@
     };
     els.splitHandle.addEventListener('pointerup', end);
     els.splitHandle.addEventListener('pointercancel', end);
-    els.splitHandle.addEventListener('dblclick', () => setSidebarWidth(310));
+    els.splitHandle.addEventListener('dblclick', () => setSidebarWidth(330));
     els.splitHandle.addEventListener('keydown', (ev) => {
-      const cur = Number(els.splitHandle.getAttribute('aria-valuenow')) || 310;
+      const cur = Number(els.splitHandle.getAttribute('aria-valuenow')) || 330;
       if (ev.key === 'ArrowLeft') {
         ev.preventDefault();
         setSidebarWidth(cur - 20);
@@ -2311,10 +3216,10 @@
         setSidebarWidth(cur + 20);
       } else if (ev.key === 'Home') {
         ev.preventDefault();
-        setSidebarWidth(240);
+        setSidebarWidth(250);
       } else if (ev.key === 'End') {
         ev.preventDefault();
-        setSidebarWidth(520);
+        setSidebarWidth(540);
       }
     });
   }
@@ -2344,12 +3249,14 @@
     els.viewInbox = document.getElementById('view-inbox');
     els.viewMap = document.getElementById('view-map');
     els.viewDiff = document.getElementById('view-diff');
+    els.sidebarFocusPill = document.getElementById('sidebar-focus-pill');
     els.diffFilter = document.getElementById('diff-filter');
     els.toggleUnreviewed = document.getElementById('toggle-unreviewed');
     els.sidebarProgress = document.getElementById('sidebar-progress');
     els.sidebarTree = document.getElementById('sidebar-tree');
     els.splitHandle = document.getElementById('split-handle');
     els.codePane = document.getElementById('code-pane');
+    els.keybar = document.getElementById('keybar');
     els.overlayScrim = document.getElementById('overlay-scrim');
     els.reviewDrawer = document.getElementById('review-drawer');
     els.drawerSub = document.getElementById('drawer-sub');
@@ -2399,12 +3306,15 @@
     els.btnToggleSidebar.addEventListener('click', toggleSidebar);
     els.tabMap.addEventListener('click', () => {
       ui.prTab = 'map';
+      ui.visualAnchor = null;
       render();
     });
     els.tabDiff.addEventListener('click', () => {
       ui.prTab = 'diff';
       render();
-      if (ui.activeChangeId) loadChange(ui.activeChangeId, false);
+      if (ui.treeCursor && ui.treeCursor.kind === 'change' && ui.activeChangeId) {
+        loadChange(ui.activeChangeId, false);
+      }
     });
     els.btnRefresh.addEventListener('click', async () => {
       els.btnRefresh.disabled = true;
@@ -2418,12 +3328,17 @@
             ui.openAreas = new Set();
             if (next.areas.length > 0) ui.openAreas.add(next.areas[0].index);
             ui.activeChangeId = firstVisibleChangeId(next);
+            if (ui.activeChangeId) {
+              ui.treeCursor = { kind: 'change', areaIdx: areaOfChange(ui.activeChangeId), changeId: ui.activeChangeId };
+            }
           }
           await loadDraft();
         }
         showToast('Refreshed from GitHub', 'ok');
         render();
-        if (next.screen === 'pr' && ui.prTab === 'diff' && ui.activeChangeId) loadChange(ui.activeChangeId, !changed);
+        if (next.screen === 'pr' && ui.prTab === 'diff' && ui.treeCursor && ui.treeCursor.kind === 'change' && ui.activeChangeId) {
+          loadChange(ui.activeChangeId, !changed);
+        }
       } catch (err) {
         showToast(err.message, 'error');
       } finally {
@@ -2434,7 +3349,7 @@
     els.btnOverview.addEventListener('click', triggerOverview);
     els.btnReview.addEventListener('click', () => setDrawerOpen(!ui.drawerOpen));
     els.btnCloseDrawer.addEventListener('click', () => setDrawerOpen(false));
-    els.btnApprove.addEventListener('click', handleApproveClick);
+    els.btnApprove.addEventListener('click', handleApproveAction);
     els.btnTheme.addEventListener('click', toggleColorMode);
     els.btnHelp.addEventListener('click', () => setHelpOpen(!ui.helpOpen));
     els.btnCloseHelp.addEventListener('click', () => setHelpOpen(false));

@@ -77,7 +77,7 @@ Flags can go before or after the argument:
 
 ### Local web UI (`r3 serve`)
 
-Run `r3 serve` to review PRs in your browser using the same local engine, cache, `Reviewed` marks, and `Draft Comments` as the terminal UI. `r3 serve` embeds its static assets (styled on `@viraui/foundation` tokens with light and dark color modes) directly in the binary, binds only to loopback (`127.0.0.1`, `::1`, or `localhost`), guards every request with a per-session random token and loopback `Host`/`Origin` checks, and opens the Inbox or any PR target directly. Press `?` in the web UI for keyboard shortcuts (`j`/`k`, `Enter`, `x`, `n`, `u`, `m`, `s`, `[`, `/`, `p`, `Cmd/Ctrl+Enter`, `Esc`).
+Run `r3 serve` to review PRs in your browser using the same local engine, cache, `Reviewed` marks, and `Draft Comments` as the terminal UI. `r3 serve` embeds its static assets (styled on `@viraui/foundation` tokens with light and dark color modes) directly in the binary, binds only to loopback (`127.0.0.1`, `::1`, or `localhost`), guards every request with a per-session random token and loopback `Host`/`Origin` checks, and opens the Inbox or any PR target directly. Press `?` in the web UI for keyboard shortcuts (`↑`/`↓`/`←`/`→`, `j`/`k`/`h`/`l`, `Enter`, `Tab`, `x`, `n`/`N`, `u`, `c`, `S`, `v`, `r`/`R`, `>`, `s`, `z`, `P`, `g g`, `Y Y`, `T`, `/`, `Cmd/Ctrl+Enter`, `Esc`).
 
 ## Run a Preset as an Agent Session
 

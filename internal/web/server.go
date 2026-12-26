@@ -746,6 +746,7 @@ type changeSummaryDTO struct {
 	File            string `json:"file"`
 	Noise           string `json:"noise"`
 	Risk            string `json:"risk"`
+	Role            string `json:"role"`
 	Reviewed        bool   `json:"reviewed"`
 	Add             int    `json:"add"`
 	Del             int    `json:"del"`
@@ -887,6 +888,7 @@ func (s *Server) snapshotState() stateDTO {
 				File:            c.File,
 				Noise:           c.Noise,
 				Risk:            c.Risk,
+				Role:            c.Role,
 				Reviewed:        revd,
 				Add:             add,
 				Del:             del,
@@ -903,7 +905,7 @@ func (s *Server) snapshotState() stateDTO {
 			Index:         ti,
 			Title:         t.Title,
 			Summary:       app.ThemeSummary(s.review, ti),
-			Why:           t.Why,
+			Why:           app.ThemeWhy(s.review, ti),
 			Noise:         t.Noise,
 			Risky:         s.review.Risky(t),
 			RaisedSignals: raised,
@@ -1019,22 +1021,32 @@ type draftItemDTO struct {
 	Suggestion *string `json:"suggestion,omitempty"`
 }
 
+type relatedChangeDTO struct {
+	AreaIndex int    `json:"area_index"`
+	ChangeID  string `json:"change_id"`
+	Symbol    string `json:"symbol"`
+	File      string `json:"file"`
+	Kind      string `json:"kind"`
+}
+
 type changeDetailDTO struct {
-	ID        string         `json:"id"`
-	Symbol    string         `json:"symbol"`
-	File      string         `json:"file"`
-	Kind      string         `json:"kind"`
-	Noise     string         `json:"noise"`
-	Risk      string         `json:"risk"`
-	Role      string         `json:"role"`
-	Reviewed  bool           `json:"reviewed"`
-	Add       int            `json:"add"`
-	Del       int            `json:"del"`
-	Signals   []signalDTO    `json:"signals"`
-	Lines     []lineDTO      `json:"lines"`
-	SplitRows []splitRowDTO  `json:"split_rows"`
-	Threads   []threadDTO    `json:"threads"`
-	Drafts    []draftItemDTO `json:"drafts"`
+	ID         string             `json:"id"`
+	Symbol     string             `json:"symbol"`
+	File       string             `json:"file"`
+	Kind       string             `json:"kind"`
+	Noise      string             `json:"noise"`
+	Risk       string             `json:"risk"`
+	Role       string             `json:"role"`
+	Reviewed   bool               `json:"reviewed"`
+	Add        int                `json:"add"`
+	Del        int                `json:"del"`
+	Signals    []signalDTO        `json:"signals"`
+	RelatedIn  []relatedChangeDTO `json:"related_in"`
+	RelatedOut []relatedChangeDTO `json:"related_out"`
+	Lines      []lineDTO          `json:"lines"`
+	SplitRows  []splitRowDTO      `json:"split_rows"`
+	Threads    []threadDTO        `json:"threads"`
+	Drafts     []draftItemDTO     `json:"drafts"`
 }
 
 var metricShort = map[string]string{
@@ -1146,22 +1158,45 @@ func (s *Server) handleGetChange(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
+	inLinks, outLinks := app.RelatedChangeLinks(rev, c.ID)
+	relIn := make([]relatedChangeDTO, 0, len(inLinks))
+	for _, lk := range inLinks {
+		relIn = append(relIn, relatedChangeDTO{
+			AreaIndex: lk.ThemeIdx,
+			ChangeID:  lk.ChangeID,
+			Symbol:    lk.Symbol,
+			File:      lk.File,
+			Kind:      lk.Kind,
+		})
+	}
+	relOut := make([]relatedChangeDTO, 0, len(outLinks))
+	for _, lk := range outLinks {
+		relOut = append(relOut, relatedChangeDTO{
+			AreaIndex: lk.ThemeIdx,
+			ChangeID:  lk.ChangeID,
+			Symbol:    lk.Symbol,
+			File:      lk.File,
+			Kind:      lk.Kind,
+		})
+	}
 	writeJSON(w, http.StatusOK, changeDetailDTO{
-		ID:        c.ID,
-		Symbol:    c.Symbol,
-		File:      c.File,
-		Kind:      c.Kind,
-		Noise:     c.Noise,
-		Risk:      c.Risk,
-		Role:      c.Role,
-		Reviewed:  reviewed,
-		Add:       add,
-		Del:       del,
-		Signals:   signals,
-		Lines:     lines,
-		SplitRows: buildSplitRows(lines),
-		Threads:   outThreads,
-		Drafts:    drafts,
+		ID:         c.ID,
+		Symbol:     c.Symbol,
+		File:       c.File,
+		Kind:       c.Kind,
+		Noise:      c.Noise,
+		Risk:       c.Risk,
+		Role:       c.Role,
+		Reviewed:   reviewed,
+		Add:        add,
+		Del:        del,
+		Signals:    signals,
+		RelatedIn:  relIn,
+		RelatedOut: relOut,
+		Lines:      lines,
+		SplitRows:  buildSplitRows(lines),
+		Threads:    outThreads,
+		Drafts:     drafts,
 	})
 }
 
