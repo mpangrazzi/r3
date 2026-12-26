@@ -176,8 +176,8 @@ func TestSecurityGuards(t *testing.T) {
 		path string
 		want string
 	}{
-		{"/assets/vira-foundation.css", "--space-m"},
 		{"/assets/app.css", "--surface-canvas"},
+		{"/assets/app.css", "--space-m"},
 		{"/assets/app.js", "initColorMode"},
 	} {
 		req, _ = http.NewRequest("GET", baseURL+asset.path, nil)
@@ -191,6 +191,17 @@ func TestSecurityGuards(t *testing.T) {
 		if resp.StatusCode != http.StatusOK || !strings.Contains(string(assetBody), asset.want) {
 			t.Fatalf("GET %s = %d (contains %q: %v)", asset.path, resp.StatusCode, asset.want, strings.Contains(string(assetBody), asset.want))
 		}
+	}
+
+	req, _ = http.NewRequest("GET", baseURL+"/assets/vira-foundation.css", nil)
+	req.AddCookie(authCookie)
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /assets/vira-foundation.css = %d, want 404", resp.StatusCode)
 	}
 
 	req, _ = http.NewRequest("GET", baseURL+"/api/state", nil)
@@ -279,7 +290,7 @@ func TestSecurityGuards(t *testing.T) {
 
 func TestPRLifecyclePersistenceAndThreads(t *testing.T) {
 	baseGo := "package w\n\nfunc Render(x string) string {\n\treturn x\n}\n"
-	headGo := "package w\n\nfunc Render(x string) string {\n\treturn \"<script>\" + x + \"</script>\"\n}\n\nfunc Helper() string {\n\treturn Render(\"ok\")\n}\n"
+	headGo := "package w\n\nfunc Render(x string) string {\n\treturn \"<script>\" + x + \"</script>\"\n}\n\nfunc Helper() string {\n\t_ = \"SELECT 1\"\n\treturn Render(\"ok\")\n}\n"
 	h := apptest.New(t, apptest.PR{
 		Number: 7,
 		Title:  "Render widget HTML",
@@ -362,20 +373,38 @@ func TestPRLifecyclePersistenceAndThreads(t *testing.T) {
 	if st.Goal == "" || st.HeadSHA == "" || st.LLMEnabled {
 		t.Fatalf("unexpected state metadata: goal=%q head=%q llm=%v", st.Goal, st.HeadSHA, st.LLMEnabled)
 	}
+	if !strings.Contains(st.Areas[0].Summary, "**2 changes**") || !strings.Contains(st.Areas[0].Summary, "**Render**") {
+		t.Fatalf("unexpected area summary: %q", st.Areas[0].Summary)
+	}
+	if !strings.Contains(st.Areas[0].Why, "<risk>sql</risk>") || !strings.Contains(st.Areas[0].Why, "**Helper**") {
+		t.Fatalf("unexpected area why: %q", st.Areas[0].Why)
+	}
 
-	var renderID string
+	var renderID, helperID string
 	for id, c := range st.Changes {
 		if strings.Contains(c.Symbol, "Render") {
 			renderID = id
-			break
+		}
+		if strings.Contains(c.Symbol, "Helper") {
+			helperID = id
 		}
 	}
-	if renderID == "" {
-		t.Fatalf("Render change missing from %#v", st.Changes)
+	if renderID == "" || helperID == "" {
+		t.Fatalf("Render/Helper change missing from %#v", st.Changes)
 	}
 	var detail changeDetailDTO
 	if code := doJSON("GET", "/api/change?id="+url.QueryEscape(renderID), nil, &detail); code != http.StatusOK {
 		t.Fatalf("GET /api/change = %d", code)
+	}
+	if len(detail.RelatedIn) != 1 || detail.RelatedIn[0].ChangeID != helperID || !strings.Contains(detail.RelatedIn[0].Symbol, "Helper") {
+		t.Fatalf("expected Render.RelatedIn to contain Helper, got %#v", detail.RelatedIn)
+	}
+	var helperDetail changeDetailDTO
+	if code := doJSON("GET", "/api/change?id="+url.QueryEscape(helperID), nil, &helperDetail); code != http.StatusOK {
+		t.Fatalf("GET /api/change helper = %d", code)
+	}
+	if len(helperDetail.RelatedOut) != 1 || helperDetail.RelatedOut[0].ChangeID != renderID || !strings.Contains(helperDetail.RelatedOut[0].Symbol, "Render") {
+		t.Fatalf("expected Helper.RelatedOut to contain Render, got %#v", helperDetail.RelatedOut)
 	}
 	if len(detail.Lines) == 0 || len(detail.SplitRows) == 0 {
 		t.Fatalf("expected diff lines and split rows")
@@ -734,5 +763,71 @@ func TestConcurrentSubmitAndDraftConflict(t *testing.T) {
 	}
 	if got := srv.snapshotState().ThreadsCount; got != 1 {
 		t.Fatalf("expected threads refreshed after submit, got %d", got)
+	}
+}
+
+func TestConcurrentDraftReadAndEdit(t *testing.T) {
+	srv, err := New(t.TempDir(), "", app.Options{NoLLM: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.mu.Lock()
+	srv.screen = screenPR
+	srv.draft = app.Draft{
+		Comments: []app.DraftComment{
+			{Path: "w.go", Side: "RIGHT", Line: 4, Body: "initial"},
+		},
+	}
+	srv.mu.Unlock()
+
+	baseURL, client := newTestServer(t, srv)
+	const iters = 200
+	var wg sync.WaitGroup
+	errCh := make(chan error, 4)
+
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range iters {
+				req, _ := http.NewRequest("GET", baseURL+"/api/pr/draft", nil)
+				req.Header.Set("X-R3-Token", srv.Token())
+				resp, err := client.Do(req)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				_, _ = io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+			}
+		}()
+	}
+
+	for g := range 2 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range iters {
+				body := `{"index":0,"path":"w.go","side":"RIGHT","line":4,"body":"edit-` + string(rune('a'+id)) + `"}`
+				if i%2 == 0 {
+					body = `{"index":0,"path":"w.go","side":"RIGHT","line":4,"body":"longer-edit-body-` + string(rune('a'+id)) + `"}`
+				}
+				req, _ := http.NewRequest("POST", baseURL+"/api/pr/draft/comment", strings.NewReader(body))
+				req.Header.Set("X-R3-Token", srv.Token())
+				resp, err := client.Do(req)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				_, _ = io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+			}
+		}(g)
+	}
+
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
 	}
 }

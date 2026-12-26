@@ -182,12 +182,12 @@ func (m *Model) renderOverviewList(iw int) (lines []string, hits []int, curStart
 		for wl := range strings.SplitSeq(lipgloss.Wrap(rich(summary, sum), textW, ""), "\n") {
 			appendRow("     "+wl, ti)
 		}
-		if t.Why != "" {
+		if why := app.ThemeWhy(m.review, ti); why != "" {
 			sty := dim
 			if isSel {
 				sty = warn
 			}
-			for wl := range strings.SplitSeq(lipgloss.Wrap(rich("⚑ "+t.Why, sty), textW, ""), "\n") {
+			for wl := range strings.SplitSeq(lipgloss.Wrap(rich("⚑ "+why, sty), textW, ""), "\n") {
 				appendRow("     "+wl, ti)
 			}
 		}

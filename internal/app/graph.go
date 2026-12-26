@@ -26,6 +26,43 @@ type ChangeLink struct {
 	Kind      string // "calls" | "references" | "tests"
 }
 
+const maxSummarySymRunes = 48
+
+var richTagReplacer = strings.NewReplacer(
+	"<good>", "", "</good>", "",
+	"<warn>", "", "</warn>", "",
+	"<risk>", "", "</risk>", "",
+)
+
+func formatSymbol(raw string) string {
+	s := strings.Join(strings.Fields(raw), " ")
+	for {
+		next := richTagReplacer.Replace(s)
+		next = strings.ReplaceAll(next, "**", "")
+		if next == s {
+			break
+		}
+		s = next
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Trim(s, "*")
+	if s == "" {
+		return ""
+	}
+	if runes := []rune(s); len(runes) > maxSummarySymRunes {
+		s = strings.TrimSpace(string(runes[:maxSummarySymRunes-1])) + "…"
+	}
+	return s
+}
+
+func joinSymbols(syms []string, total int) string {
+	msg := strings.Join(syms, ", ")
+	if extra := total - len(syms); extra > 0 {
+		msg += fmt.Sprintf(" and %d more", extra)
+	}
+	return msg
+}
+
 // ThemeSummary returns t's rich summary if authored by the Overview LLM,
 // otherwise a highlighted factual fallback naming its size and leading symbols.
 func ThemeSummary(r *analysis.Review, ti int) string {
@@ -45,9 +82,11 @@ func ThemeSummary(r *analysis.Review, ti int) string {
 			continue
 		}
 		files[c.File] = true
-		if c.Symbol != "" && !seenSym[c.Symbol] && len(syms) < 3 {
-			seenSym[c.Symbol] = true
-			syms = append(syms, "**"+c.Symbol+"**")
+		if !t.Noise && len(syms) < 3 {
+			if sym := formatSymbol(c.Symbol); sym != "" && !seenSym[sym] {
+				seenSym[sym] = true
+				syms = append(syms, "**"+sym+"**")
+			}
 		}
 	}
 	add, del := r.ThemeStat(t)
@@ -71,7 +110,7 @@ func ThemeSummary(r *analysis.Review, ti int) string {
 		delta = "+0 -0"
 	}
 	base := fmt.Sprintf("**%d %s** across **%d %s** (%s)", len(t.ChangeIDs), noun, len(files), fileNoun, delta)
-	if len(syms) > 0 && !t.Noise {
+	if len(syms) > 0 {
 		return base + ", led by " + strings.Join(syms, ", ") + "."
 	}
 	return base + "."
@@ -103,14 +142,17 @@ func ThemeWhy(r *analysis.Review, ti int) string {
 		if c == nil {
 			continue
 		}
+		sym := formatSymbol(c.Symbol)
 		if c.Risk != "" {
 			if !seenRisk[c.Risk] && len(risks) < 3 {
 				seenRisk[c.Risk] = true
 				risks = append(risks, c.Risk)
 			}
-			if c.Symbol != "" && !seenRiskSym[c.Symbol] && len(riskSyms) < 2 {
-				seenRiskSym[c.Symbol] = true
-				riskSyms = append(riskSyms, "**"+c.Symbol+"**")
+			if sym != "" && !seenRiskSym[sym] {
+				seenRiskSym[sym] = true
+				if len(riskSyms) < 2 {
+					riskSyms = append(riskSyms, "**"+sym+"**")
+				}
 			}
 		}
 		cRaised := 0
@@ -121,9 +163,11 @@ func ThemeWhy(r *analysis.Review, ti int) string {
 		}
 		if cRaised > 0 {
 			raised += cRaised
-			if c.Symbol != "" && !seenSigSym[c.Symbol] && len(sigSyms) < 2 {
-				seenSigSym[c.Symbol] = true
-				sigSyms = append(sigSyms, "**"+c.Symbol+"**")
+			if sym != "" && !seenSigSym[sym] {
+				seenSigSym[sym] = true
+				if len(sigSyms) < 2 {
+					sigSyms = append(sigSyms, "**"+sym+"**")
+				}
 			}
 		}
 	}
@@ -131,7 +175,7 @@ func ThemeWhy(r *analysis.Review, ti int) string {
 	if len(risks) > 0 {
 		msg := "Check <risk>" + strings.Join(risks, ", ") + "</risk>"
 		if len(riskSyms) > 0 {
-			msg += " in " + strings.Join(riskSyms, ", ")
+			msg += " in " + joinSymbols(riskSyms, len(seenRiskSym))
 		}
 		parts = append(parts, msg)
 	}
@@ -142,7 +186,7 @@ func ThemeWhy(r *analysis.Review, ti int) string {
 		}
 		msg := fmt.Sprintf("<warn>%d %s over threshold</warn>", raised, noun)
 		if len(sigSyms) > 0 {
-			msg += " in " + strings.Join(sigSyms, ", ")
+			msg += " in " + joinSymbols(sigSyms, len(seenSigSym))
 		}
 		parts = append(parts, msg)
 	}

@@ -690,7 +690,7 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/assets/")
 	var ct string
 	switch name {
-	case "app.css", "vira-foundation.css":
+	case "app.css":
 		ct = "text/css; charset=utf-8"
 	case "app.js":
 		ct = "application/javascript; charset=utf-8"
@@ -1484,9 +1484,15 @@ func writeDraftJSON(w http.ResponseWriter, d app.Draft) {
 	writeJSON(w, http.StatusOK, d)
 }
 
+func (s *Server) copyDraftLocked() app.Draft {
+	d := s.draft
+	d.Comments = slices.Clone(s.draft.Comments)
+	return d
+}
+
 func (s *Server) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
-	d := s.draft
+	d := s.copyDraftLocked()
 	s.mu.RUnlock()
 	writeDraftJSON(w, d)
 }
@@ -1552,7 +1558,7 @@ func (s *Server) handleSaveDraftComment(w http.ResponseWriter, r *http.Request) 
 	} else {
 		s.draft.Comments = append(s.draft.Comments, dc)
 	}
-	d := s.draft
+	d := s.copyDraftLocked()
 	path := s.draftPath
 	var saveErr error
 	if path != "" {
@@ -1590,7 +1596,7 @@ func (s *Server) handleDeleteDraftComment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.draft.Comments = append(s.draft.Comments[:idx:idx], s.draft.Comments[idx+1:]...)
-	d := s.draft
+	d := s.copyDraftLocked()
 	path := s.draftPath
 	var saveErr error
 	if path != "" {
@@ -1624,7 +1630,7 @@ func (s *Server) handleSaveDraftSummary(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.draft.Summary = body.Summary
-	d := s.draft
+	d := s.copyDraftLocked()
 	path := s.draftPath
 	var saveErr error
 	if path != "" {

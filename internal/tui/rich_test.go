@@ -38,4 +38,47 @@ func TestRichMarkup(t *testing.T) {
 	if got := ansi.Strip(rich("led by **(*Server).Handler** and **(*Highlighter).HighlightLine**", lipgloss.NewStyle())); got != "led by (*Server).Handler and (*Highlighter).HighlightLine" {
 		t.Errorf("pointer receiver bold = %q", got)
 	}
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"**a*b**", "a*b"},
+		{"**2*n**", "2*n"},
+		{"**a*)**, (**(*S)**)", "a*), ((*S))"},
+		{"**a****b**", "ab"},
+		{"***foo***", "*foo*"},
+		{"*****", "*****"},
+		{"**x**", "x"},
+		{"**a **", "**a **"},
+		{"** a**", "** a**"},
+	} {
+		got := ansi.Strip(rich(tc.in, lipgloss.NewStyle()))
+		if got != tc.want {
+			t.Errorf("rich(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"**a*b**", "**a*b**"},
+		{"**2*n**", "**2*n**"},
+		{"**a*)**, (**(*S)**)", "**a*)**, (**(*S)**)"},
+		{"**a****b**", "**a****b**"},
+		{"***foo***", "***foo***"},
+		{"*****", "*****"},
+		{"**x**", "**x**"},
+		{"**a **", "**a **"},
+		{"** a**", "** a**"},
+	} {
+		if got := plainMarkup(tc.in); got != tc.want {
+			t.Errorf("plainMarkup(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	if got := rich("***foo***", lipgloss.NewStyle()); got != "*"+lipgloss.NewStyle().Bold(true).Render("foo")+"*" {
+		t.Errorf("expected ***foo*** to bold only foo, got %q", got)
+	}
+	if got := rich("*****", lipgloss.NewStyle()); strings.Contains(got, "\x1b[1m") {
+		t.Errorf("expected ***** to have no bold styling, got %q", got)
+	}
 }

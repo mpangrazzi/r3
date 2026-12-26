@@ -23,7 +23,7 @@ The tests use two seams plus the local web UI suite:
 
 - **App seam** in `internal/apptest`: the real TUI against a real temporary git repository, with fake `gh` and `claude` programs first on `PATH`. Tests send keys and check the rendered screen and the recorded calls.
 - **Analysis seam** in `internal/analysis`: a pure function from the diff and files to the Review model, with table-driven tests. It never runs commands or touches the network or the disk.
-- **Web UI** in `internal/web`: embeds static HTML, CSS (built on `@viraui/foundation` tokens), and vanilla JS with no Node build step. `internal/web/server_test.go` verifies loopback security guards, SSE updates, Draft Comments, threads, and review submission.
+- **Web UI** in `internal/web`: embeds static HTML, CSS (with self-contained MIT-licensed OKLab design tokens in `internal/web/static/app.css`), and vanilla JS with no Node build step. `internal/web/server_test.go` verifies loopback security guards, SSE updates, Draft Comments, threads, and review submission.
 
 ## Contribute
 

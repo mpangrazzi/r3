@@ -5,7 +5,7 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -27,28 +27,50 @@ jobs:
           CGO_ENABLED: '1'
           GOOS: ${{ matrix.os }}
           GOARCH: ${{ matrix.arch }}
+          MATRIX_CC: ${{ matrix.cc }}
+          MATRIX_CXX: ${{ matrix.cxx }}
         run: |
-          if [ -n "${{ matrix.cc }}" ]; then
-            export CC="${{ matrix.cc }}"
-            export CXX="${{ matrix.cxx }}"
+          if [ -n "$MATRIX_CC" ]; then
+            export CC="$MATRIX_CC"
+            export CXX="$MATRIX_CXX"
+          fi
+          if [ "$GOOS" = "darwin" ]; then
+            export MACOSX_DEPLOYMENT_TARGET=13.0
+            export CGO_CFLAGS="-O2 -g -mmacosx-version-min=13.0"
+            export CGO_CXXFLAGS="-O2 -g -mmacosx-version-min=13.0"
           fi
           go build -trimpath -ldflags "-s -w" -o r3 .
           file r3
-          if [ "${{ matrix.os }}" = "darwin" ] && [ "${{ matrix.arch }}" = "arm64" ]; then
-            file r3 | grep -q "arm64"
+          if [ "$GOOS" = "darwin" ]; then
+            expected_arch="$GOARCH"
+            if [ "$GOARCH" = "amd64" ]; then
+              expected_arch="x86_64"
+            fi
+            test "$(lipo -archs r3)" = "$expected_arch"
+            if [ "$GOARCH" = "arm64" ]; then
+              codesign --verify --strict r3
+            fi
+            dylibs="$(otool -L r3)"
+            printf '%s\n' "$dylibs"
+            if printf '%s\n' "$dylibs" | grep -Eq '/usr/local/|/opt/homebrew/'; then
+              echo "unexpected non-system dylib linked in r3" >&2
+              exit 1
+            fi
           fi
-          tar -czf "r3_${{ matrix.os }}_${{ matrix.arch }}.tar.gz" r3
-      - uses: actions/upload-artifact@v4
+          tar -czf "r3_${GOOS}_${GOARCH}.tar.gz" r3
+      - uses: actions/upload-artifact@v7
         with:
           name: r3_${{ matrix.os }}_${{ matrix.arch }}
           path: r3_${{ matrix.os }}_${{ matrix.arch }}.tar.gz
 
   release:
     needs: build
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

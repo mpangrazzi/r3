@@ -982,12 +982,12 @@ func (m *Model) themeOverview(t analysis.Theme, w int) []string {
 	var out []string
 	out = append(out, fillSurface(rail+" "+cyanBoldSty.Render("CODE AREA")+"  "+bold.Render(t.Title), p.cardBG, w))
 	summary := app.ThemeSummary(m.review, m.nav.theme)
-	for l := range strings.SplitSeq(lipgloss.Wrap(rich(summary, bold), textW, ""), "\n") {
+	for l := range strings.SplitSeq(lipgloss.Wrap(rich(summary, lipgloss.NewStyle().Foreground(p.textPrimary)), textW, ""), "\n") {
 		out = append(out, fillSurface(rail+"  "+l, p.cardBG, w))
 	}
-	if t.Why != "" {
+	if why := app.ThemeWhy(m.review, m.nav.theme); why != "" {
 		out = append(out, fillSurface(rail, p.cardBG, w))
-		for l := range strings.SplitSeq(lipgloss.Wrap(rich("⚑ "+t.Why, warn), textW, ""), "\n") {
+		for l := range strings.SplitSeq(lipgloss.Wrap(rich("⚑ "+why, warn), textW, ""), "\n") {
 			out = append(out, fillSurface(rail+"  "+l, p.cardBG, w))
 		}
 	}

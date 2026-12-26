@@ -1,39 +1,106 @@
-/* Built on @viraui/foundation (vira-condensed.css). */
+/* r3 review web UI design tokens (MIT) and layout styles. */
 
 :root {
+  color-scheme: light dark;
+
   --font-sans: "Geist Variable", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --font-leading-m: 1.5;
+
+  --space-xs: 0.25rem;
+  --space-s: 0.5rem;
+  --space-m: 1rem;
+  --space-l: 1.125rem;
+
+  --radius-xs: 0.125rem;
+  --radius-s: 0.25rem;
+  --radius-m: 0.375rem;
+  --radius-l: 0.75rem;
+  --radius-full: 9999px;
+
+  --duration-instant: 100ms;
+  --duration-fast: 180ms;
+  --duration-slow: 600ms;
+  --easing-standard: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --easing-entrance: cubic-bezier(0.16, 1, 0.3, 1);
+
   --topbar-h: 50px;
   --keybar-h: 28px;
   --sidebar-w: 330px;
-  --z-sticky: 10;
   --z-scrim: 30;
   --z-drawer: 40;
   --z-popover: 50;
   --z-toast: 60;
 
-  /* ViraUI calibrated surface ladder (recessed -> canvas -> panel -> raised -> subtle). */
-  --surface-inset: light-dark(oklab(93.6% -0.002 -0.005), oklab(11.8% -0.002 -0.005));
-  --surface-canvas: light-dark(oklab(98.2% -0.001 -0.002), oklab(14.6% -0.002 -0.006));
-  --surface-panel: light-dark(oklab(96.0% -0.002 -0.004), oklab(17.6% -0.003 -0.007));
-  --surface-raised: light-dark(oklab(99.6% -0.0005 -0.001), oklab(22.2% -0.003 -0.009));
+  /* OKLab palette ramps calibrated for light and dark UI legibility. */
+  --color-blue-20: oklab(83.5% -0.026 -0.078);
+  --color-blue-30: oklab(73.0% -0.036 -0.132);
+  --color-blue-50: oklab(50.5% -0.020 -0.172);
+  --color-blue-60: oklab(45.0% -0.014 -0.168);
+
+  --color-green-20: oklab(88.5% -0.082 0.020);
+  --color-green-30: oklab(80.5% -0.118 0.030);
+  --color-green-40: oklab(69.0% -0.138 0.044);
+  --color-green-50: oklab(58.5% -0.118 0.036);
+  --color-green-60: oklab(49.0% -0.098 0.028);
+
+  --color-red-30: oklab(72.0% 0.148 0.060);
+  --color-red-40: oklab(63.0% 0.180 0.085);
+  --color-red-50: oklab(55.5% 0.168 0.080);
+  --color-red-60: oklab(48.5% 0.150 0.072);
+
+  --color-yellow-30: oklab(83.0% 0.008 0.138);
+  --color-yellow-40: oklab(76.0% 0.052 0.150);
+  --color-yellow-50: oklab(68.5% 0.098 0.138);
+  --color-yellow-70: oklab(48.5% 0.080 0.098);
+
+  --color-cyan-30: oklab(83.5% -0.095 -0.052);
+  --color-cyan-50: oklab(60.0% -0.080 -0.072);
+  --color-cyan-60: oklab(50.5% -0.066 -0.062);
+
+  --color-purple-20: oklab(82.0% 0.064 -0.088);
+  --color-purple-60: oklab(48.5% 0.122 -0.196);
+
+  --color-slate-0: oklab(98.2% -0.001 -0.003);
+  --color-slate-10: oklab(93.8% -0.004 -0.011);
+  --color-slate-20: oklab(86.2% -0.006 -0.019);
+  --color-slate-30: oklab(71.5% -0.008 -0.032);
+  --color-slate-50: oklab(45.5% -0.008 -0.034);
+  --color-slate-60: oklab(37.5% -0.008 -0.036);
+  --color-slate-70: oklab(28.5% -0.005 -0.032);
+  --color-slate-80: oklab(19.5% -0.003 -0.024);
+
+  --global-contrast: light-dark(oklab(18% -0.003 -0.007 / 0.10), oklab(96% -0.002 -0.004 / 0.10));
+  --global-disabled-foreground: light-dark(oklab(50% -0.003 -0.006), oklab(55% -0.003 -0.006));
+  --global-disabled-background: light-dark(oklab(18% -0.003 -0.007 / 0.08), oklab(96% -0.002 -0.004 / 0.07));
+
+  --highlight-green: light-dark(var(--color-green-50), var(--color-green-30));
+  --highlight-yellow: light-dark(var(--color-yellow-50), var(--color-yellow-30));
+  --highlight-red: light-dark(var(--color-red-50), var(--color-red-30));
+  --highlight-cyan: light-dark(var(--color-cyan-50), var(--color-cyan-30));
+
+  /* Calibrated surface ladder (inset -> canvas -> panel -> raised -> subtle). */
+  --surface-inset: light-dark(oklab(93.8% -0.002 -0.005), oklab(12.0% -0.002 -0.005));
+  --surface-canvas: light-dark(oklab(98.2% -0.001 -0.002), oklab(14.8% -0.002 -0.006));
+  --surface-panel: light-dark(oklab(96.0% -0.002 -0.004), oklab(17.8% -0.003 -0.007));
+  --surface-raised: light-dark(oklab(99.4% -0.0005 -0.001), oklab(22.0% -0.003 -0.009));
   --surface-subtle: light-dark(oklab(92.4% -0.003 -0.006), oklab(25.8% -0.004 -0.010));
 
   --ink-primary: light-dark(oklab(18.5% -0.003 -0.007), oklab(95.2% -0.002 -0.004));
-  --ink-secondary: light-dark(oklab(37.5% -0.004 -0.009), oklab(79.5% -0.004 -0.008));
-  --ink-muted: light-dark(oklab(49.5% -0.004 -0.009), oklab(66.0% -0.004 -0.008));
+  --ink-secondary: light-dark(oklab(37.0% -0.004 -0.009), oklab(79.5% -0.004 -0.008));
+  --ink-muted: light-dark(oklab(47.5% -0.004 -0.009), oklab(67.0% -0.004 -0.008));
 
   --border-hairline: light-dark(oklab(from var(--color-slate-80) l a b / 0.12), oklab(from var(--color-slate-0) l a b / 0.12));
   --border-strong: light-dark(oklab(from var(--color-slate-80) l a b / 0.24), oklab(from var(--color-slate-0) l a b / 0.24));
 
-  /* Restrained single product accent derived from ViraUI blue scale. */
+  /* Restrained single product accent. */
   --accent: light-dark(var(--color-blue-50), var(--color-blue-30));
   --accent-hover: light-dark(var(--color-blue-60), var(--color-blue-20));
   --accent-tint: light-dark(oklab(from var(--color-blue-50) l a b / 0.11), oklab(from var(--color-blue-30) l a b / 0.17));
   --accent-border: light-dark(oklab(from var(--color-blue-50) l a b / 0.36), oklab(from var(--color-blue-30) l a b / 0.44));
   --accent-ink: light-dark(oklab(98.8% 0 0), oklab(15.0% -0.005 -0.014));
 
-  /* Semantic review roles derived from ViraUI highlight scales. */
+  /* Semantic review roles. */
   --add-fg: light-dark(var(--color-green-60), var(--color-green-30));
   --add-bg: light-dark(oklab(from var(--color-green-40) l a b / 0.14), oklab(from var(--color-green-50) l a b / 0.18));
   --add-gutter: light-dark(oklab(from var(--color-green-40) l a b / 0.22), oklab(from var(--color-green-50) l a b / 0.26));
@@ -51,14 +118,10 @@
   --info-fg: light-dark(var(--color-cyan-60), var(--color-cyan-30));
   --info-bg: light-dark(oklab(from var(--color-cyan-50) l a b / 0.12), oklab(from var(--color-cyan-30) l a b / 0.16));
 
-  --shadow-card: light-dark(
-    0 1px 2px oklab(18% -0.004 -0.009 / 0.05),
-    0 1px 3px oklab(4% 0 0 / 0.35)
-  );
-  --shadow-elevated: light-dark(
-    0 1px 2px oklab(18% -0.004 -0.009 / 0.06), 0 12px 28px oklab(18% -0.004 -0.009 / 0.14),
-    0 1px 2px oklab(4% 0 0 / 0.45), 0 16px 36px oklab(4% 0 0 / 0.58)
-  );
+  --shadow-card: 0 1px 2px light-dark(oklab(18% -0.004 -0.008 / 0.06), oklab(4% 0 0 / 0.36));
+  --shadow-elevated:
+    0 1px 2px light-dark(oklab(18% -0.004 -0.008 / 0.07), oklab(4% 0 0 / 0.45)),
+    0 12px 28px light-dark(oklab(18% -0.004 -0.008 / 0.14), oklab(4% 0 0 / 0.58));
   --scrim-bg: light-dark(oklab(16% -0.003 -0.007 / 0.24), oklab(4% 0 0 / 0.52));
 
   /* Chroma syntax tokens calibrated for legibility on both plain and diff-tinted lines. */
@@ -255,7 +318,7 @@ button, input, textarea, select {
 .stat-add { color: var(--add-fg); }
 .stat-del { color: var(--del-fg); }
 
-/* Buttons (ViraUI tactile button contract) */
+/* Buttons */
 
 .btn {
   display: inline-flex;
@@ -517,8 +580,9 @@ button, input, textarea, select {
 
 .input:focus,
 .textarea:focus {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-tint);
   background: var(--surface-canvas);
 }
 
@@ -589,7 +653,7 @@ body[data-view="diff"] .goal-text {
   white-space: nowrap;
 }
 
-/* ViraUI inline semantic highlights (mirrors ViraUI preflight ins/mark/del tokens) */
+/* Inline semantic highlights */
 
 .rich-good,
 .rich-warn,
@@ -724,7 +788,7 @@ body[data-view="diff"] .goal-text {
   flex-shrink: 0;
 }
 
-/* Skeletons (ViraUI skeleton-fade) */
+/* Skeletons */
 
 @keyframes skeleton-fade {
   from { opacity: 0.45; }
@@ -785,7 +849,7 @@ body[data-view="diff"] .goal-text {
   transition: width var(--duration-fast) var(--easing-entrance);
 }
 
-/* Pills / Chips (ViraUI translucent chip tokens) */
+/* Pills / Chips */
 
 .pill {
   display: inline-flex;
@@ -1418,7 +1482,7 @@ body[data-diff-focus="tree"] #sidebar-focus-pill {
   gap: 10px;
 }
 
-/* ViraUI elevated Code Area surface cards in Diff sidebar */
+/* Elevated Code Area surface cards in Diff sidebar */
 
 .tree-group {
   border: 1px solid var(--border-hairline);
@@ -1575,21 +1639,24 @@ body[data-diff-focus="tree"] #sidebar-focus-pill {
   cursor: pointer;
   transition:
     background-color var(--duration-instant) var(--easing-standard),
-    border-color var(--duration-instant) var(--easing-standard),
-    opacity var(--duration-instant) var(--easing-standard);
+    border-color var(--duration-instant) var(--easing-standard);
 }
 
 .tree-change-btn:hover {
   background: var(--surface-subtle);
 }
 
-.tree-change-btn.is-reviewed {
-  opacity: 0.56;
+.tree-change-btn.is-reviewed .tree-change-sym,
+.tree-change-btn.is-reviewed .tree-file-base {
+  color: var(--ink-muted);
 }
 
-.tree-change-btn.is-reviewed:hover,
-.tree-change-btn.is-active {
-  opacity: 1;
+.tree-change-btn.is-reviewed:hover .tree-change-sym {
+  color: var(--ink-primary);
+}
+
+.tree-change-btn.is-reviewed:hover .tree-file-base {
+  color: var(--ink-secondary);
 }
 
 .tree-change-btn.is-active {
@@ -1642,7 +1709,6 @@ body[data-diff-focus="tree"] #sidebar-focus-pill {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
-  opacity: 0.78;
 }
 
 .tree-file-base {
@@ -1818,6 +1884,10 @@ body[data-diff-focus="code"] .change-header {
   letter-spacing: -0.02em;
 }
 
+.area-overview .area-why {
+  margin-left: 0;
+}
+
 .overview-summary {
   margin: 0;
   font-size: 13.5px;
@@ -1858,8 +1928,8 @@ body[data-diff-focus="code"] .change-header {
   background: var(--surface-subtle);
 }
 
-.overview-change-row.is-reviewed {
-  opacity: 0.6;
+.overview-change-row.is-reviewed .tree-change-sym {
+  color: var(--ink-muted);
 }
 
 .overview-change-main {
@@ -1896,6 +1966,7 @@ body[data-diff-focus="code"] .change-header {
 
 .diff-table.is-split {
   table-layout: fixed;
+  min-width: 720px;
 }
 
 .diff-line-row {
@@ -2336,6 +2407,8 @@ mark.wd {
   right: 14px;
   width: 390px;
   max-width: calc(100vw - 28px);
+  max-height: calc(100dvh - var(--topbar-h) - 24px);
+  overflow-y: auto;
   background: var(--surface-raised);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-l);
