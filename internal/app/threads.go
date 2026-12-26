@@ -92,7 +92,32 @@ func PlaceThreads(r *analysis.Review, threads []github.Thread, c *analysis.Chang
 	if r == nil || c == nil || len(threads) == 0 {
 		return ThreadPlacement{}
 	}
-	return PlaceAllThreads(r, threads)[c.ID]
+	var sameFile []*analysis.Change
+	for _, x := range r.Changes {
+		if x.File == c.File {
+			sameFile = append(sameFile, x)
+		}
+	}
+	var p ThreadPlacement
+	for i := range threads {
+		t := &threads[i]
+		if t.Path != c.File {
+			continue
+		}
+		id, at, ok := threadHomeIn(sameFile, t)
+		if !ok || id != c.ID {
+			continue
+		}
+		if at < 0 {
+			p.Elsewhere = append(p.Elsewhere, t)
+		} else {
+			if p.At == nil {
+				p.At = map[int][]*github.Thread{}
+			}
+			p.At[at] = append(p.At[at], t)
+		}
+	}
+	return p
 }
 
 // UnresolvedSpots lists where r's unresolved threads sit, in tree order: a

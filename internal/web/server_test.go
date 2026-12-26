@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -71,6 +72,122 @@ func TestHighlightLineCRLF(t *testing.T) {
 		if strings.ContainsAny(got, "\r\n") {
 			t.Fatalf("HighlightLine(%q) emitted newline/CR in %q", raw, got)
 		}
+	}
+}
+
+func TestHighlighterExtensionCacheAndHighlightLines(t *testing.T) {
+	hl := newHighlighter()
+	for i := range maxCachedLexers + 100 {
+		_ = hl.HighlightLine("pkg/file"+strconv.Itoa(i)+".go", analysis.Line{Text: "var x = 1"})
+	}
+	_ = hl.HighlightLine("pkg/UPPER.GO", analysis.Line{Text: "var y = 2"})
+	_ = hl.HighlightLine("a/Makefile", analysis.Line{Text: "all:"})
+	_ = hl.HighlightLine("b/Makefile", analysis.Line{Text: "test:"})
+	_ = hl.HighlightLine("Dockerfile", analysis.Line{Text: "FROM scratch"})
+	_ = hl.HighlightLine(".gitignore", analysis.Line{Text: "*.log"})
+
+	hl.mu.Lock()
+	gotKeys := len(hl.lexers)
+	hl.mu.Unlock()
+	if gotKeys != 4 {
+		t.Fatalf("expected 4 cached lexer keys (.go, Makefile, Dockerfile, .gitignore), got %d", gotKeys)
+	}
+
+	if got := hl.HighlightLines("main.go", nil); got != nil {
+		t.Fatalf("HighlightLines(nil) = %#v, want nil", got)
+	}
+	lines := []analysis.Line{
+		{Text: ""},
+		{Text: "\tfmt.Println(\"<script>&'\\\"</script>\")", Words: []analysis.Span{{Start: 14, End: 22}}},
+		{Text: "if a < b && c > d { return 'x' }", Words: []analysis.Span{{Start: 3, End: 8}}},
+	}
+	batch := hl.HighlightLines("main.go", lines)
+	if len(batch) != len(lines) {
+		t.Fatalf("len(HighlightLines) = %d, want %d", len(batch), len(lines))
+	}
+	for i, l := range lines {
+		want := hl.HighlightLine("main.go", l)
+		if batch[i] != want {
+			t.Errorf("line %d mismatch:\n got: %q\nwant: %q", i, batch[i], want)
+		}
+	}
+	for _, esc := range []string{"&lt;", "&gt;", "&amp;", "&#39;", "&#34;"} {
+		if !strings.Contains(batch[1], esc) {
+			t.Errorf("expected %q in escaped output %q", esc, batch[1])
+		}
+	}
+}
+
+func TestBuildSplitRowsAndDraftLineLookup(t *testing.T) {
+	lines := []lineDTO{
+		{Index: 0, Kind: " ", Old: 1, New: 1, HTML: "ctx"},
+		{Index: 1, Kind: "-", Old: 2, New: 0, HTML: "old"},
+		{Index: 2, Kind: "+", Old: 0, New: 2, HTML: "new"},
+	}
+	rows := buildSplitRows(lines)
+	if len(rows) != 2 {
+		t.Fatalf("len(rows) = %d, want 2", len(rows))
+	}
+	if rows[0].Left != &lines[0] || rows[0].Right != &lines[0] {
+		t.Fatalf("context row did not reuse &lines[0]: left=%p right=%p want=%p", rows[0].Left, rows[0].Right, &lines[0])
+	}
+	if rows[1].Left == nil || rows[1].Left.HTML != "old" || rows[1].Right == nil || rows[1].Right.HTML != "new" {
+		t.Fatalf("unexpected diff split row: %#v", rows[1])
+	}
+
+	srv, err := New(t.TempDir(), "", app.Options{NoLLM: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.mu.Lock()
+	srv.screen = screenPR
+	srv.review = &analysis.Review{
+		Themes: []analysis.Theme{{Title: "t", ChangeIDs: []string{"c1"}}},
+		Changes: map[string]*analysis.Change{
+			"c1": {
+				ID:   "c1",
+				File: "a.go",
+				Lines: []analysis.Line{
+					{Kind: '+', New: 10, Text: "first"},
+					{Kind: '+', New: 10, Text: "duplicate"},
+					{Kind: '-', Old: 4, Text: "removed"},
+				},
+			},
+		},
+	}
+	srv.draft = app.Draft{
+		Comments: []app.DraftComment{
+			{Path: "other.go", Side: "RIGHT", Line: 10, Body: "ignore"},
+			{Path: "a.go", Side: "RIGHT", Line: 10, Body: "first-match"},
+			{Path: "a.go", Side: "LEFT", Line: 4, Body: "left-match"},
+			{Path: "a.go", Side: "RIGHT", Line: 99, Body: "missing"},
+		},
+	}
+	srv.mu.Unlock()
+
+	baseURL, client := newTestServer(t, srv)
+	req, _ := http.NewRequest("GET", baseURL+"/api/change?id=c1", nil)
+	req.Header.Set("X-R3-Token", srv.Token())
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/change = %d, want 200", resp.StatusCode)
+	}
+	var detail changeDetailDTO
+	if err := json.NewDecoder(resp.Body).Decode(&detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Drafts) != 2 {
+		t.Fatalf("got %d drafts, want 2: %#v", len(detail.Drafts), detail.Drafts)
+	}
+	if detail.Drafts[0].Index != 1 || detail.Drafts[0].LineIndex != 0 {
+		t.Errorf("first draft = %#v, want index=1 line_index=0", detail.Drafts[0])
+	}
+	if detail.Drafts[1].Index != 2 || detail.Drafts[1].LineIndex != 2 {
+		t.Errorf("second draft = %#v, want index=2 line_index=2", detail.Drafts[1])
 	}
 }
 

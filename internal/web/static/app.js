@@ -71,6 +71,14 @@
     queuedRefresh: false,
     startingOverview: false,
     changeStale: false,
+    changeAbort: null,
+    areaByChange: new Map(),
+    areaByIdx: new Map(),
+    hasVisualRange: false,
+    prevRangeMin: -1,
+    prevRangeMax: -1,
+    renderedGoal: null,
+    goalExpandRaf: 0,
     areaBriefOpen: false,
   };
 
@@ -231,13 +239,19 @@
   }
 
   const richMarkRe = /<good>(.*?)<\/good>|<warn>(.*?)<\/warn>|<risk>(.*?)<\/risk>|\*\*([^\s*](?:(?:[^*]|\*[^*])*?\*?[^\s*])?)\*\*|`([^`\n]+)`/g;
+  const richRes = [];
   const wordCharRe = /[\p{L}\p{N}_]/u;
 
-  function renderRich(text) {
+  function renderRich(text, depth = 0) {
     const frag = document.createDocumentFragment();
     if (!text) return frag;
     const s = String(text);
-    const re = new RegExp(richMarkRe.source, 'g');
+    let re = richRes[depth];
+    if (!re) {
+      re = new RegExp(richMarkRe.source, 'g');
+      richRes[depth] = re;
+    }
+    re.lastIndex = 0;
     let plain = 0;
     let m;
     while ((m = re.exec(s)) !== null) {
@@ -255,13 +269,13 @@
         frag.appendChild(document.createTextNode(s.slice(plain, start)));
       }
       if (m[1] !== undefined) {
-        frag.appendChild(el('span', { class: 'rich-good' }, renderRich(m[1])));
+        frag.appendChild(el('span', { class: 'rich-good' }, renderRich(m[1], depth + 1)));
       } else if (m[2] !== undefined) {
-        frag.appendChild(el('span', { class: 'rich-warn' }, renderRich(m[2])));
+        frag.appendChild(el('span', { class: 'rich-warn' }, renderRich(m[2], depth + 1)));
       } else if (m[3] !== undefined) {
-        frag.appendChild(el('span', { class: 'rich-risk' }, renderRich(m[3])));
+        frag.appendChild(el('span', { class: 'rich-risk' }, renderRich(m[3], depth + 1)));
       } else if (m[4] !== undefined) {
-        frag.appendChild(el('strong', null, renderRich(m[4])));
+        frag.appendChild(el('strong', null, renderRich(m[4], depth + 1)));
       } else {
         frag.appendChild(el('code', { class: 'rich-code', text: m[5] }));
       }
@@ -457,6 +471,12 @@
     const prSwitched = nextScreen !== 'pr' || prevScreen !== nextScreen || prevRepo !== nextRepo || prevPR !== nextPR;
     const changed = prSwitched || prevHead !== nextHead;
     if (prSwitched) {
+      clearTimeout(ui.summarySaveTimer);
+      ui.summarySaveTimer = null;
+      if (ui.changeAbort) {
+        ui.changeAbort.abort();
+        ui.changeAbort = null;
+      }
       ui.diffFilter = '';
       ui.unreviewedOnly = false;
       ui.draft = { comments: [], summary: '' };
@@ -464,6 +484,7 @@
       ui.pendingScrollLine = null;
       ui.areaBriefOpen = false;
       ui.changeStale = false;
+      ui.renderedGoal = null;
     }
     if (changed) {
       disarmKey();
@@ -474,6 +495,9 @@
       ui.codeLineCursor = 0;
       ui.codeSide = 'RIGHT';
       ui.visualAnchor = null;
+      ui.hasVisualRange = false;
+      ui.prevRangeMin = -1;
+      ui.prevRangeMax = -1;
       ui.inlineDraft = null;
       ui.inlineReply = null;
       ui.inlineReplyBody = '';
@@ -491,6 +515,20 @@
     if (prev && st && prev.goal !== st.goal) {
       ui.goalExpanded = false;
     }
+    const areaByChange = new Map();
+    const areaByIdx = new Map();
+    if (st && st.areas) {
+      for (const a of st.areas) {
+        areaByIdx.set(a.index, a);
+        if (a.change_ids) {
+          for (const id of a.change_ids) {
+            areaByChange.set(id, a.index);
+          }
+        }
+      }
+    }
+    ui.areaByChange = areaByChange;
+    ui.areaByIdx = areaByIdx;
     ui.state = st;
     ui.bootError = '';
     return changed;
@@ -689,6 +727,10 @@
   }
 
   async function loadChange(id, preserveScroll) {
+    if (ui.changeAbort) {
+      ui.changeAbort.abort();
+      ui.changeAbort = null;
+    }
     if (!id) {
       ui.changeCache = null;
       ui.changeLoading = false;
@@ -696,6 +738,8 @@
       renderCodePane();
       return;
     }
+    const controller = new AbortController();
+    ui.changeAbort = controller;
     const switching = !ui.changeCache || ui.changeCache.id !== id;
     ui.changeError = '';
     if (switching) {
@@ -706,8 +750,8 @@
       renderCodePane();
     }
     try {
-      const detail = await api('/api/change?id=' + encodeURIComponent(id));
-      if (ui.activeChangeId !== id) return;
+      const detail = await api('/api/change?id=' + encodeURIComponent(id), { signal: controller.signal });
+      if (ui.activeChangeId !== id || controller.signal.aborted) return;
       const curScroll = preserveScroll && els.codePane.querySelector('.diff-scroll');
       const scrollTop = curScroll ? curScroll.scrollTop : 0;
       ui.changeCache = detail;
@@ -732,12 +776,15 @@
         if (sc) sc.scrollTop = scrollTop;
       }
     } catch (err) {
+      if (err && err.name === 'AbortError') return;
       if (ui.activeChangeId !== id) return;
       ui.pendingScrollLine = null;
       ui.changeLoading = false;
       ui.changeError = err.message;
       renderCodePane();
       showToast(err.message, 'error');
+    } finally {
+      if (ui.changeAbort === controller) ui.changeAbort = null;
     }
   }
 
@@ -816,12 +863,9 @@
   }
 
   function areaOfChange(changeId) {
-    const st = ui.state;
-    if (!st || !st.areas) return -1;
-    for (const a of st.areas) {
-      if (a.change_ids.includes(changeId)) return a.index;
-    }
-    return -1;
+    if (!changeId || !ui.areaByChange) return -1;
+    const idx = ui.areaByChange.get(changeId);
+    return idx === undefined ? -1 : idx;
   }
 
   function syncDocumentTitle(st) {
@@ -1122,20 +1166,42 @@
     els.btnGoalExpand.setAttribute('aria-expanded', String(ui.goalExpanded));
   }
 
+  function scheduleSyncGoalExpand() {
+    if (ui.goalExpandRaf) cancelAnimationFrame(ui.goalExpandRaf);
+    ui.goalExpandRaf = requestAnimationFrame(() => {
+      ui.goalExpandRaf = 0;
+      syncGoalExpand();
+    });
+  }
+
   function renderGoalBar(st) {
     if (st.screen !== 'pr') {
+      if (ui.goalExpandRaf) {
+        cancelAnimationFrame(ui.goalExpandRaf);
+        ui.goalExpandRaf = 0;
+      }
+      ui.renderedGoal = null;
       els.goalBar.hidden = true;
       els.goalBar.classList.remove('is-writing');
       return;
     }
     const running = isOverviewRunning(st) || ui.startingOverview;
+    const wasHidden = els.goalBar.hidden;
     els.goalBar.hidden = false;
     els.goalBar.classList.toggle('is-writing', running);
-    els.goalText.textContent = '';
-    els.goalText.appendChild(st.goal ? renderRich(st.goal) : document.createTextNode(st.pr ? st.pr.title : ''));
+    const nextGoalKey = st.goal ? `g:${st.goal}` : `t:${st.pr ? st.pr.title : ''}`;
+    const goalChanged = ui.renderedGoal !== nextGoalKey;
+    if (goalChanged) {
+      els.goalText.textContent = '';
+      els.goalText.appendChild(st.goal ? renderRich(st.goal) : document.createTextNode(st.pr ? st.pr.title : ''));
+      ui.renderedGoal = nextGoalKey;
+    }
+    const prevExpanded = els.goalText.classList.contains('is-expanded');
     els.goalText.classList.toggle('is-expanded', ui.goalExpanded);
 
-    syncGoalExpand();
+    if (goalChanged || prevExpanded !== ui.goalExpanded || wasHidden) {
+      scheduleSyncGoalExpand();
+    }
 
     els.goalStatus.textContent = '';
     els.goalStatus.className = 'goal-status' + (running ? ' is-writing' : '');
@@ -1495,7 +1561,7 @@
     const shown = links.slice(0, maxShown);
     for (const item of shown) {
       const otherIdx = item.dir === 'out' ? item.edge.to : item.edge.from;
-      const otherArea = st.areas.find((a) => a.index === otherIdx);
+      const otherArea = ui.areaByIdx.get(otherIdx);
       if (!otherArea) continue;
       const arrow = item.dir === 'out' ? '→' : '←';
       const txt = `${arrow} ${item.edge.kind} ${otherArea.title} (${item.edge.count})`;
@@ -1714,10 +1780,20 @@
     if (!st || !st.areas) return;
     const nonNoise = st.areas.filter((a) => !a.noise);
     if (nonNoise.length === 0) return;
-    ui.mapSelectedIdx = Math.min(nonNoise.length - 1, Math.max(0, ui.mapSelectedIdx + delta));
-    renderMap();
+    const nextIdx = Math.min(nonNoise.length - 1, Math.max(0, ui.mapSelectedIdx + delta));
+    if (nextIdx === ui.mapSelectedIdx) {
+      const cur = els.viewMap.querySelector(`[data-map-idx="${nextIdx}"]`);
+      if (cur) cur.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    const prev = els.viewMap.querySelector(`[data-map-idx="${ui.mapSelectedIdx}"]`);
+    if (prev) prev.classList.remove('is-selected');
+    ui.mapSelectedIdx = nextIdx;
     const sel = els.viewMap.querySelector(`[data-map-idx="${ui.mapSelectedIdx}"]`);
-    if (sel) sel.scrollIntoView({ block: 'nearest' });
+    if (sel) {
+      sel.classList.add('is-selected');
+      sel.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   function openAreaInDiff(areaIdx) {
@@ -2065,9 +2141,12 @@
     const st = ui.state;
 
     if (ui.treeCursor && ui.treeCursor.kind === 'area') {
-      const area = (st.areas || []).find((a) => a.index === ui.treeCursor.areaIdx);
+      const area = ui.areaByIdx.get(ui.treeCursor.areaIdx);
       if (area) {
         delete els.codePane.dataset.changeId;
+        ui.hasVisualRange = false;
+        ui.prevRangeMin = -1;
+        ui.prevRangeMax = -1;
         renderAreaOverview(area);
         return;
       }
@@ -2077,6 +2156,9 @@
 
     if (!ui.activeChangeId) {
       delete els.codePane.dataset.changeId;
+      ui.hasVisualRange = false;
+      ui.prevRangeMin = -1;
+      ui.prevRangeMax = -1;
       els.codePane.appendChild(el('div', { class: 'empty-state is-compact' },
         el('h2', { class: 'empty-title', text: 'Select a Change' }),
         el('p', { class: 'empty-body', text: 'Choose a Change from the sidebar to inspect its diff and Signals.' })
@@ -2086,6 +2168,9 @@
 
     if (ui.changeError && (!detail || detail.id !== ui.activeChangeId)) {
       delete els.codePane.dataset.changeId;
+      ui.hasVisualRange = false;
+      ui.prevRangeMin = -1;
+      ui.prevRangeMax = -1;
       els.codePane.appendChild(el('div', { class: 'empty-state is-compact' },
         el('h2', { class: 'empty-title', text: 'Failed to load Change diff' }),
         el('p', { class: 'empty-body', text: ui.changeError }),
@@ -2100,6 +2185,9 @@
 
     if (ui.changeLoading || !detail || detail.id !== ui.activeChangeId) {
       delete els.codePane.dataset.changeId;
+      ui.hasVisualRange = false;
+      ui.prevRangeMin = -1;
+      ui.prevRangeMax = -1;
       const wrap = el('div', { class: 'diff-skeleton-wrap' });
       wrap.appendChild(el('div', { class: 'skeleton skeleton-title' }));
       for (let i = 0; i < 12; i++) {
@@ -2137,20 +2225,42 @@
     );
 
     const focusBadge = el('span', {
+      id: 'code-focus-badge',
       class: 'pill ' + (ui.diffFocus === 'code' ? 'pill-accent' : ''),
       text: ui.diffFocus === 'code' ? 'Code' : '← tree',
     });
 
     const parentAreaIdx = areaOfChange(detail.id);
-    const parentArea = (st.areas || []).find((a) => a.index === parentAreaIdx);
+    const parentArea = ui.areaByIdx.get(parentAreaIdx);
     const parentAreaNum = parentArea ? areaDisplayNum(parentArea.index, st) : '';
     const parentDelta = parentArea ? areaDelta(parentArea, st) : null;
     const hasBrief = Boolean(parentArea && (parentArea.summary || parentArea.why));
 
     if (parentArea) {
-      const briefLabel = parentArea.why
+      const hasWatch = Boolean(parentArea.why);
+      const briefPreview = stripRichMarkup(parentArea.why || parentArea.summary);
+      const briefTitle = hasWatch
+        ? (briefPreview ? `Watch for: ${briefPreview}` : 'Toggle Watch for note')
+        : (briefPreview ? `Area brief: ${briefPreview}` : 'Toggle Area brief');
+      const briefLabel = hasWatch
         ? (ui.areaBriefOpen ? '⚑ Watch for ▴' : '⚑ Watch for ▾')
         : (ui.areaBriefOpen ? 'Area brief ▴' : 'Area brief ▾');
+      const briefBtn = hasBrief ? el('button', {
+        type: 'button',
+        class: 'btn btn-xs area-brief-toggle' + (hasWatch ? ' has-watch' : ''),
+        title: briefTitle,
+        'aria-expanded': String(ui.areaBriefOpen),
+        'aria-controls': 'area-brief-panel',
+        onclick: () => {
+          ui.areaBriefOpen = !ui.areaBriefOpen;
+          const panel = document.getElementById('area-brief-panel');
+          if (panel) panel.hidden = !ui.areaBriefOpen;
+          briefBtn.setAttribute('aria-expanded', String(ui.areaBriefOpen));
+          briefBtn.textContent = hasWatch
+            ? (ui.areaBriefOpen ? '⚑ Watch for ▴' : '⚑ Watch for ▾')
+            : (ui.areaBriefOpen ? 'Area brief ▴' : 'Area brief ▾');
+        },
+      }, briefLabel) : null;
       els.codePane.appendChild(el('div', { class: 'area-context-bar' },
         el('div', { class: 'area-context-left' },
           el('button', {
@@ -2176,16 +2286,7 @@
           }) : null
         ),
         el('div', { class: 'area-context-right' },
-          hasBrief ? el('button', {
-            type: 'button',
-            class: 'btn btn-flat btn-xs area-brief-toggle',
-            'aria-expanded': String(ui.areaBriefOpen),
-            'aria-controls': 'area-brief-panel',
-            onclick: () => {
-              ui.areaBriefOpen = !ui.areaBriefOpen;
-              renderCodePane();
-            },
-          }, briefLabel) : null,
+          briefBtn,
           el('button', {
             type: 'button',
             class: 'btn btn-flat btn-xs area-context-step',
@@ -2204,8 +2305,8 @@
         )
       ));
 
-      if (hasBrief && ui.areaBriefOpen) {
-        els.codePane.appendChild(el('div', { class: 'area-brief-panel', id: 'area-brief-panel' },
+      if (hasBrief) {
+        els.codePane.appendChild(el('div', { class: 'area-brief-panel', id: 'area-brief-panel', hidden: !ui.areaBriefOpen },
           parentArea.summary ? el('p', { class: 'area-brief-summary' }, renderRich(parentArea.summary)) : null,
           parentArea.why ? el('p', { class: 'area-why' },
             el('span', { class: 'area-why-label', text: '⚑ Watch for' }),
@@ -2281,6 +2382,9 @@
 
     const scroll = el('div', { class: 'diff-scroll' });
     if (!detail.lines || detail.lines.length === 0) {
+      ui.hasVisualRange = false;
+      ui.prevRangeMin = -1;
+      ui.prevRangeMax = -1;
       scroll.appendChild(el('div', { class: 'empty-state is-compact' },
         el('p', { class: 'empty-body', text: `No text diff lines (${detail.kind}).` })
       ));
@@ -2376,6 +2480,11 @@
       });
     }
 
+    const hasRenderedRange = ui.diffFocus === 'code' && rangeMin >= 0;
+    ui.hasVisualRange = hasRenderedRange;
+    ui.prevRangeMin = hasRenderedRange ? rangeMin : -1;
+    ui.prevRangeMax = hasRenderedRange ? rangeMax : -1;
+
     table.appendChild(tbody);
     scroll.appendChild(table);
 
@@ -2412,12 +2521,32 @@
     if (ui.visualAnchor !== null) {
       const rangeMin = Math.min(ui.visualAnchor, ui.codeLineCursor);
       const rangeMax = Math.max(ui.visualAnchor, ui.codeLineCursor);
-      els.codePane.querySelectorAll('tr[data-row-idx]').forEach((tr) => {
-        const r = Number(tr.dataset.rowIdx);
-        tr.classList.toggle('is-in-range', r >= rangeMin && r <= rangeMax);
-      });
-    } else {
-      els.codePane.querySelectorAll('tr.is-in-range').forEach((tr) => tr.classList.remove('is-in-range'));
+      if (!ui.hasVisualRange || ui.prevRangeMin !== rangeMin || ui.prevRangeMax !== rangeMax) {
+        if (ui.hasVisualRange) {
+          const lo = Math.min(ui.prevRangeMin, rangeMin);
+          const hi = Math.max(ui.prevRangeMax, rangeMax);
+          for (let r = lo; r <= hi; r++) {
+            const tr = els.codePane.querySelector(`tr[data-row-idx="${r}"]`);
+            if (tr) tr.classList.toggle('is-in-range', r >= rangeMin && r <= rangeMax);
+          }
+        } else {
+          for (let r = rangeMin; r <= rangeMax; r++) {
+            const tr = els.codePane.querySelector(`tr[data-row-idx="${r}"]`);
+            if (tr) tr.classList.add('is-in-range');
+          }
+        }
+        ui.hasVisualRange = true;
+        ui.prevRangeMin = rangeMin;
+        ui.prevRangeMax = rangeMax;
+      }
+    } else if (ui.hasVisualRange) {
+      for (let r = ui.prevRangeMin; r <= ui.prevRangeMax; r++) {
+        const tr = els.codePane.querySelector(`tr[data-row-idx="${r}"]`);
+        if (tr) tr.classList.remove('is-in-range');
+      }
+      ui.hasVisualRange = false;
+      ui.prevRangeMin = -1;
+      ui.prevRangeMax = -1;
     }
   }
 
@@ -2439,8 +2568,17 @@
     ui.codeLineCursor = clamped;
 
     if (focusChanged) {
-      renderSidebar();
-      renderCodePane();
+      const badge = document.getElementById('code-focus-badge');
+      if (badge) {
+        badge.className = 'pill pill-accent';
+        badge.textContent = 'Code';
+      }
+      if (els.sidebarFocusPill) {
+        els.sidebarFocusPill.textContent = '← to focus';
+      }
+      const activeGlyph = els.sidebarTree.querySelector('.tree-change-btn.is-active .tree-cursor-glyph');
+      if (activeGlyph) activeGlyph.textContent = '';
+      syncCodeCursorDom();
       renderKeybar();
     } else {
       syncCodeCursorDom();
@@ -2955,6 +3093,13 @@
     }
   }
 
+  function syncDrawerSelectionDom() {
+    const items = els.drawerBody.querySelectorAll('.drawer-item');
+    items.forEach((node, i) => node.classList.toggle('is-selected', i === ui.drawerSelectedIdx));
+    const sel = items[ui.drawerSelectedIdx];
+    if (sel) sel.scrollIntoView({ block: 'nearest' });
+  }
+
   function startDrawerEdit(idx) {
     const d = ui.draft.comments[idx];
     if (!d) return;
@@ -3098,7 +3243,11 @@
 
       els.drawerBody.appendChild(el('div', {
         class: 'drawer-item' + (ui.drawerSelectedIdx === idx ? ' is-selected' : ''),
-        onclick: () => { ui.drawerSelectedIdx = idx; renderDrawer(); },
+        onclick: () => {
+          if (ui.drawerEditIdx >= 0) return;
+          ui.drawerSelectedIdx = idx;
+          syncDrawerSelectionDom();
+        },
       },
         el('div', { class: 'inline-card-head' },
           el('button', {
@@ -3205,6 +3354,7 @@
 
   async function saveSummary() {
     clearTimeout(ui.summarySaveTimer);
+    ui.summarySaveTimer = null;
     if (!ui.state || ui.state.screen !== 'pr' || ui.state.is_commit) return;
     const next = els.reviewSummary.value;
     if (next === ui.draft.summary) return;
@@ -3605,9 +3755,7 @@
         if (count > 0) {
           ev.preventDefault();
           ui.drawerSelectedIdx = Math.min(count - 1, ui.drawerSelectedIdx + 1);
-          renderDrawer();
-          const sel = els.drawerBody.querySelector('.drawer-item.is-selected');
-          if (sel) sel.scrollIntoView({ block: 'nearest' });
+          syncDrawerSelectionDom();
         }
         return;
       }
@@ -3615,9 +3763,7 @@
         if (count > 0) {
           ev.preventDefault();
           ui.drawerSelectedIdx = Math.max(0, ui.drawerSelectedIdx - 1);
-          renderDrawer();
-          const sel = els.drawerBody.querySelector('.drawer-item.is-selected');
-          if (sel) sel.scrollIntoView({ block: 'nearest' });
+          syncDrawerSelectionDom();
         }
         return;
       }
@@ -4219,6 +4365,12 @@
     });
     els.btnSubmitReview.addEventListener('click', submitReview);
     document.addEventListener('keydown', handleKeydown);
+    window.addEventListener('pagehide', () => {
+      if (ui.sse) {
+        ui.sse.close();
+        ui.sse = null;
+      }
+    });
     wireSidebarResize();
   }
 

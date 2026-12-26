@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -142,7 +143,7 @@ func New(dir, target string, opts app.Options) (*Server, error) {
 	}
 	if r, err := app.OpenRepo(dir); err == nil {
 		s.repo = r
-		go app.Prune(r, 0)
+		s.goBG(func() { app.Prune(r, 0) })
 	}
 	return s, nil
 }
@@ -832,68 +833,88 @@ func (s *Server) currentHeadSHA() string {
 
 func (s *Server) snapshotState() stateDTO {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	repoLabel := ""
 	if s.repo != nil {
 		repoLabel = s.repo.Owner + "/" + s.repo.Name
 	}
+	version := s.version
+	screen := s.screen
+	pr := s.pr
+	headSHA := s.headSHALocked()
+	rev := s.review
+	parsing := s.parsing
+	overviewStatus := s.overviewStatus
+	overviewAsk := s.overviewAsk
+	overviewReady := s.overviewReady
+	overviewRunning := s.overviewCancel != nil
+	overviewNotice := s.overviewNotice
+	draftCount := len(s.draft.Comments)
+	errText := s.errText
+	var threads []github.Thread
+	var reviewed map[string]bool
+	if screen == screenPR {
+		threads = slices.Clone(s.threads)
+		if !parsing && rev != nil {
+			reviewed = maps.Clone(s.reviewed)
+		}
+	}
+	s.mu.RUnlock()
+
 	st := stateDTO{
-		Version:         s.version,
-		Screen:          s.screen,
+		Version:         version,
+		Screen:          screen,
 		Repo:            repoLabel,
 		LLMEnabled:      !s.opts.NoLLM,
-		OverviewStatus:  s.overviewStatus,
-		OverviewAsk:     s.overviewAsk,
-		OverviewReady:   s.overviewReady,
-		OverviewRunning: s.overviewCancel != nil,
-		OverviewNotice:  s.overviewNotice,
-		DraftCount:      len(s.draft.Comments),
+		OverviewStatus:  overviewStatus,
+		OverviewAsk:     overviewAsk,
+		OverviewReady:   overviewReady,
+		OverviewRunning: overviewRunning,
+		OverviewNotice:  overviewNotice,
+		DraftCount:      draftCount,
 		Areas:           []areaDTO{},
 		Changes:         map[string]changeSummaryDTO{},
 		Graph:           []graphEdgeDTO{},
-		Error:           s.errText,
+		Error:           errText,
 	}
-	if s.screen != screenPR {
+	if screen != screenPR {
 		return st
 	}
-	headSHA := s.headSHALocked()
 	st.HeadSHA = headSHA
-	st.IsCommit = app.IsCommit(s.pr)
-	st.Parsing = s.parsing
+	st.IsCommit = app.IsCommit(pr)
+	st.Parsing = parsing
 	st.PR = &prDTO{
-		Number:          s.pr.Number,
-		Title:           s.pr.Title,
-		Author:          s.pr.Author,
-		Additions:       s.pr.Additions,
-		Deletions:       s.pr.Deletions,
-		Files:           s.pr.Files,
-		BaseRef:         s.pr.BaseRef,
-		HeadRef:         s.pr.HeadRef,
-		ViewerDidAuthor: s.pr.ViewerDidAuthor,
+		Number:          pr.Number,
+		Title:           pr.Title,
+		Author:          pr.Author,
+		Additions:       pr.Additions,
+		Deletions:       pr.Deletions,
+		Files:           pr.Files,
+		BaseRef:         pr.BaseRef,
+		HeadRef:         pr.HeadRef,
+		ViewerDidAuthor: pr.ViewerDidAuthor,
 	}
-	if s.review != nil && s.review.Goal != "" {
-		st.Goal = s.review.Goal
+	if rev != nil && rev.Goal != "" {
+		st.Goal = rev.Goal
 	} else {
-		st.Goal = app.DefaultGoal(s.pr.Title, s.pr.Body)
+		st.Goal = app.DefaultGoal(pr.Title, pr.Body)
 	}
-	st.ThreadsCount = len(s.threads)
-	for _, t := range s.threads {
+	st.ThreadsCount = len(threads)
+	for _, t := range threads {
 		if !t.Resolved {
 			st.UnresolvedCount++
 		}
 	}
-	if s.review == nil {
+	if rev == nil {
 		return st
 	}
-	placed := app.PlaceAllThreads(s.review, s.threads)
+	placed := app.PlaceAllThreads(rev, threads)
 	var totalDone, totalAll int
-	for ti, t := range s.review.Themes {
+	for ti, t := range rev.Themes {
 		ids := make([]string, 0, len(t.ChangeIDs))
 		done, total := 0, 0
-		raised := app.ThemeRaisedSignals(s.review, t)
+		raised := app.ThemeRaisedSignals(rev, t)
 		for _, id := range t.ChangeIDs {
-			c := s.review.Changes[id]
+			c := rev.Changes[id]
 			if c == nil {
 				continue
 			}
@@ -907,7 +928,7 @@ func (s *Server) snapshotState() stateDTO {
 			}
 			tp := placed[id]
 			tc, uc := threadCounts(tp)
-			revd := !s.parsing && s.reviewed[id]
+			revd := !parsing && reviewed[id]
 			if !t.Noise && c.Noise == "" {
 				total++
 				if revd {
@@ -936,20 +957,20 @@ func (s *Server) snapshotState() stateDTO {
 		st.Areas = append(st.Areas, areaDTO{
 			Index:         ti,
 			Title:         t.Title,
-			Summary:       app.ThemeSummary(s.review, ti),
-			Why:           app.ThemeWhy(s.review, ti),
+			Summary:       app.ThemeSummary(rev, ti),
+			Why:           app.ThemeWhy(rev, ti),
 			Noise:         t.Noise,
-			Risky:         s.review.Risky(t),
+			Risky:         rev.Risky(t),
 			RaisedSignals: raised,
 			Done:          done,
 			Total:         total,
 			ChangeIDs:     ids,
 		})
 	}
-	if !s.parsing {
+	if !parsing {
 		st.Progress = progressDTO{Done: totalDone, Total: totalAll}
 	}
-	for _, e := range s.review.ThemeEdges {
+	for _, e := range rev.ThemeEdges {
 		count := len(e.Symbols)
 		if count == 0 {
 			count = 1
@@ -1110,6 +1131,7 @@ func (s *Server) handleGetChange(w http.ResponseWriter, r *http.Request) {
 	}
 	c := rev.Changes[id]
 	add, del := c.Stat()
+	highlighted := s.hl.HighlightLines(c.File, c.Lines)
 	lines := make([]lineDTO, len(c.Lines))
 	for i, l := range c.Lines {
 		lines[i] = lineDTO{
@@ -1117,7 +1139,7 @@ func (s *Server) handleGetChange(w http.ResponseWriter, r *http.Request) {
 			Kind:  string(l.Kind),
 			Old:   l.Old,
 			New:   l.New,
-			HTML:  s.hl.HighlightLine(c.File, l),
+			HTML:  highlighted[i],
 		}
 	}
 	signals := make([]signalDTO, 0, len(c.Signals))
@@ -1166,18 +1188,28 @@ func (s *Server) handleGetChange(w http.ResponseWriter, r *http.Request) {
 		appendThread(-1, t)
 	}
 	drafts := []draftItemDTO{}
+	var leftIdx, rightIdx map[int]int
 	for k, dc := range draftComments {
 		if dc.Path != c.File {
 			continue
 		}
-		lineIdx := -1
-		for i, l := range c.Lines {
-			if app.NumOn(l, dc.Side) == dc.Line {
-				lineIdx = i
-				break
+		if leftIdx == nil {
+			leftIdx = make(map[int]int, len(c.Lines))
+			rightIdx = make(map[int]int, len(c.Lines))
+			for i, l := range c.Lines {
+				if _, exists := leftIdx[l.Old]; !exists {
+					leftIdx[l.Old] = i
+				}
+				if _, exists := rightIdx[l.New]; !exists {
+					rightIdx[l.New] = i
+				}
 			}
 		}
-		if lineIdx >= 0 {
+		idxMap := rightIdx
+		if dc.Side == "LEFT" {
+			idxMap = leftIdx
+		}
+		if lineIdx, ok := idxMap[dc.Line]; ok {
 			drafts = append(drafts, draftItemDTO{
 				Index:      k,
 				Path:       dc.Path,
@@ -1236,9 +1268,7 @@ func buildSplitRows(lines []lineDTO) []splitRowDTO {
 	rows := make([]splitRowDTO, 0, len(lines))
 	for i := 0; i < len(lines); {
 		if lines[i].Kind == " " {
-			l := lines[i]
-			r := lines[i]
-			rows = append(rows, splitRowDTO{Left: &l, Right: &r})
+			rows = append(rows, splitRowDTO{Left: &lines[i], Right: &lines[i]})
 			i++
 			continue
 		}
