@@ -63,11 +63,15 @@
     lastFocusBeforeOverlay: null,
     openError: '',
     noticeDismissedKey: '',
+    goalExpanded: false,
     sseDisconnected: false,
     pendingScrollLine: null,
     sse: null,
     refreshingState: false,
     queuedRefresh: false,
+    startingOverview: false,
+    changeStale: false,
+    areaBriefOpen: false,
   };
 
   const els = {};
@@ -226,7 +230,7 @@
     return { dir: path.slice(0, idx + 1), base: path.slice(idx + 1) };
   }
 
-  const richMarkRe = /<good>(.*?)<\/good>|<warn>(.*?)<\/warn>|<risk>(.*?)<\/risk>|\*\*([^\s*](?:(?:[^*]|\*[^*])*?\*?[^\s*])?)\*\*/g;
+  const richMarkRe = /<good>(.*?)<\/good>|<warn>(.*?)<\/warn>|<risk>(.*?)<\/risk>|\*\*([^\s*](?:(?:[^*]|\*[^*])*?\*?[^\s*])?)\*\*|`([^`\n]+)`/g;
   const wordCharRe = /[\p{L}\p{N}_]/u;
 
   function renderRich(text) {
@@ -256,8 +260,10 @@
         frag.appendChild(el('span', { class: 'rich-warn' }, renderRich(m[2])));
       } else if (m[3] !== undefined) {
         frag.appendChild(el('span', { class: 'rich-risk' }, renderRich(m[3])));
-      } else {
+      } else if (m[4] !== undefined) {
         frag.appendChild(el('strong', null, renderRich(m[4])));
+      } else {
+        frag.appendChild(el('code', { class: 'rich-code', text: m[5] }));
       }
       plain = end;
     }
@@ -292,8 +298,67 @@
     }, 5000);
   }
 
+  function sparkleIcon() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'overview-icon');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('width', '13');
+    svg.setAttribute('height', '13');
+    svg.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('fill', 'currentColor');
+    p.setAttribute('d', 'M8 1.5l1.35 3.65L13 6.5l-3.65 1.35L8 11.5 6.65 7.85 3 6.5l3.65-1.35L8 1.5zM12.5 10.5l.65 1.75 1.75.65-1.75.65-.65 1.75-.65-1.75-1.75-.65 1.75-.65.65-1.75z');
+    svg.appendChild(p);
+    return svg;
+  }
+
+  function stripRichMarkup(text) {
+    if (!text) return '';
+    return String(text)
+      .replace(/<\/?(?:good|warn|risk)>/g, '')
+      .replace(/\*\*([^\s*](?:(?:[^*]|\*[^*])*?\*?[^\s*])?)\*\*/g, '$1')
+      .replace(/`([^`\n]+)`/g, '$1')
+      .trim();
+  }
+
+  function areaSignature(st) {
+    if (!st || !st.areas) return '';
+    return st.areas.map((a) => `${a.index}:${a.title}`).join('|');
+  }
+
+  function areaDisplayNum(areaIdx, st) {
+    if (!st || !st.areas) return '';
+    let n = 0;
+    for (const a of st.areas) {
+      if (!a.noise) n++;
+      if (a.index === areaIdx) return a.noise ? 'N' : String(n);
+    }
+    return '';
+  }
+
   function isOverviewRunning(st) {
-    return Boolean(st && st.overview_status && st.overview_status.includes('writing'));
+    return Boolean(st && st.overview_running);
+  }
+
+  function isOverviewOff(st) {
+    return Boolean(st && st.overview_status && (st.overview_status.startsWith('AI off') || st.overview_status.startsWith('Overview off')));
+  }
+
+  function isOverviewFailure(st) {
+    return Boolean(st && !isOverviewRunning(st) && st.overview_status && /fail|error/i.test(st.overview_status));
+  }
+
+  function canWriteOverview(st) {
+    return Boolean(st && st.screen === 'pr' && st.llm_enabled && !st.parsing && !isOverviewRunning(st) && !ui.startingOverview && !st.overview_ready && !isOverviewOff(st));
+  }
+
+  function isMapCalloutVisible(st) {
+    return Boolean(
+      st && st.screen === 'pr' && ui.prTab === 'map'
+      && (st.overview_ask || isOverviewRunning(st) || ui.startingOverview || isOverviewFailure(st))
+      && st.llm_enabled && !st.parsing && !st.overview_ready && !isOverviewOff(st)
+    );
   }
 
   function initPRTree(st) {
@@ -304,8 +369,12 @@
       ui.treeCursor = { kind: 'change', areaIdx: areaOfChange(ui.activeChangeId), changeId: ui.activeChangeId };
     } else if (st.areas && st.areas.length > 0) {
       ui.treeCursor = { kind: 'area', areaIdx: st.areas[0].index };
+      ui.diffFocus = 'tree';
+      document.body.dataset.diffFocus = 'tree';
     } else {
       ui.treeCursor = null;
+      ui.diffFocus = 'tree';
+      document.body.dataset.diffFocus = 'tree';
     }
   }
 
@@ -316,6 +385,8 @@
     if (areas.length === 0) {
       ui.treeCursor = null;
       ui.activeChangeId = null;
+      ui.diffFocus = 'tree';
+      document.body.dataset.diffFocus = 'tree';
       return;
     }
 
@@ -329,10 +400,14 @@
         ui.activeChangeId = ui.treeCursor.changeId;
       } else {
         ui.treeCursor = null;
+        ui.diffFocus = 'tree';
+        document.body.dataset.diffFocus = 'tree';
       }
     } else if (ui.treeCursor && ui.treeCursor.kind === 'area') {
       if (!areas.some((a) => a.index === ui.treeCursor.areaIdx)) {
         ui.treeCursor = null;
+        ui.diffFocus = 'tree';
+        document.body.dataset.diffFocus = 'tree';
       }
     }
 
@@ -360,12 +435,17 @@
         ui.openAreas.add(fallback.areaIdx);
       } else {
         ui.treeCursor = { kind: 'area', areaIdx: fallback.areaIdx };
+        ui.diffFocus = 'tree';
+        document.body.dataset.diffFocus = 'tree';
       }
     }
   }
 
   function applyState(st) {
     const prev = ui.state;
+    if (prev && st && typeof st.version === 'number' && typeof prev.version === 'number' && st.version < prev.version) {
+      return null;
+    }
     const prevScreen = prev ? prev.screen : '';
     const prevRepo = prev ? prev.repo : '';
     const prevPR = prev && prev.pr ? prev.pr.number : 0;
@@ -379,11 +459,17 @@
     if (prSwitched) {
       ui.diffFilter = '';
       ui.unreviewedOnly = false;
+      ui.draft = { comments: [], summary: '' };
+      ui.changeLoading = false;
+      ui.pendingScrollLine = null;
+      ui.areaBriefOpen = false;
+      ui.changeStale = false;
     }
     if (changed) {
       disarmKey();
       ui.mapSelectedIdx = 0;
       ui.diffFocus = 'tree';
+      document.body.dataset.diffFocus = 'tree';
       ui.treeCursor = null;
       ui.codeLineCursor = 0;
       ui.codeSide = 'RIGHT';
@@ -398,15 +484,79 @@
       ui.drawerSelectedIdx = 0;
       ui.changeCache = null;
       ui.changeError = '';
+      ui.changeStale = false;
       ui.noticeDismissedKey = '';
+      ui.goalExpanded = false;
+    }
+    if (prev && st && prev.goal !== st.goal) {
+      ui.goalExpanded = false;
     }
     ui.state = st;
     ui.bootError = '';
     return changed;
   }
 
+  function reconcileAfterStateUpdate(st, prevParsing, prevAreaCount, prevOverviewRunning, prevOverviewReady, prevAreaSig) {
+    const overviewLanded = (!prevOverviewReady && Boolean(st.overview_ready))
+      || (prevOverviewRunning && !isOverviewRunning(st) && Boolean(st.overview_ready));
+    const nextAreaSig = areaSignature(st);
+    const areasRegrouped = overviewLanded || (!prevParsing && !st.parsing && prevAreaSig !== '' && prevAreaSig !== nextAreaSig);
+
+    if (areasRegrouped) {
+      if (ui.treeCursor && ui.treeCursor.kind === 'change' && ui.activeChangeId && st.changes[ui.activeChangeId]) {
+        const newAreaIdx = areaOfChange(ui.activeChangeId);
+        ui.openAreas = new Set(newAreaIdx >= 0 ? [newAreaIdx] : (st.areas.length > 0 ? [st.areas[0].index] : []));
+        ui.treeCursor = newAreaIdx >= 0
+          ? { kind: 'change', areaIdx: newAreaIdx, changeId: ui.activeChangeId }
+          : null;
+        if (!ui.treeCursor) {
+          ui.diffFocus = 'tree';
+          document.body.dataset.diffFocus = 'tree';
+        }
+      } else {
+        const visAreas = visibleTreeRows().filter((r) => r.kind === 'area');
+        const firstArea = visAreas.length > 0 ? visAreas[0].area : (st.areas.length > 0 ? st.areas[0] : null);
+        ui.openAreas = new Set(firstArea ? [firstArea.index] : []);
+        ui.mapSelectedIdx = 0;
+        ui.activeChangeId = firstArea && firstArea.change_ids && firstArea.change_ids.length > 0
+          ? firstArea.change_ids[0]
+          : firstVisibleChangeId(st);
+        ui.treeCursor = firstArea ? { kind: 'area', areaIdx: firstArea.index } : null;
+        ui.diffFocus = 'tree';
+        document.body.dataset.diffFocus = 'tree';
+      }
+      if (overviewLanded && prevOverviewRunning) {
+        const nonNoise = (st.areas || []).filter((a) => !a.noise).length;
+        showToast(`AI Map ready · ${nonNoise} Code Area${nonNoise === 1 ? '' : 's'}`, 'ok');
+      }
+    }
+
+    if (!ui.activeChangeId || !st.changes[ui.activeChangeId]) {
+      ui.activeChangeId = firstVisibleChangeId(st);
+      ui.changeCache = null;
+      if (ui.activeChangeId) {
+        ui.treeCursor = { kind: 'change', areaIdx: areaOfChange(ui.activeChangeId), changeId: ui.activeChangeId };
+      }
+    }
+    const becameReady = (prevParsing && !st.parsing) || (prevAreaCount === 0 && st.areas.length > 0);
+    reconcileTreeCursor(becameReady || areasRegrouped);
+    return areasRegrouped;
+  }
+
   function isInlineEditing() {
     return Boolean(ui.inlineDraft || ui.inlineReply);
+  }
+
+  function cancelInlineEdit() {
+    ui.inlineDraft = null;
+    ui.inlineReply = null;
+    ui.inlineReplyBody = '';
+    if (ui.changeStale && ui.activeChangeId) {
+      ui.changeStale = false;
+      loadChange(ui.activeChangeId, true);
+    } else {
+      renderCodePane();
+    }
   }
 
   async function refreshState() {
@@ -418,28 +568,32 @@
     try {
       const prevParsing = ui.state ? ui.state.parsing : false;
       const prevAreaCount = ui.state && ui.state.areas ? ui.state.areas.length : 0;
+      const prevOverviewRunning = isOverviewRunning(ui.state);
+      const prevOverviewReady = Boolean(ui.state && ui.state.overview_ready);
+      const prevAreaSig = areaSignature(ui.state);
       const prevActiveId = ui.activeChangeId;
       const st = await api('/api/state');
       const prChanged = applyState(st);
+      if (prChanged === null) return;
 
       if (st.screen === 'pr') {
+        let areasRegrouped = false;
         if (prChanged) {
           initPRTree(st);
         } else {
-          if (!ui.activeChangeId || !st.changes[ui.activeChangeId]) {
-            ui.activeChangeId = firstVisibleChangeId(st);
-            ui.changeCache = null;
-            if (ui.activeChangeId) {
-              ui.treeCursor = { kind: 'change', areaIdx: areaOfChange(ui.activeChangeId), changeId: ui.activeChangeId };
-            }
-          }
-          const becameReady = (prevParsing && !st.parsing) || (prevAreaCount === 0 && st.areas.length > 0);
-          reconcileTreeCursor(becameReady);
+          areasRegrouped = reconcileAfterStateUpdate(st, prevParsing, prevAreaCount, prevOverviewRunning, prevOverviewReady, prevAreaSig);
         }
         await loadDraft();
         render({ preserveCodePane: !prChanged && isInlineEditing(), preserveDrawerEdit: !prChanged && ui.drawerEditIdx >= 0 });
-        if (ui.prTab === 'diff' && ui.treeCursor && ui.treeCursor.kind === 'change' && ui.activeChangeId && !isInlineEditing()) {
-          await loadChange(ui.activeChangeId, !prChanged && ui.activeChangeId === prevActiveId);
+        if (areasRegrouped && ui.prTab === 'diff') {
+          scrollSidebarToCursor();
+        }
+        if (ui.prTab === 'diff' && ui.treeCursor && ui.treeCursor.kind === 'change' && ui.activeChangeId) {
+          if (isInlineEditing()) {
+            ui.changeStale = true;
+          } else {
+            await loadChange(ui.activeChangeId, !prChanged && ui.activeChangeId === prevActiveId);
+          }
         }
       } else {
         setDrawerOpen(false);
@@ -542,8 +696,6 @@
       renderCodePane();
       return;
     }
-    const prevScroll = preserveScroll && els.codePane.querySelector('.diff-scroll');
-    const scrollTop = prevScroll ? prevScroll.scrollTop : 0;
     const switching = !ui.changeCache || ui.changeCache.id !== id;
     ui.changeError = '';
     if (switching) {
@@ -556,9 +708,12 @@
     try {
       const detail = await api('/api/change?id=' + encodeURIComponent(id));
       if (ui.activeChangeId !== id) return;
+      const curScroll = preserveScroll && els.codePane.querySelector('.diff-scroll');
+      const scrollTop = curScroll ? curScroll.scrollTop : 0;
       ui.changeCache = detail;
       ui.changeLoading = false;
       ui.changeError = '';
+      ui.changeStale = false;
       if (ui.pendingScrollLine !== null) {
         ui.codeLineCursor = rowIndexForLineIndex(detail, ui.pendingScrollLine);
       } else if (switching) {
@@ -740,15 +895,16 @@
     if (!st) return;
     const o = opts || {};
 
+    const onInbox = st.screen === 'inbox';
+    document.body.dataset.view = onInbox ? 'inbox' : ui.prTab;
+    document.body.dataset.diffFocus = ui.diffFocus;
+
     els.viewBoot.hidden = true;
     syncDocumentTitle(st);
     renderTopbar(st);
     renderGoalBar(st);
     renderNotice(st);
 
-    const onInbox = st.screen === 'inbox';
-    document.body.dataset.view = onInbox ? 'inbox' : ui.prTab;
-    document.body.dataset.diffFocus = ui.diffFocus;
     els.viewInbox.hidden = !onInbox;
     els.viewMap.hidden = onInbox || ui.prTab !== 'map';
     els.viewDiff.hidden = onInbox || ui.prTab !== 'diff';
@@ -777,7 +933,7 @@
 
     if (ui.armedKey === 'g') {
       els.keybar.className = 'keybar is-armed';
-      els.keybar.appendChild(el('span', { text: 'Press g again to write the LLM Overview (any other key cancels)' }));
+      els.keybar.appendChild(el('span', { text: 'Press g again to Map with AI (Goal, Code Areas, Watch for notes, Change roles). Any other key cancels.' }));
       return;
     }
     if (ui.armedKey === 'Y') {
@@ -827,7 +983,7 @@
         hint('Tab', 'Diff'),
         hint('n/N', 'unreviewed'),
         hint('>', 'thread'),
-        st.llm_enabled ? hint('g g', 'Overview') : null,
+        canWriteOverview(st) ? hint('g g', 'Map with AI', true) : null,
         !st.is_commit ? hint('P', 'Review') : null,
         !st.is_commit && st.pr && !st.pr.viewer_did_author ? hint('Y Y', 'approve', true) : null,
         hint('?', 'help')
@@ -869,7 +1025,9 @@
         hint('>', 'thread'),
         hint('u', 'unreviewed only'),
         hint('z', 'zoom'),
+        hint('[/]', 'area'),
         hint('Tab', 'Map'),
+        canWriteOverview(st) ? hint('g g', 'Map with AI', true) : null,
         !st.is_commit ? hint('P', 'Review') : null
       );
     }
@@ -883,11 +1041,14 @@
     els.topbarMeta.appendChild(el('span', { class: 'repo-crumb', text: st.repo || 'Local review' }));
 
     const onPR = st.screen === 'pr' && st.pr;
+    const showMapCallout = isMapCalloutVisible(st);
+    const showOverviewBtn = Boolean(onPR && st.llm_enabled && !st.overview_ready && !isOverviewOff(st) && !showMapCallout);
+
     els.btnInbox.hidden = !onPR;
     els.topbarPRNav.hidden = !onPR;
     els.btnToggleSidebar.hidden = !onPR || ui.prTab !== 'diff';
     els.btnRefresh.hidden = !onPR || st.is_commit;
-    els.btnOverview.hidden = !onPR || !st.llm_enabled;
+    els.btnOverview.hidden = !showOverviewBtn;
     els.btnReview.hidden = !onPR || st.is_commit;
     els.btnApprove.hidden = !onPR || st.is_commit;
 
@@ -912,13 +1073,22 @@
       els.tabMap.setAttribute('aria-selected', String(ui.prTab === 'map'));
       els.tabDiff.setAttribute('aria-selected', String(ui.prTab === 'diff'));
 
-      const running = isOverviewRunning(st);
+      const running = isOverviewRunning(st) || ui.startingOverview;
+      const failed = isOverviewFailure(st);
       els.btnOverview.disabled = st.parsing || running;
       els.btnOverview.textContent = '';
       if (running) {
-        els.btnOverview.append(el('span', { class: 'spinner' }), ' Writing...');
+        els.btnOverview.className = 'btn btn-accent-soft btn-sm is-writing';
+        els.btnOverview.title = 'Mapping...';
+        els.btnOverview.append(el('span', { class: 'spinner' }), ' Mapping...');
+      } else if (failed) {
+        els.btnOverview.className = 'btn btn-danger btn-sm';
+        els.btnOverview.title = 'Retry mapping Code Areas with AI (g g)';
+        els.btnOverview.append('Retry AI Map ', el('kbd', { class: 'btn-kbd', text: 'g g' }));
       } else {
-        els.btnOverview.textContent = 'Write Overview';
+        els.btnOverview.className = 'btn btn-accent-soft btn-sm';
+        els.btnOverview.title = 'Group Changes by intent and add Goal, Area summaries, Watch for notes, and Change roles (g g)';
+        els.btnOverview.append(sparkleIcon(), ' Map with AI ', el('kbd', { class: 'btn-kbd', text: 'g g' }));
       }
 
       els.draftBadge.textContent = String(st.draft_count || 0);
@@ -944,33 +1114,46 @@
     }
   }
 
-  function isOverviewFailure(st) {
-    return Boolean(st && st.overview_status && /fail|error/i.test(st.overview_status));
+  function syncGoalExpand() {
+    if (!els.goalBar || els.goalBar.hidden || !els.goalText || !els.btnGoalExpand) return;
+    const overflows = els.goalText.scrollHeight > els.goalText.clientHeight + 4;
+    els.btnGoalExpand.hidden = !ui.goalExpanded && !overflows;
+    els.btnGoalExpand.textContent = ui.goalExpanded ? 'Less' : 'More';
+    els.btnGoalExpand.setAttribute('aria-expanded', String(ui.goalExpanded));
   }
 
   function renderGoalBar(st) {
     if (st.screen !== 'pr') {
       els.goalBar.hidden = true;
+      els.goalBar.classList.remove('is-writing');
       return;
     }
+    const running = isOverviewRunning(st) || ui.startingOverview;
     els.goalBar.hidden = false;
+    els.goalBar.classList.toggle('is-writing', running);
     els.goalText.textContent = '';
     els.goalText.appendChild(st.goal ? renderRich(st.goal) : document.createTextNode(st.pr ? st.pr.title : ''));
+    els.goalText.classList.toggle('is-expanded', ui.goalExpanded);
+
+    syncGoalExpand();
+
     els.goalStatus.textContent = '';
+    els.goalStatus.className = 'goal-status' + (running ? ' is-writing' : '');
     if (st.parsing) {
       els.goalStatus.append(el('span', { class: 'spinner' }), ' Parsing symbols...');
+    } else if (running) {
+      els.goalStatus.append(el('span', { class: 'spinner' }), ' ' + (st.overview_status || 'Mapping Goal, Code Areas, and Change roles...'));
+    } else if (st.overview_ready) {
+      els.goalStatus.appendChild(el('span', { class: 'pill pill-accent' }, sparkleIcon(), ' AI-mapped'));
+    } else if (isOverviewOff(st)) {
+      els.goalStatus.appendChild(el('span', { class: 'pill', text: 'AI off', title: st.overview_status }));
+    } else if (st.overview_ask) {
+      els.goalStatus.appendChild(el('span', { class: 'pill', text: 'File-grouped' }));
     } else if (st.overview_status && !isOverviewFailure(st)) {
-      if (st.overview_status.includes('writing')) {
-        els.goalStatus.append(el('span', { class: 'spinner' }), ' ' + st.overview_status);
-      } else {
-        els.goalStatus.appendChild(el('span', { class: 'pill pill-mono', text: st.overview_status }));
-      }
-    } else {
-      const modeText = st.overview_ask ? 'Deterministic' : 'Overview';
-      els.goalStatus.appendChild(el('span', { class: 'pill ' + (st.overview_ask ? '' : 'pill-add'), text: modeText }));
-      if (ui.prTab === 'map' && st.progress && st.progress.total > 0) {
-        els.goalStatus.appendChild(renderProgress(st.progress.done, st.progress.total));
-      }
+      els.goalStatus.appendChild(el('span', { class: 'pill pill-mono', text: st.overview_status }));
+    }
+    if (!st.parsing && !running && ui.prTab === 'map' && st.progress && st.progress.total > 0) {
+      els.goalStatus.appendChild(renderProgress(st.progress.done, st.progress.total));
     }
   }
 
@@ -1015,8 +1198,8 @@
     renderInbox();
     try {
       const next = await api('/api/open', { method: 'POST', body: { target: clean } });
+      if (applyState(next) === null) return;
       ui.openTargetValue = '';
-      applyState(next);
       ui.prTab = 'map';
       initPRTree(next);
       render();
@@ -1282,13 +1465,15 @@
   function areaDelta(area, st) {
     let add = 0;
     let del = 0;
+    let openThreads = 0;
     for (const id of (area.change_ids || [])) {
       const c = st.changes && st.changes[id];
       if (!c) continue;
       add += c.add || 0;
       del += c.del || 0;
+      if (c.unresolved_count > 0) openThreads += c.unresolved_count;
     }
-    return { add, del };
+    return { add, del, openThreads };
   }
 
   function edgesByAreaMap(st) {
@@ -1302,8 +1487,11 @@
     return map;
   }
 
-  function buildAreaEdgeChips(links, st, className, maxShown, stopPropagation) {
+  function buildAreaEdgeChips(links, st, className, maxShown, stopPropagation, labelText) {
     const chips = el('div', { class: className });
+    if (labelText) {
+      chips.appendChild(el('span', { class: 'area-chips-label', text: labelText }));
+    }
     const shown = links.slice(0, maxShown);
     for (const item of shown) {
       const otherIdx = item.dir === 'out' ? item.edge.to : item.edge.from;
@@ -1396,16 +1584,42 @@
       el('div', { class: 'map-header-actions' }, startBtn)
     ));
 
-    if (st.overview_ask && st.llm_enabled && !st.parsing) {
-      const running = isOverviewRunning(st);
-      inner.appendChild(el('div', { class: 'overview-callout' },
-        el('span', { text: 'Grouped deterministically by file and symbol. Press g twice or click Write Overview for intent-based Code Areas and roles.' }),
+    if (isMapCalloutVisible(st)) {
+      const running = isOverviewRunning(st) || ui.startingOverview;
+      const failed = isOverviewFailure(st) && !running;
+      inner.appendChild(el('div', { class: 'overview-callout' + (failed ? ' is-error' : '') },
+        el('div', { class: 'overview-callout-main' },
+          el('span', { class: 'overview-callout-icon', 'aria-hidden': 'true' },
+            running ? el('span', { class: 'spinner' }) : sparkleIcon()
+          ),
+          el('div', { class: 'overview-callout-copy' },
+            el('span', {
+              class: 'overview-callout-title',
+              text: running ? 'Mapping...' : failed ? 'AI Map failed' : 'Group Code Areas by intent',
+            }),
+            el('span', {
+              class: 'overview-callout-sub',
+              text: running
+                ? (st.overview_status || 'Mapping Goal, Code Areas, and Change roles...')
+                : failed
+                  ? st.overview_status
+                  : 'Currently grouped by file and symbol. Map with AI for Goal, Area summaries, Watch for notes, and Change roles.',
+            })
+          )
+        ),
         el('button', {
           type: 'button',
-          class: 'btn btn-secondary btn-sm',
+          class: failed ? 'btn btn-danger btn-sm' : 'btn btn-accent-surface btn-sm' + (running ? ' is-writing' : ''),
           disabled: running,
+          title: failed
+            ? 'Retry mapping Code Areas with AI (g g)'
+            : 'Group Changes by intent and add Goal, Area summaries, Watch for notes, and Change roles (g g)',
           onclick: () => triggerOverview(),
-        }, running ? [el('span', { class: 'spinner' }), 'Writing...'] : 'Write Overview')
+        }, running
+          ? [el('span', { class: 'spinner' }), ' Mapping...']
+          : failed
+            ? ['Retry AI Map ', el('kbd', { class: 'btn-kbd', text: 'g g' })]
+            : [sparkleIcon(), ' Map with AI ', el('kbd', { class: 'btn-kbd', text: 'g g' })])
       ));
     }
 
@@ -1434,48 +1648,63 @@
 
   function buildAreaRow(area, numLabel, links, st, isSelected, mapIdx) {
     const delta = areaDelta(area, st);
+    const doneAll = !area.noise && area.total > 0 && area.done === area.total;
+    const areaState = doneAll
+      ? 'done'
+      : area.noise
+        ? 'noise'
+        : 'default';
     const openArea = () => {
       if (mapIdx >= 0) ui.mapSelectedIdx = mapIdx;
       openAreaInDiff(area.index);
     };
     const row = el('div', {
       class: 'area-row' + (isSelected ? ' is-selected' : ''),
+      'data-area-state': areaState,
       'data-map-idx': mapIdx >= 0 ? String(mapIdx) : null,
       onclick: (ev) => {
         if (ev.target && ev.target.closest('button')) return;
         openArea();
       },
     },
-      el('div', { class: 'area-row-top' },
+      el('div', { class: 'area-row-head' },
         el('button', {
           type: 'button',
           class: 'area-title-btn',
           onclick: openArea,
         },
-        el('span', { class: 'area-index', text: isSelected ? `▸ ${numLabel}` : String(numLabel) }),
+        el('span', { class: 'area-index', text: doneAll ? '✓' : String(numLabel) }),
         el('span', { class: 'area-name', text: area.title })
         ),
         el('div', { class: 'area-meta' },
           area.risky ? el('span', { class: 'pill pill-risk', text: 'risk' }) : null,
           area.raised_signals > 0 ? el('span', { class: 'pill pill-warn pill-mono', text: `▲${area.raised_signals} over` }) : null,
+          delta.openThreads > 0 ? el('span', {
+            class: 'pill pill-info pill-mono',
+            text: `${delta.openThreads} open`,
+            title: `${delta.openThreads} unresolved thread${delta.openThreads === 1 ? '' : 's'}`,
+          }) : null,
           (delta.add > 0 || delta.del > 0) ? el('span', { class: 'stat-pair' },
             el('span', { class: 'stat-add', text: '+' + delta.add }),
             el('span', { class: 'stat-del', text: '-' + delta.del })
           ) : null,
           !area.noise && !st.parsing && area.total > 0
             ? renderProgress(area.done, area.total)
-            : el('span', { class: 'pill pill-mono', text: `${area.change_ids.length} change${area.change_ids.length === 1 ? '' : 's'}` })
+            : el('span', { class: 'pill pill-mono', text: `${area.change_ids.length} change${area.change_ids.length === 1 ? '' : 's'}` }),
+          el('span', { class: 'area-open-cue', 'aria-hidden': 'true', text: 'Open →' })
         )
       ),
-      area.summary ? el('p', { class: 'area-summary' }, renderRich(area.summary)) : null,
+      area.summary ? el('div', { class: 'area-row-body' },
+        el('p', { class: 'area-summary' }, renderRich(area.summary))
+      ) : null,
       area.why ? el('p', { class: 'area-why' },
-        el('span', { class: 'area-why-label', text: '⚑ Check' }),
-        el('span', {}, renderRich(area.why))
+        el('span', { class: 'area-why-label', text: '⚑ Watch for' }),
+        el('span', { class: 'area-why-text' }, renderRich(area.why))
       ) : null
     );
 
     if (links.length > 0) {
-      row.appendChild(buildAreaEdgeChips(links, st, 'area-chips', 8, true));
+      row.appendChild(buildAreaEdgeChips(links, st, 'area-chips', 8, true, 'Connects'));
     }
     return row;
   }
@@ -1500,6 +1729,7 @@
     if (ui.sidebarCollapsed) setSidebarCollapsed(false);
     ui.prTab = 'diff';
     ui.diffFocus = 'tree';
+    document.body.dataset.diffFocus = 'tree';
     ui.openAreas.add(areaIdx);
     ui.treeCursor = { kind: 'area', areaIdx };
     if (area.change_ids && area.change_ids.length > 0) {
@@ -1507,6 +1737,25 @@
     }
     render();
     scrollSidebarToCursor();
+  }
+
+  function stepAreaHeader(delta) {
+    const areaRows = visibleTreeRows().filter((r) => r.kind === 'area');
+    if (areaRows.length === 0) return;
+    const curAreaIdx = ui.treeCursor ? ui.treeCursor.areaIdx : -1;
+    let pos = areaRows.findIndex((r) => r.areaIdx === curAreaIdx);
+    if (pos < 0) pos = delta > 0 ? 0 : areaRows.length - 1;
+    else pos = (pos + delta + areaRows.length) % areaRows.length;
+    const target = areaRows[pos];
+    clearArmedKey();
+    ui.visualAnchor = null;
+    ui.openAreas.add(target.areaIdx);
+    ui.treeCursor = { kind: 'area', areaIdx: target.areaIdx };
+    ui.diffFocus = 'tree';
+    document.body.dataset.diffFocus = 'tree';
+    render();
+    const grp = els.sidebarTree.querySelector(`.tree-group[data-group-area-idx="${target.areaIdx}"]`);
+    if (grp) grp.scrollIntoView({ block: 'start' });
   }
 
   function jumpToChange(areaIdx, changeId, focusMode) {
@@ -1548,8 +1797,64 @@
       els.sidebarProgress.appendChild(renderProgress(st.progress.done, st.progress.total));
     }
 
+    const running = isOverviewRunning(st) || ui.startingOverview;
+    els.sidebarOverviewStrip.textContent = '';
+    els.sidebarOverviewStrip.hidden = !running;
+    if (running) {
+      els.sidebarOverviewStrip.append(
+        el('span', { class: 'spinner' }),
+        el('span', { text: 'Mapping PR · re-grouping Code Areas...' })
+      );
+    }
+
     els.sidebarTree.textContent = '';
     const rows = visibleTreeRows();
+    const areaRows = rows.filter((r) => r.kind === 'area');
+
+    els.sidebarAreaRail.textContent = '';
+    els.sidebarAreaRail.hidden = areaRows.length < 2;
+    if (areaRows.length >= 2) {
+      for (const r of areaRows) {
+        const a = r.area;
+        const isCurrent = Boolean(ui.treeCursor && ui.treeCursor.areaIdx === a.index);
+        const isDone = !a.noise && a.total > 0 && a.done === a.total;
+        const hasRisk = Boolean(a.risky);
+        const tip = `${r.numLabel}. ${a.title} (${a.noise ? r.items.length : `${a.done}/${a.total}`})`
+          + (a.risky ? ' · risk' : '')
+          + (a.raised_signals > 0 ? ` · ▲${a.raised_signals} over` : '');
+        els.sidebarAreaRail.appendChild(el('button', {
+          type: 'button',
+          class: 'area-rail-btn'
+            + (isCurrent ? ' is-current' : '')
+            + (isDone ? ' is-done' : '')
+            + (hasRisk ? ' has-risk' : ''),
+          title: tip,
+          'aria-label': tip,
+          'aria-current': isCurrent ? 'true' : null,
+          onclick: (ev) => {
+            clearArmedKey();
+            if (ev.shiftKey) {
+              ui.openAreas = new Set([a.index]);
+            } else {
+              ui.openAreas.add(a.index);
+            }
+            ui.treeCursor = { kind: 'area', areaIdx: a.index };
+            ui.diffFocus = 'tree';
+            document.body.dataset.diffFocus = 'tree';
+            render();
+            const grp = els.sidebarTree.querySelector(`.tree-group[data-group-area-idx="${a.index}"]`);
+            if (grp) grp.scrollIntoView({ block: 'start' });
+          },
+        }, r.numLabel));
+      }
+    }
+
+    const canBulkToggle = !ui.diffFilter.trim() && areaRows.length > 1;
+    els.btnToggleAreas.hidden = !canBulkToggle;
+    if (canBulkToggle) {
+      const allOpen = areaRows.every((r) => ui.openAreas.has(r.areaIdx));
+      els.btnToggleAreas.textContent = allOpen ? 'Collapse all' : 'Expand all';
+    }
     if (rows.length === 0) {
       els.sidebarTree.appendChild(el('div', { class: 'empty-state is-compact' },
         el('p', {
@@ -1581,19 +1886,32 @@
       if (row.kind === 'area') {
         const a = row.area;
         const activeArea = ui.treeCursor && ui.treeCursor.kind === 'area' && ui.treeCursor.areaIdx === a.index;
+        const currentParent = ui.treeCursor && ui.treeCursor.kind === 'change' && ui.treeCursor.areaIdx === a.index;
         const doneAll = !a.noise && a.total > 0 && a.done === a.total;
         currentGroup = el('div', {
-          class: 'tree-group' + (row.open ? ' is-open' : '') + (a.noise ? ' is-noise' : ''),
+          class: 'tree-group'
+            + (row.open ? ' is-open' : '')
+            + (a.noise ? ' is-noise' : '')
+            + (activeArea ? ' is-cursor' : '')
+            + (currentParent ? ' is-current-area' : ''),
+          'data-group-area-idx': String(a.index),
         });
         const hasSub = a.risky || a.raised_signals > 0;
+        const plainSummary = stripRichMarkup(a.summary);
+        const pct = !a.noise && a.total > 0 ? Math.min(100, Math.round((a.done / a.total) * 100)) : 0;
+        const barFill = pct > 0 ? el('span', { class: 'tree-area-bar-fill' }) : null;
+        if (barFill) barFill.style.width = pct + '%';
+
         const areaBtn = el('button', {
           type: 'button',
-          class: 'tree-area-btn' + (activeArea ? ' is-active' : ''),
+          class: 'tree-area-btn',
           'data-area-idx': String(a.index),
+          title: plainSummary || a.title,
           'aria-expanded': String(row.open),
           'aria-current': activeArea ? 'true' : null,
           onclick: () => {
             ui.diffFocus = 'tree';
+            document.body.dataset.diffFocus = 'tree';
             if (activeArea) {
               if (ui.openAreas.has(a.index)) ui.openAreas.delete(a.index);
               else ui.openAreas.add(a.index);
@@ -1620,7 +1938,8 @@
         hasSub ? el('span', { class: 'tree-area-sub' },
           a.risky ? el('span', { class: 'pill pill-risk', text: 'risk' }) : null,
           a.raised_signals > 0 ? el('span', { class: 'pill pill-warn pill-mono', text: `▲${a.raised_signals} over` }) : null
-        ) : null);
+        ) : null,
+        barFill ? el('span', { class: 'tree-area-bar', 'aria-hidden': 'true' }, barFill) : null);
 
         currentGroup.appendChild(areaBtn);
         currentList = row.open ? el('div', { class: 'tree-change-list' }) : null;
@@ -1666,10 +1985,17 @@
     const st = ui.state;
     const delta = areaDelta(area, st);
     const links = edgesByAreaMap(st).get(area.index) || [];
+    const numLabel = areaDisplayNum(area.index, st);
+    const areaChanges = (area.change_ids || []).map((id) => st.changes[id]).filter(Boolean);
+    const firstUnreviewed = areaChanges.find((c) => !c.reviewed);
+    const primaryTarget = firstUnreviewed || areaChanges[0];
 
     const card = el('div', { class: 'area-overview-card' },
       el('div', { class: 'area-overview-top' },
-        el('h2', { class: 'area-overview-title', text: area.title }),
+        el('div', { class: 'area-overview-heading' },
+          numLabel ? el('span', { class: 'area-index', text: numLabel }) : null,
+          el('h2', { class: 'area-overview-title', text: area.title })
+        ),
         el('div', { class: 'area-meta' },
           area.risky ? el('span', { class: 'pill pill-risk', text: 'risk' }) : null,
           area.raised_signals > 0 ? el('span', { class: 'pill pill-warn pill-mono', text: `▲${area.raised_signals} over` }) : null,
@@ -1677,18 +2003,23 @@
             el('span', { class: 'stat-add', text: '+' + delta.add }),
             el('span', { class: 'stat-del', text: '-' + delta.del })
           ),
-          !area.noise && !st.parsing && area.total > 0 ? renderProgress(area.done, area.total) : null
+          !area.noise && !st.parsing && area.total > 0 ? renderProgress(area.done, area.total) : null,
+          primaryTarget ? el('button', {
+            type: 'button',
+            class: 'btn btn-primary btn-xs',
+            onclick: () => jumpToChange(area.index, primaryTarget.id, 'code'),
+          }, firstUnreviewed && area.done > 0 ? 'Next unreviewed →' : 'Review Changes →') : null
         )
       ),
       area.summary ? el('p', { class: 'overview-summary' }, renderRich(area.summary)) : null,
       area.why ? el('p', { class: 'area-why' },
-        el('span', { class: 'area-why-label', text: '⚑ Check' }),
-        el('span', {}, renderRich(area.why))
+        el('span', { class: 'area-why-label', text: '⚑ Watch for' }),
+        el('span', { class: 'area-why-text' }, renderRich(area.why))
       ) : null
     );
 
     if (links.length > 0) {
-      card.appendChild(buildAreaEdgeChips(links, st, 'related-row', 10, false));
+      card.appendChild(buildAreaEdgeChips(links, st, 'related-row', 10, false, 'Connects'));
     }
 
     const changeList = el('div', { class: 'overview-changes-list' });
@@ -1786,7 +2117,7 @@
       class: 'btn btn-sm btn-reviewed' + (detail.reviewed ? ' is-active' : ''),
       'aria-pressed': String(Boolean(detail.reviewed)),
       disabled: st.parsing,
-      title: st.parsing ? 'Waiting for symbol analysis' : 'Toggle Reviewed (x)',
+      title: st.parsing ? 'Waiting for symbols' : 'Toggle Reviewed (x)',
       onclick: () => toggleReviewed(detail.id, !detail.reviewed, revBtn),
     }, detail.reviewed ? '✓ Reviewed' : 'Mark Reviewed');
 
@@ -1807,8 +2138,82 @@
 
     const focusBadge = el('span', {
       class: 'pill ' + (ui.diffFocus === 'code' ? 'pill-accent' : ''),
-      text: ui.diffFocus === 'code' ? 'Code focused' : '→ for line cursor',
+      text: ui.diffFocus === 'code' ? 'Code' : '← tree',
     });
+
+    const parentAreaIdx = areaOfChange(detail.id);
+    const parentArea = (st.areas || []).find((a) => a.index === parentAreaIdx);
+    const parentAreaNum = parentArea ? areaDisplayNum(parentArea.index, st) : '';
+    const parentDelta = parentArea ? areaDelta(parentArea, st) : null;
+    const hasBrief = Boolean(parentArea && (parentArea.summary || parentArea.why));
+
+    if (parentArea) {
+      const briefLabel = parentArea.why
+        ? (ui.areaBriefOpen ? '⚑ Watch for ▴' : '⚑ Watch for ▾')
+        : (ui.areaBriefOpen ? 'Area brief ▴' : 'Area brief ▾');
+      els.codePane.appendChild(el('div', { class: 'area-context-bar' },
+        el('div', { class: 'area-context-left' },
+          el('button', {
+            type: 'button',
+            class: 'area-context-btn',
+            title: `Open Code Area overview: ${parentArea.title}`,
+            onclick: () => openAreaInDiff(parentArea.index),
+          },
+          parentAreaNum ? el('span', { class: 'area-context-idx', text: parentAreaNum }) : null,
+          el('span', { class: 'area-context-title', text: parentArea.title })),
+          el('span', {
+            class: 'area-context-count',
+            text: !parentArea.noise && !st.parsing && parentArea.total > 0
+              ? `${parentArea.done}/${parentArea.total}`
+              : `${parentArea.change_ids.length} change${parentArea.change_ids.length === 1 ? '' : 's'}`,
+          }),
+          parentArea.risky ? el('span', { class: 'pill pill-risk', text: 'risk' }) : null,
+          parentArea.raised_signals > 0 ? el('span', { class: 'pill pill-warn pill-mono', text: `▲${parentArea.raised_signals} over` }) : null,
+          parentDelta && parentDelta.openThreads > 0 ? el('span', {
+            class: 'pill pill-info pill-mono',
+            text: `${parentDelta.openThreads} open`,
+            title: `${parentDelta.openThreads} unresolved thread${parentDelta.openThreads === 1 ? '' : 's'}`,
+          }) : null
+        ),
+        el('div', { class: 'area-context-right' },
+          hasBrief ? el('button', {
+            type: 'button',
+            class: 'btn btn-flat btn-xs area-brief-toggle',
+            'aria-expanded': String(ui.areaBriefOpen),
+            'aria-controls': 'area-brief-panel',
+            onclick: () => {
+              ui.areaBriefOpen = !ui.areaBriefOpen;
+              renderCodePane();
+            },
+          }, briefLabel) : null,
+          el('button', {
+            type: 'button',
+            class: 'btn btn-flat btn-xs area-context-step',
+            title: 'Previous Code Area ([)',
+            'aria-label': 'Previous Code Area',
+            onclick: () => stepAreaHeader(-1),
+          }, '‹'),
+          el('button', {
+            type: 'button',
+            class: 'btn btn-flat btn-xs area-context-step',
+            title: 'Next Code Area (])',
+            'aria-label': 'Next Code Area',
+            onclick: () => stepAreaHeader(1),
+          }, '›'),
+          focusBadge
+        )
+      ));
+
+      if (hasBrief && ui.areaBriefOpen) {
+        els.codePane.appendChild(el('div', { class: 'area-brief-panel', id: 'area-brief-panel' },
+          parentArea.summary ? el('p', { class: 'area-brief-summary' }, renderRich(parentArea.summary)) : null,
+          parentArea.why ? el('p', { class: 'area-why' },
+            el('span', { class: 'area-why-label', text: '⚑ Watch for' }),
+            el('span', { class: 'area-why-text' }, renderRich(parentArea.why))
+          ) : null
+        ));
+      }
+    }
 
     const header = el('div', { class: 'change-header' },
       el('div', { class: 'change-header-top' },
@@ -1822,7 +2227,7 @@
           detail.risk ? el('span', { class: 'pill pill-risk', text: 'risk: ' + detail.risk }) : null,
           detail.noise ? el('span', { class: 'pill', text: detail.noise }) : null
         ),
-        el('div', { class: 'change-actions' }, focusBadge, modeSwitch, revBtn)
+        el('div', { class: 'change-actions' }, !parentArea ? focusBadge : null, modeSwitch, revBtn)
       ),
       detail.role ? el('p', { class: 'change-role' }, renderRich(detail.role)) : null
     );
@@ -2276,6 +2681,7 @@
         const updated = await api('/api/pr/draft/comment', { method: 'POST', body: payload });
         ui.draft = { comments: updated.comments || [], summary: updated.summary || '' };
         ui.inlineDraft = null;
+        ui.changeStale = false;
         showToast('Draft Comment saved', 'ok');
         await refreshState();
       } catch (err) {
@@ -2351,10 +2757,7 @@
         el('button', {
           type: 'button',
           class: 'btn btn-flat btn-sm',
-          onclick: () => {
-            ui.inlineDraft = null;
-            renderCodePane();
-          },
+          onclick: () => cancelInlineEdit(),
         }, 'Cancel'),
         el('span', { class: 'shortcut-hint', text: 'Cmd/Ctrl+Enter to save' })
       )
@@ -2411,6 +2814,7 @@
           applyState(st);
           ui.inlineReply = null;
           ui.inlineReplyBody = '';
+          ui.changeStale = false;
           showToast('Reply posted', 'ok');
           await loadChange(ui.activeChangeId, true);
         } catch (err) {
@@ -2447,7 +2851,7 @@
           el('button', {
             type: 'button',
             class: 'btn btn-flat btn-sm',
-            onclick: () => { ui.inlineReply = null; ui.inlineReplyBody = ''; renderCodePane(); },
+            onclick: () => cancelInlineEdit(),
           }, 'Cancel'),
           el('span', { class: 'shortcut-hint', text: 'Cmd/Ctrl+Enter to post' })
         )
@@ -2495,7 +2899,7 @@
     if (btn) btn.disabled = true;
     try {
       const st = await api('/api/pr/reviewed', { method: 'POST', body: { change_id: changeId, reviewed } });
-      applyState(st);
+      if (applyState(st) === null) return;
       if (ui.changeCache && ui.changeCache.id === changeId) {
         ui.changeCache.reviewed = reviewed;
       }
@@ -2729,10 +3133,13 @@
     if (candidates.length === 0) return;
     let matchedChange = candidates[0];
     let matchedDetail = null;
+    const dStart = d.start || 0;
     for (const c of candidates) {
       try {
         const detail = await api('/api/change?id=' + encodeURIComponent(c.id));
-        const hit = (detail.drafts || []).find((x) => x.path === d.path && x.line === d.line && x.side === d.side);
+        const drafts = detail.drafts || [];
+        const hit = drafts.find((x) => x.path === d.path && x.line === d.line && x.side === d.side && (x.start || 0) === dStart)
+          || drafts.find((x) => x.path === d.path && x.line === d.line && x.side === d.side);
         if (hit) {
           matchedChange = c;
           matchedDetail = detail;
@@ -2745,18 +3152,35 @@
     }
     setDrawerOpen(false);
     const areaIdx = areaOfChange(matchedChange.id);
+    const targetArea = (st.areas || []).find((a) => a.index === areaIdx);
+    const q = ui.diffFilter.trim().toLowerCase();
+    if (q && targetArea && !fuzzyMatch(q, `${matchedChange.symbol} ${matchedChange.file} ${targetArea.title}`)) {
+      ui.diffFilter = '';
+    }
+    if (ui.unreviewedOnly && (matchedChange.reviewed || (targetArea && targetArea.noise) || matchedChange.noise)) {
+      ui.unreviewedOnly = false;
+    }
+    ui.inlineDraft = null;
+    ui.inlineReply = null;
+    ui.inlineReplyBody = '';
+    ui.visualAnchor = null;
     ui.prTab = 'diff';
     ui.diffFocus = 'code';
     ui.activeChangeId = matchedChange.id;
     ui.treeCursor = { kind: 'change', areaIdx, changeId: matchedChange.id };
     if (areaIdx >= 0) ui.openAreas.add(areaIdx);
-    render();
     if (matchedDetail) {
       ui.changeCache = matchedDetail;
+      ui.changeLoading = false;
+      ui.changeError = '';
+      ui.changeStale = false;
       if (ui.pendingScrollLine !== null) {
         ui.codeLineCursor = rowIndexForLineIndex(matchedDetail, ui.pendingScrollLine);
       }
-      renderCodePane();
+    }
+    render();
+    scrollSidebarToCursor();
+    if (matchedDetail) {
       if (ui.pendingScrollLine !== null) {
         const row = els.codePane.querySelector(`[data-row-idx="${ui.codeLineCursor}"]`);
         if (row) row.scrollIntoView({ block: 'center' });
@@ -2869,12 +3293,19 @@
 
   async function triggerOverview() {
     const st = ui.state;
-    if (!st || !st.llm_enabled || st.parsing || isOverviewRunning(st)) return;
+    if (ui.startingOverview || !canWriteOverview(st)) return;
+    ui.startingOverview = true;
+    if (ui.noticeDismissedKey.startsWith('ovf:')) {
+      ui.noticeDismissedKey = '';
+    }
+    render({ preserveCodePane: isInlineEditing(), preserveDrawerEdit: ui.drawerEditIdx >= 0 });
     try {
       applyState(await api('/api/pr/overview', { method: 'POST' }));
-      render();
     } catch (err) {
       showToast(err.message, 'error');
+    } finally {
+      ui.startingOverview = false;
+      render({ preserveCodePane: isInlineEditing(), preserveDrawerEdit: ui.drawerEditIdx >= 0 });
     }
   }
 
@@ -2892,6 +3323,8 @@
     if (target.kind === 'area') {
       clearArmedKey();
       ui.treeCursor = { kind: 'area', areaIdx: target.areaIdx };
+      ui.diffFocus = 'tree';
+      document.body.dataset.diffFocus = 'tree';
       render();
       scrollSidebarToCursor();
     } else {
@@ -3101,10 +3534,7 @@
         return;
       }
       if (ui.inlineDraft || ui.inlineReply) {
-        ui.inlineDraft = null;
-        ui.inlineReply = null;
-        ui.inlineReplyBody = '';
-        renderCodePane();
+        cancelInlineEdit();
         return;
       }
       if (ui.drawerOpen) {
@@ -3297,7 +3727,7 @@
       }
       return;
     }
-    if (ev.key === 'g' && st.llm_enabled && !st.parsing && !isOverviewRunning(st)) {
+    if (ev.key === 'g' && canWriteOverview(st)) {
       ev.preventDefault();
       if (ui.armedKey === 'g') {
         disarmKey();
@@ -3370,6 +3800,16 @@
     }
 
     // Diff view shortcuts.
+    if (ev.key === '[') {
+      ev.preventDefault();
+      stepAreaHeader(-1);
+      return;
+    }
+    if (ev.key === ']') {
+      ev.preventDefault();
+      stepAreaHeader(1);
+      return;
+    }
     if (ev.key === 's') {
       ev.preventDefault();
       setDiffMode(ui.diffMode === 'unified' ? 'split' : 'unified');
@@ -3493,6 +3933,8 @@
       if (!ui.treeCursor) return;
       if (ui.treeCursor.kind === 'change') {
         ui.treeCursor = { kind: 'area', areaIdx: ui.treeCursor.areaIdx };
+        ui.diffFocus = 'tree';
+        document.body.dataset.diffFocus = 'tree';
         render();
         scrollSidebarToCursor();
       } else {
@@ -3574,6 +4016,7 @@
     els.btnHelp = document.getElementById('btn-help');
     els.goalBar = document.getElementById('goal-bar');
     els.goalText = document.getElementById('goal-text');
+    els.btnGoalExpand = document.getElementById('btn-goal-expand');
     els.goalStatus = document.getElementById('goal-status');
     els.noticeBar = document.getElementById('notice-bar');
     els.noticeText = document.getElementById('notice-text');
@@ -3582,7 +4025,10 @@
     els.viewInbox = document.getElementById('view-inbox');
     els.viewMap = document.getElementById('view-map');
     els.viewDiff = document.getElementById('view-diff');
+    els.btnToggleAreas = document.getElementById('btn-toggle-areas');
     els.sidebarFocusPill = document.getElementById('sidebar-focus-pill');
+    els.sidebarAreaRail = document.getElementById('sidebar-area-rail');
+    els.sidebarOverviewStrip = document.getElementById('sidebar-overview-strip');
     els.diffFilter = document.getElementById('diff-filter');
     els.toggleUnreviewed = document.getElementById('toggle-unreviewed');
     els.sidebarProgress = document.getElementById('sidebar-progress');
@@ -3646,7 +4092,7 @@
       ui.prTab = 'diff';
       render();
       if (ui.treeCursor && ui.treeCursor.kind === 'change' && ui.activeChangeId) {
-        loadChange(ui.activeChangeId, false);
+        loadChange(ui.activeChangeId, true);
       }
     });
     els.btnRefresh.addEventListener('click', async () => {
@@ -3654,20 +4100,37 @@
       els.btnRefresh.textContent = '';
       els.btnRefresh.append(el('span', { class: 'spinner' }), ' Refreshing...');
       try {
+        const prevParsing = ui.state ? ui.state.parsing : false;
+        const prevAreaCount = ui.state && ui.state.areas ? ui.state.areas.length : 0;
+        const prevOverviewRunning = isOverviewRunning(ui.state);
+        const prevOverviewReady = Boolean(ui.state && ui.state.overview_ready);
+        const prevAreaSig = areaSignature(ui.state);
+        const prevActiveId = ui.activeChangeId;
         const next = await api('/api/pr/refresh', { method: 'POST' });
         const changed = applyState(next);
+        if (changed === null) return;
+        let areasRegrouped = false;
         if (next.screen === 'pr') {
           if (changed) {
             initPRTree(next);
           } else {
-            reconcileTreeCursor(false);
+            areasRegrouped = reconcileAfterStateUpdate(next, prevParsing, prevAreaCount, prevOverviewRunning, prevOverviewReady, prevAreaSig);
           }
           await loadDraft();
         }
         showToast('Refreshed from GitHub', 'ok');
-        render();
+        const keepInline = !changed && isInlineEditing();
+        const keepDrawer = !changed && ui.drawerEditIdx >= 0;
+        render({ preserveCodePane: keepInline, preserveDrawerEdit: keepDrawer });
+        if (areasRegrouped && ui.prTab === 'diff') {
+          scrollSidebarToCursor();
+        }
         if (next.screen === 'pr' && ui.prTab === 'diff' && ui.treeCursor && ui.treeCursor.kind === 'change' && ui.activeChangeId) {
-          loadChange(ui.activeChangeId, !changed);
+          if (keepInline) {
+            ui.changeStale = true;
+          } else {
+            await loadChange(ui.activeChangeId, !changed && ui.activeChangeId === prevActiveId);
+          }
         }
       } catch (err) {
         showToast(err.message, 'error');
@@ -3677,6 +4140,25 @@
       }
     });
     els.btnOverview.addEventListener('click', triggerOverview);
+    els.btnGoalExpand.addEventListener('click', () => {
+      ui.goalExpanded = !ui.goalExpanded;
+      if (ui.state) renderGoalBar(ui.state);
+    });
+    els.btnToggleAreas.addEventListener('click', () => {
+      const areaRows = visibleTreeRows().filter((r) => r.kind === 'area');
+      const allOpen = areaRows.every((r) => ui.openAreas.has(r.areaIdx));
+      if (allOpen) {
+        ui.openAreas.clear();
+        if (ui.treeCursor && ui.treeCursor.kind === 'change') {
+          ui.treeCursor = { kind: 'area', areaIdx: ui.treeCursor.areaIdx };
+          ui.diffFocus = 'tree';
+          document.body.dataset.diffFocus = 'tree';
+        }
+      } else {
+        for (const r of areaRows) ui.openAreas.add(r.areaIdx);
+      }
+      render();
+    });
     els.btnReview.addEventListener('click', () => setDrawerOpen(!ui.drawerOpen));
     els.btnCloseDrawer.addEventListener('click', () => setDrawerOpen(false));
     els.btnApprove.addEventListener('click', handleApproveAction);
@@ -3707,11 +4189,16 @@
       }
     });
     els.toggleUnreviewed.addEventListener('change', (ev) => {
+      const st = ui.state;
       const prevId = ui.activeChangeId;
       ui.unreviewedOnly = ev.target.checked;
+      let jumped = false;
+      if (st && ui.unreviewedOnly && ui.activeChangeId && st.changes[ui.activeChangeId] && st.changes[ui.activeChangeId].reviewed) {
+        jumped = stepUnreviewed(1);
+      }
       reconcileTreeCursor(false);
       render();
-      if (ui.prTab === 'diff' && ui.treeCursor && ui.treeCursor.kind === 'change' && ui.activeChangeId && ui.activeChangeId !== prevId) {
+      if (!jumped && ui.prTab === 'diff' && ui.treeCursor && ui.treeCursor.kind === 'change' && ui.activeChangeId && ui.activeChangeId !== prevId) {
         loadChange(ui.activeChangeId, false);
       }
     });
@@ -3740,6 +4227,12 @@
     bindElements();
     initSidebar();
     wireEvents();
+    if (window.ResizeObserver && els.goalBar) {
+      new ResizeObserver(syncGoalExpand).observe(els.goalBar);
+    }
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(syncGoalExpand);
+    }
     refreshState().then(connectEvents);
   });
 })();

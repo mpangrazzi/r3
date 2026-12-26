@@ -35,7 +35,7 @@
           </svg>
         </button>
         <button type="button" class="btn btn-flat btn-sm" id="btn-refresh" hidden title="Refresh PR metadata and head">Refresh</button>
-        <button type="button" class="btn btn-flat btn-sm" id="btn-overview" hidden title="Write Overview (g g)">Write Overview</button>
+        <button type="button" class="btn btn-accent-soft btn-sm" id="btn-overview" hidden title="Group Changes by intent and add Goal, Area summaries, Watch for notes, and Change roles (g g)">Map with AI</button>
         <button type="button" class="btn btn-secondary btn-sm" id="btn-review" hidden title="Pending Review (P)" aria-expanded="false" aria-controls="review-drawer">
           Pending Review <span class="badge-count" id="draft-badge">0</span>
         </button>
@@ -53,7 +53,10 @@
     <section class="goal-bar" id="goal-bar" hidden aria-label="Pull request Goal">
       <div class="goal-inner">
         <span class="goal-badge">Goal</span>
-        <p class="goal-text" id="goal-text"></p>
+        <div class="goal-text-wrap">
+          <p class="goal-text" id="goal-text"></p>
+          <button type="button" class="goal-expand-btn" id="btn-goal-expand" hidden aria-expanded="false">More</button>
+        </div>
         <div class="goal-status" id="goal-status"></div>
       </div>
     </section>
@@ -80,7 +83,10 @@
         <aside class="sidebar" id="diff-sidebar" aria-label="Code Areas and Changes">
           <div class="sidebar-pane-bar">
             <span class="pane-title">Code Areas</span>
-            <span class="pane-focus-pill" id="sidebar-focus-pill">Focused</span>
+            <div class="sidebar-pane-actions">
+              <button type="button" class="btn btn-flat btn-xs" id="btn-toggle-areas" title="Expand or collapse all Code Areas">Expand all</button>
+              <span class="pane-focus-pill" id="sidebar-focus-pill">Focused</span>
+            </div>
           </div>
           <div class="sidebar-controls">
             <input type="search" id="diff-filter" class="input input-sm" placeholder="Filter Changes (/)" aria-label="Filter Changes">
@@ -92,6 +98,8 @@
               <div class="sidebar-progress" id="sidebar-progress"></div>
             </div>
           </div>
+          <nav class="sidebar-area-rail" id="sidebar-area-rail" hidden aria-label="Jump to Code Area"></nav>
+          <div class="sidebar-overview-strip" id="sidebar-overview-strip" hidden role="status"></div>
           <div class="sidebar-tree" id="sidebar-tree"></div>
         </aside>
         <div class="split-handle" id="split-handle" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin="250" aria-valuemax="540" aria-valuenow="330"></div>
@@ -163,7 +171,8 @@
         <dt><kbd>X</kbd> <kbd>X</kbd></dt><dd>Delete Draft Comment at cursor</dd>
         <dt><kbd>s</kbd> / <kbd>z</kbd></dt><dd>Split diff / full-width code pane</dd>
         <dt><kbd>P</kbd></dt><dd>Pending Review drawer (arrows, e/Enter, x, s)</dd>
-        <dt><kbd>g</kbd> <kbd>g</kbd> / <kbd>Y</kbd> <kbd>Y</kbd></dt><dd>Write Overview / Approve PR</dd>
+        <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous or next Code Area</dd>
+        <dt><kbd>g</kbd> <kbd>g</kbd> / <kbd>Y</kbd> <kbd>Y</kbd></dt><dd>Map with AI / Approve PR</dd>
         <dt><kbd>/</kbd> / <kbd>T</kbd> / <kbd>?</kbd></dt><dd>Filter / Toggle colors / Help</dd>
       </dl>
     </div>

@@ -69,8 +69,10 @@ type Server struct {
 	parsing        bool
 	overviewStatus string
 	overviewAsk    bool
+	overviewReady  bool
 	overviewNotice string
 	overviewCancel context.CancelFunc
+	overviewRun    uint64
 	reviewedPath   string
 	reviewed       map[string]bool
 	draftPath      string
@@ -185,6 +187,7 @@ func (s *Server) Close() {
 		close(s.done)
 		s.mu.Lock()
 		s.closed = true
+		s.overviewRun++
 		if s.overviewCancel != nil {
 			s.overviewCancel()
 			s.overviewCancel = nil
@@ -259,6 +262,7 @@ func (s *Server) openTarget(target string) error {
 	}
 
 	s.mu.Lock()
+	s.overviewRun++
 	if s.overviewCancel != nil {
 		s.overviewCancel()
 		s.overviewCancel = nil
@@ -273,6 +277,7 @@ func (s *Server) openTarget(target string) error {
 	s.parsing = true
 	s.overviewStatus = ""
 	s.overviewAsk = false
+	s.overviewReady = false
 	s.overviewNotice = ""
 	s.reviewed = map[string]bool{}
 	s.reviewedPath = ""
@@ -437,6 +442,7 @@ func (s *Server) applyRefreshLocked(gen uint64, r *repo.Repo, nextPR github.PR, 
 		return false, gen, false
 	}
 	s.reloadDraftLocked()
+	s.overviewRun++
 	if s.overviewCancel != nil {
 		s.overviewCancel()
 		s.overviewCancel = nil
@@ -448,6 +454,7 @@ func (s *Server) applyRefreshLocked(gen uint64, r *repo.Repo, nextPR github.PR, 
 	s.parsing = true
 	s.overviewStatus = ""
 	s.overviewAsk = false
+	s.overviewReady = false
 	s.overviewNotice = ""
 	s.bumpLocked()
 	return true, nextGen, false
@@ -469,43 +476,58 @@ func (s *Server) refreshAsync(gen uint64, r *repo.Repo, pr github.PR, wt repo.Wo
 	s.loadReviewFor(nextGen, r, nextPR, nextWT)
 }
 
-func (s *Server) startOverviewAsync(gen uint64, rev *analysis.Review, pr github.PR, wt repo.Worktree, owner, name string, run bool) error {
+func (s *Server) startOverviewAsync(gen uint64, rev *analysis.Review, pr github.PR, wt repo.Worktree, owner, name string, run bool) (started bool, err error) {
 	if s.opts.NoLLM {
 		s.mu.Lock()
-		if s.gen == gen {
-			s.overviewStatus = "Overview off (--no-llm)"
+		if !s.closed && s.gen == gen && s.review == rev {
+			s.overviewStatus = "AI off (--no-llm)"
 			s.overviewAsk = false
+			s.overviewReady = false
 			s.bumpLocked()
 		}
 		s.mu.Unlock()
 		if run {
-			return errors.New("Overview is disabled (--no-llm)")
+			return false, errors.New("AI Map is disabled (--no-llm)")
 		}
-		return nil
+		return false, nil
 	}
 	if rev == nil || len(rev.Themes) == 0 {
-		return nil
+		return false, nil
 	}
 	model := s.modelSpec()
 	effort := s.opts.Effort
 	ctx := context.Background()
 
+	var runID uint64
 	s.mu.Lock()
-	if s.gen != gen || s.review != rev {
+	if s.closed || s.gen != gen || s.review != rev {
 		s.mu.Unlock()
-		return nil
-	}
-	if s.overviewCancel != nil {
-		s.overviewCancel()
-		s.overviewCancel = nil
+		if run {
+			return false, errors.New("PR analysis changed")
+		}
+		return false, nil
 	}
 	if run {
+		if s.overviewReady || s.overviewCancel != nil {
+			s.mu.Unlock()
+			return false, nil
+		}
+		s.overviewRun++
+		runID = s.overviewRun
 		prov, _ := agent.SplitProviderModel(model)
-		s.overviewStatus = prov + " is writing the Overview: Goal, Code Areas, Change roles..."
+		s.overviewStatus = prov + " is mapping Goal, Code Areas, and Change roles..."
 		s.overviewAsk = false
+		s.overviewReady = false
 		s.overviewNotice = ""
 		ctx, s.overviewCancel = context.WithCancel(ctx)
 		s.bumpLocked()
+	} else {
+		if s.overviewCancel != nil || s.overviewReady {
+			s.mu.Unlock()
+			return false, nil
+		}
+		s.overviewRun++
+		runID = s.overviewRun
 	}
 	s.mu.Unlock()
 
@@ -513,7 +535,7 @@ func (s *Server) startOverviewAsync(gen uint64, rev *analysis.Review, pr github.
 		out, err := app.RunOverview(ctx, rev, pr, wt, owner, name, model, effort, run)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.gen != gen || s.review != rev {
+		if s.closed || s.gen != gen || s.review != rev || s.overviewRun != runID {
 			return
 		}
 		if run && s.overviewCancel != nil {
@@ -523,26 +545,32 @@ func (s *Server) startOverviewAsync(gen uint64, rev *analysis.Review, pr github.
 		switch {
 		case errors.Is(err, app.ErrNotCached):
 			s.overviewAsk = true
+			s.overviewReady = false
 		case errors.Is(err, agent.ErrNoClaude):
-			s.overviewStatus = "Overview off: claude is not installed"
+			s.overviewStatus = "AI off: claude is not installed"
 			s.overviewAsk = false
+			s.overviewReady = false
 		case errors.Is(err, context.Canceled):
 			s.overviewStatus = ""
+			s.overviewAsk = true
+			s.overviewReady = false
 		case err != nil:
-			s.overviewStatus = "Overview failed: " + err.Error()
+			s.overviewStatus = "AI Map failed: " + err.Error()
 			s.overviewAsk = false
+			s.overviewReady = false
 		default:
 			s.review = out.Result.Apply(rev)
 			s.overviewStatus = ""
 			s.overviewAsk = false
+			s.overviewReady = true
 			s.overviewNotice = ""
 			if out.Omitted > 0 {
-				s.overviewNotice = fmt.Sprintf("Overview saw %d of %d Changes; the rest are grouped by directory", out.Total-out.Omitted, out.Total)
+				s.overviewNotice = fmt.Sprintf("AI mapped %d of %d Changes; the rest stay grouped by directory", out.Total-out.Omitted, out.Total)
 			}
 		}
 		s.bumpLocked()
 	})
-	return nil
+	return true, nil
 }
 
 // Handler returns the HTTP handler enforcing DNS rebinding, token auth, and CSRF guards.
@@ -776,6 +804,8 @@ type stateDTO struct {
 	LLMEnabled      bool                        `json:"llm_enabled"`
 	OverviewStatus  string                      `json:"overview_status"`
 	OverviewAsk     bool                        `json:"overview_ask"`
+	OverviewReady   bool                        `json:"overview_ready"`
+	OverviewRunning bool                        `json:"overview_running"`
 	OverviewNotice  string                      `json:"overview_notice"`
 	Progress        progressDTO                 `json:"progress"`
 	DraftCount      int                         `json:"draft_count"`
@@ -809,18 +839,20 @@ func (s *Server) snapshotState() stateDTO {
 		repoLabel = s.repo.Owner + "/" + s.repo.Name
 	}
 	st := stateDTO{
-		Version:        s.version,
-		Screen:         s.screen,
-		Repo:           repoLabel,
-		LLMEnabled:     !s.opts.NoLLM,
-		OverviewStatus: s.overviewStatus,
-		OverviewAsk:    s.overviewAsk,
-		OverviewNotice: s.overviewNotice,
-		DraftCount:     len(s.draft.Comments),
-		Areas:          []areaDTO{},
-		Changes:        map[string]changeSummaryDTO{},
-		Graph:          []graphEdgeDTO{},
-		Error:          s.errText,
+		Version:         s.version,
+		Screen:          s.screen,
+		Repo:            repoLabel,
+		LLMEnabled:      !s.opts.NoLLM,
+		OverviewStatus:  s.overviewStatus,
+		OverviewAsk:     s.overviewAsk,
+		OverviewReady:   s.overviewReady,
+		OverviewRunning: s.overviewCancel != nil,
+		OverviewNotice:  s.overviewNotice,
+		DraftCount:      len(s.draft.Comments),
+		Areas:           []areaDTO{},
+		Changes:         map[string]changeSummaryDTO{},
+		Graph:           []graphEdgeDTO{},
+		Error:           s.errText,
 	}
 	if s.screen != screenPR {
 		return st
@@ -1359,6 +1391,7 @@ func (s *Server) handleOpen(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleShowInbox(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
+	s.overviewRun++
 	if s.overviewCancel != nil {
 		s.overviewCancel()
 		s.overviewCancel = nil
@@ -1371,6 +1404,7 @@ func (s *Server) handleShowInbox(w http.ResponseWriter, r *http.Request) {
 	s.parsing = false
 	s.overviewStatus = ""
 	s.overviewAsk = false
+	s.overviewReady = false
 	s.overviewNotice = ""
 	s.reviewed = map[string]bool{}
 	s.reviewedPath = ""
@@ -1415,19 +1449,19 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
+	if s.opts.NoLLM {
+		writeErr(w, http.StatusBadRequest, "AI Map is disabled (--no-llm)")
+		return
+	}
 	s.mu.RLock()
 	screen, gen, rev, pr, wt, rp, parsing := s.screen, s.gen, s.review, s.pr, s.wt, s.repo, s.parsing
 	s.mu.RUnlock()
-	if s.opts.NoLLM {
-		writeErr(w, http.StatusBadRequest, "Overview is disabled (--no-llm)")
-		return
-	}
 	if screen != screenPR || rp == nil || rev == nil || parsing || len(rev.Themes) == 0 {
 		writeErr(w, http.StatusConflict, "PR analysis is not ready yet")
 		return
 	}
-	if err := s.startOverviewAsync(gen, rev, pr, wt, rp.Owner, rp.Name, true); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+	if _, err := s.startOverviewAsync(gen, rev, pr, wt, rp.Owner, rp.Name, true); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusAccepted, s.snapshotState())

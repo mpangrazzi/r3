@@ -77,7 +77,7 @@ Flags can go before or after the argument:
 
 ### Local web UI (`r3 serve`)
 
-Run `r3 serve` to review PRs in your browser with the same local engine, cache, `Reviewed` marks, and `Draft Comments` as the terminal UI. It embeds its static HTML, CSS (with self-contained MIT-licensed OKLab design tokens for light and dark color modes), and vanilla JavaScript directly in the binary. It binds only to loopback (`127.0.0.1`, `::1`, or `localhost`), guards every request with a per-session random token and loopback `Host`/`Origin` checks, and opens the Inbox or any PR target directly. Press `?` in the web UI for keyboard shortcuts (`↑`/`↓`/`←`/`→`, `j`/`k`/`h`/`l`, `PgUp`/`PgDn`, `Enter`, `Tab`/`m`, `x`, `n`/`N`, `u`, `c`, `S`, `v`, `r`/`R`, `>`, `X X`, `s`, `z`, `P`, `g g`, `Y Y`, `T`, `/`, `Cmd/Ctrl+Enter`, `?`, `Esc`).
+Run `r3 serve` to review PRs in your browser with the same local engine, cache, `Reviewed` marks, and `Draft Comments` as the terminal UI. It embeds its static HTML, CSS (with self-contained MIT-licensed OKLab design tokens for light and dark color modes), and vanilla JavaScript directly in the binary. It binds only to loopback (`127.0.0.1`, `::1`, or `localhost`), guards every request with a per-session random token and loopback `Host`/`Origin` checks, and opens the Inbox or any PR target directly. Press `?` in the web UI for keyboard shortcuts (`↑`/`↓`/`←`/`→`, `j`/`k`/`h`/`l`, `PgUp`/`PgDn`, `Enter`, `Tab`/`m`, `[`/`]` for Code Areas, `x`, `n`/`N`, `u`, `c`, `S`, `v`, `r`/`R`, `>`, `X X`, `s`, `z`, `P`, `g g` or **Map with AI**, `Y Y`, `T`, `/`, `Cmd/Ctrl+Enter`, `?`, `Esc`).
 
 ## Run a Preset as an Agent Session
 

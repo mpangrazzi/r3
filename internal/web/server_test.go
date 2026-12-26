@@ -831,3 +831,427 @@ func TestConcurrentDraftReadAndEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOverviewReadyLifecycle(t *testing.T) {
+	catBin, err := exec.LookPath("cat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := apptest.New(t, apptest.PR{
+		Number: 12,
+		Title:  "Refactor auth middleware",
+		Base: map[string]string{
+			"auth.go": "package p\n\nfunc Check(tok string) bool {\n\treturn tok != \"\"\n}\n",
+		},
+		Head: map[string]string{
+			"auth.go": "package p\n\nfunc Check(tok string) bool {\n\treturn len(tok) > 8\n}\n",
+		},
+	})
+	h.Reply("gh", apptest.Reply{
+		Args:   []string{"api", "graphql", "-f", "owner=" + apptest.Owner, "-f", "repo=" + apptest.Repo, "-F", "number=12"},
+		Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`,
+	})
+
+	fakeBin := t.TempDir()
+	outFile := filepath.Join(fakeBin, "overview.json")
+	script := "#!/bin/sh\n'" + catBin + "' '" + outFile + "'\n"
+	if err := os.WriteFile(filepath.Join(fakeBin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	srv, err := New(h.Clone, "12", app.Options{Provider: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseURL, client := newTestServer(t, srv)
+
+	getState := func() stateDTO {
+		t.Helper()
+		req, _ := http.NewRequest("GET", baseURL+"/api/state", nil)
+		req.Header.Set("X-R3-Token", srv.Token())
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var st stateDTO
+		if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+
+	var st stateDTO
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		st = getState()
+		if !st.Parsing && st.OverviewAsk {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !st.OverviewAsk || st.OverviewReady || st.OverviewRunning {
+		t.Fatalf("expected deterministic state (ask=true, ready=false, running=false), got ask=%v ready=%v running=%v status=%q", st.OverviewAsk, st.OverviewReady, st.OverviewRunning, st.OverviewStatus)
+	}
+	if len(st.Changes) == 0 {
+		t.Fatalf("expected at least one Change")
+	}
+	var changeID string
+	for id := range st.Changes {
+		changeID = id
+		break
+	}
+
+	envelope := map[string]any{
+		"subtype": "success",
+		"structured_output": map[string]any{
+			"goal": "Tighten **token length** validation in auth middleware.",
+			"themes": []map[string]any{{
+				"title":      "Token validation",
+				"summary":    "Enforces a **minimum 9-char token** in **Check** so <good>short tokens fail closed</good>.",
+				"why":        "Verify callers never rely on <warn>8-char tokens</warn>.",
+				"change_ids": []string{changeID},
+			}},
+			"connections": []any{},
+			"change_roles": []map[string]any{{
+				"id":   changeID,
+				"role": "Raises the **minimum token length** from 1 to 9.",
+			}},
+		},
+	}
+	raw, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outFile, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	req, _ := http.NewRequest("POST", baseURL+"/api/pr/overview", strings.NewReader(`{}`))
+	req.Header.Set("X-R3-Token", srv.Token())
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST /api/pr/overview = %d, want 202", resp.StatusCode)
+	}
+
+	deadline = time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		st = getState()
+		if st.OverviewReady {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !st.OverviewReady || st.OverviewAsk || st.OverviewRunning || st.OverviewStatus != "" {
+		t.Fatalf("expected overview ready, got ready=%v ask=%v running=%v status=%q", st.OverviewReady, st.OverviewAsk, st.OverviewRunning, st.OverviewStatus)
+	}
+	if len(st.Areas) != 1 || st.Areas[0].Title != "Token validation" {
+		t.Fatalf("expected LLM Code Area, got %#v", st.Areas)
+	}
+	if st.Changes[changeID].Role == "" {
+		t.Fatalf("expected LLM Change role on %s", changeID)
+	}
+
+	req, _ = http.NewRequest("POST", baseURL+"/api/inbox/show", strings.NewReader(`{}`))
+	req.Header.Set("X-R3-Token", srv.Token())
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	st = getState()
+	if st.OverviewReady || st.OverviewAsk || st.OverviewRunning {
+		t.Fatalf("expected inbox switch to clear overview flags, got ready=%v ask=%v running=%v", st.OverviewReady, st.OverviewAsk, st.OverviewRunning)
+	}
+}
+
+func TestConcurrentOverviewRequestsAndFailureWithWritingSubstring(t *testing.T) {
+	catBin, err := exec.LookPath("cat")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("concurrent POST does not cancel active run", func(t *testing.T) {
+		h := apptest.New(t, apptest.PR{
+			Number: 13,
+			Title:  "Guard concurrent AI Map",
+			Base: map[string]string{
+				"auth.go": "package p\n\nfunc Check(tok string) bool {\n\treturn tok != \"\"\n}\n",
+			},
+			Head: map[string]string{
+				"auth.go": "package p\n\nfunc Check(tok string) bool {\n\treturn len(tok) > 12\n}\n",
+			},
+		})
+		h.Reply("gh", apptest.Reply{
+			Args:   []string{"api", "graphql", "-f", "owner=" + apptest.Owner, "-f", "repo=" + apptest.Repo, "-F", "number=13"},
+			Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`,
+		})
+
+		fakeBin := t.TempDir()
+		outFile := filepath.Join(fakeBin, "overview.json")
+		startedFile := filepath.Join(fakeBin, "started")
+		gateFile := filepath.Join(fakeBin, "gate")
+		callsFile := filepath.Join(fakeBin, "calls")
+		script := "#!/bin/sh\n" +
+			"echo call >> '" + callsFile + "'\n" +
+			"echo 1 > '" + startedFile + "'\n" +
+			"while [ ! -f '" + gateFile + "' ]; do sleep 0.02; done\n" +
+			"'" + catBin + "' '" + outFile + "'\n"
+		if err := os.WriteFile(filepath.Join(fakeBin, "claude"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		srv, err := New(h.Clone, "13", app.Options{Provider: "claude"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		baseURL, client := newTestServer(t, srv)
+
+		getState := func() (stateDTO, map[string]any) {
+			t.Helper()
+			req, _ := http.NewRequest("GET", baseURL+"/api/state", nil)
+			req.Header.Set("X-R3-Token", srv.Token())
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var st stateDTO
+			if err := json.Unmarshal(body, &st); err != nil {
+				t.Fatal(err)
+			}
+			var raw map[string]any
+			if err := json.Unmarshal(body, &raw); err != nil {
+				t.Fatal(err)
+			}
+			return st, raw
+		}
+		postOverview := func() (int, stateDTO) {
+			t.Helper()
+			req, _ := http.NewRequest("POST", baseURL+"/api/pr/overview", strings.NewReader(`{}`))
+			req.Header.Set("X-R3-Token", srv.Token())
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			var st stateDTO
+			if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+				t.Fatal(err)
+			}
+			return resp.StatusCode, st
+		}
+
+		var st stateDTO
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			st, _ = getState()
+			if !st.Parsing && st.OverviewAsk {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if !st.OverviewAsk || st.OverviewReady || st.OverviewRunning {
+			t.Fatalf("expected deterministic state, got ask=%v ready=%v running=%v status=%q", st.OverviewAsk, st.OverviewReady, st.OverviewRunning, st.OverviewStatus)
+		}
+		var changeID string
+		for id := range st.Changes {
+			changeID = id
+			break
+		}
+		envelope := map[string]any{
+			"subtype": "success",
+			"structured_output": map[string]any{
+				"goal": "Tighten **token length** validation.",
+				"themes": []map[string]any{{
+					"title":      "Token validation",
+					"summary":    "Enforces a **minimum 13-char token**.",
+					"why":        "Verify callers pass long tokens.",
+					"change_ids": []string{changeID},
+				}},
+				"connections": []any{},
+				"change_roles": []map[string]any{{
+					"id":   changeID,
+					"role": "Raises the minimum length to 13.",
+				}},
+			},
+		}
+		rawEnv, err := json.Marshal(envelope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(outFile, rawEnv, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		code, st1 := postOverview()
+		if code != http.StatusAccepted {
+			t.Fatalf("first POST /api/pr/overview = %d, want 202", code)
+		}
+		if !st1.OverviewRunning || st1.OverviewReady {
+			t.Fatalf("expected first POST to mark overview running, got running=%v ready=%v status=%q", st1.OverviewRunning, st1.OverviewReady, st1.OverviewStatus)
+		}
+
+		deadline = time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(startedFile); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if _, err := os.Stat(startedFile); err != nil {
+			t.Fatalf("fake claude did not start in time: %v", err)
+		}
+
+		var rawState map[string]any
+		st, rawState = getState()
+		if !st.OverviewRunning || st.OverviewReady || rawState["overview_running"] != true {
+			t.Fatalf("expected overview_running=true while gated, got running=%v ready=%v json=%v", st.OverviewRunning, st.OverviewReady, rawState["overview_running"])
+		}
+
+		code, st2 := postOverview()
+		if code != http.StatusAccepted {
+			t.Fatalf("second concurrent POST /api/pr/overview = %d, want 202", code)
+		}
+		if !st2.OverviewRunning || st2.OverviewReady {
+			t.Fatalf("expected second POST to preserve running state, got running=%v ready=%v status=%q", st2.OverviewRunning, st2.OverviewReady, st2.OverviewStatus)
+		}
+
+		time.Sleep(100 * time.Millisecond)
+		calls, err := os.ReadFile(callsFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(strings.Fields(string(calls))); n != 1 {
+			t.Fatalf("expected exactly 1 claude invocation while running, got %d (%q)", n, string(calls))
+		}
+
+		if err := os.WriteFile(gateFile, []byte("go\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		deadline = time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			st, rawState = getState()
+			if st.OverviewReady {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if !st.OverviewReady || st.OverviewRunning || st.OverviewAsk || rawState["overview_running"] != false {
+			t.Fatalf("expected run #1 to finish cleanly, got ready=%v running=%v ask=%v status=%q json=%v", st.OverviewReady, st.OverviewRunning, st.OverviewAsk, st.OverviewStatus, rawState["overview_running"])
+		}
+
+		code, st3 := postOverview()
+		if code != http.StatusAccepted {
+			t.Fatalf("post-ready POST /api/pr/overview = %d, want 202", code)
+		}
+		if !st3.OverviewReady || st3.OverviewRunning {
+			t.Fatalf("expected post-ready POST to stay ready, got ready=%v running=%v", st3.OverviewReady, st3.OverviewRunning)
+		}
+		calls, err = os.ReadFile(callsFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(strings.Fields(string(calls))); n != 1 {
+			t.Fatalf("expected exactly 1 total claude invocation, got %d (%q)", n, string(calls))
+		}
+	})
+
+	t.Run("failure containing writing sets AI Map failed", func(t *testing.T) {
+		h := apptest.New(t, apptest.PR{
+			Number: 14,
+			Title:  "Handle AI Map failure text",
+			Base: map[string]string{
+				"auth.go": "package p\n\nfunc Check(tok string) bool {\n\treturn tok != \"\"\n}\n",
+			},
+			Head: map[string]string{
+				"auth.go": "package p\n\nfunc Check(tok string) bool {\n\treturn len(tok) > 16\n}\n",
+			},
+		})
+		h.Reply("gh", apptest.Reply{
+			Args:   []string{"api", "graphql", "-f", "owner=" + apptest.Owner, "-f", "repo=" + apptest.Repo, "-F", "number=14"},
+			Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`,
+		})
+
+		fakeBin := t.TempDir()
+		script := "#!/bin/sh\necho 'error writing output' >&2\nexit 1\n"
+		if err := os.WriteFile(filepath.Join(fakeBin, "claude"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		srv, err := New(h.Clone, "14", app.Options{Provider: "claude"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		baseURL, client := newTestServer(t, srv)
+
+		getState := func() stateDTO {
+			t.Helper()
+			req, _ := http.NewRequest("GET", baseURL+"/api/state", nil)
+			req.Header.Set("X-R3-Token", srv.Token())
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			var st stateDTO
+			if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+				t.Fatal(err)
+			}
+			return st
+		}
+
+		var st stateDTO
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			st = getState()
+			if !st.Parsing && st.OverviewAsk {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if !st.OverviewAsk {
+			t.Fatalf("expected overview_ask=true, got %#v", st)
+		}
+
+		req, _ := http.NewRequest("POST", baseURL+"/api/pr/overview", strings.NewReader(`{}`))
+		req.Header.Set("X-R3-Token", srv.Token())
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("POST /api/pr/overview = %d, want 202", resp.StatusCode)
+		}
+
+		deadline = time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			st = getState()
+			if !st.OverviewRunning && strings.Contains(st.OverviewStatus, "AI Map failed:") {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if st.OverviewRunning || st.OverviewReady {
+			t.Fatalf("expected running=false ready=false after failure, got running=%v ready=%v status=%q", st.OverviewRunning, st.OverviewReady, st.OverviewStatus)
+		}
+		if !strings.Contains(st.OverviewStatus, "AI Map failed:") {
+			t.Fatalf("expected status to contain 'AI Map failed:', got %q", st.OverviewStatus)
+		}
+		if !strings.Contains(st.OverviewStatus, "error writing output") {
+			t.Fatalf("expected status to preserve error text, got %q", st.OverviewStatus)
+		}
+	})
+}
