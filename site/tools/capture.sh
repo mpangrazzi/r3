@@ -5,6 +5,7 @@
 #   site/tools/capture.sh fill OUT      # convert OUT/*.ansi into site/index.html
 #
 # capture needs: R3 (an r3 binary), CLONE (a clone of mpangrazzi/r3 with origin on github.com),
+# HAYSTACK (a clone of deepset-ai/haystack, for the Preset frame; r3 asks your claude which skills it has),
 # DEMO_HOME (a throwaway HOME, so your own r3 state is untouched) and a gh login.
 # It never presses g twice: the AI frames expect an Overview of 0fff41f already cached in
 # DEMO_HOME (open `r3 0fff41f` there once and press g g yourself). The "before" frames move
@@ -15,20 +16,22 @@ cmd=${1:?capture or fill}; OUT=${2:?output dir}
 here=$(cd "$(dirname "$0")" && pwd)
 
 if [ "$cmd" = fill ]; then
-  fill() { python3 "$here/ansi2html.py" "$OUT/$1.ansi" --into "$here/../index.html" --name "$2" ${3:+--fg $3 --bg $4}; }
+  fill() { python3 "$here/ansi2html.py" "$OUT/$1.ansi" --into "$here/../index.html" --name "$2" "${@:3}"; }
   for s in wide narrow; do
     a=ai; [ $s = narrow ] && a=narrow
     fill $a-3-done hero-$s-done; fill $a-0-before hero-$s-before; fill $a-1-g hero-$s-g; fill $a-2-running hero-$s-running
-    fill $s-pal-tokyo-night hero-$s-tokyo-night '#c0caf5' '#1a1b26'
-    fill $s-pal-catppuccin hero-$s-catppuccin '#cdd6f4' '#1e1e2e'
-    fill $s-pal-gruvbox hero-$s-gruvbox '#ebdbb2' '#282828'
-    fill $s-pal-github-light hero-$s-github-light '#0f172a' '#ffffff'
+    fill $s-pal-tokyo-night hero-$s-tokyo-night --fg '#c0caf5' --bg '#1a1b26'
+    fill $s-pal-catppuccin hero-$s-catppuccin --fg '#cdd6f4' --bg '#1e1e2e'
+    fill $s-pal-gruvbox hero-$s-gruvbox --fg '#ebdbb2' --bg '#282828'
+    fill $s-pal-github-light hero-$s-github-light --fg '#0f172a' --bg '#ffffff'
   done
-  fill codearea codearea; fill diff diff; fill signals signals; fill insights insights; fill hay-map haystack
+  # The Goal section shows only the Goal rows of the before and after captures.
+  fill ai-0-before goal-before --lines 3:7; fill ai-3-done goal-after --lines 3:7
+  fill codearea codearea; fill diff diff; fill preset preset
   exit
 fi
 
-: "${R3:?} ${CLONE:?} ${DEMO_HOME:?}"
+: "${R3:?} ${CLONE:?} ${HAYSTACK:?} ${DEMO_HOME:?}"
 mkdir -p "$OUT" "$DEMO_HOME/bin" "$DEMO_HOME/stub"
 cp "$R3" "$DEMO_HOME/bin/r3"
 printf '#!/bin/sh\nexec sleep 301\n' > "$DEMO_HOME/stub/claude"; chmod +x "$DEMO_HOME/stub/claude"
@@ -56,14 +59,14 @@ for size in "120 32 wide ai" "62 34 narrow narrow"; do
   for p in tokyo-night catppuccin gruvbox github-light; do run r3 --colors $p 0fff41f; cap $set-pal-$p; keys q; done
 done
 
-# Code Area page, a Change, the Insight drawer and the Signals help, at 140x36.
+# Code Area page and a Change, at 140x36.
 t resize-window -t demo -x 140 -y 36
 run r3 --colors textual-dark 0fff41f
 keys j j Enter; for _ in $(seq 16); do keys k; done; keys h j j; cap codearea
-keys j x j; cap diff; keys Space; cap insights; keys Space '?'; cap signals; keys Escape q
+keys j x j; cap diff; keys q
 rm -f "$DEMO_HOME/Library/Application Support/r3/reviewed/mpangrazzi/r3/"*.json   # undo the x
 
-# A public PR with no clone and no model.
-t resize-window -t demo -x 120 -y 32
-t send-keys -t demo "cd $DEMO_HOME" Enter
-run r3 --no-llm --colors textual-dark deepset-ai/haystack#14487; sleep 20; cap hay-map; keys q
+# The prompt of the built-in Preset. A second enter would start the session: never send it.
+t resize-window -t demo -x 120 -y 29
+t send-keys -t demo "cd $HAYSTACK; stty -tabs" Enter   # a redraw with tabs would shift the border
+run r3 --colors textual-dark 14160; sleep 20; keys A; sleep 12; keys Enter; cap preset; keys Escape Escape q

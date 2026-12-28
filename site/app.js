@@ -1,4 +1,4 @@
-// r3 site: frame sizing, the hero session, tabs, copy buttons, the Code Area picker and the key tester.
+// r3 site: frame sizing, the hero session, tabs, copy buttons and the Code Area picker.
 (() => {
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -46,7 +46,7 @@
     pick(tabs.find(t => t.getAttribute('aria-selected') === 'true'));
   }
 
-  // Problem: pick a Code Area, light up its files in the A-Z list.
+  // Pick a Code Area, light up its files in the A-Z list.
   const versus = $('.versus');
   const files = $$('.file-list li', versus);
   const light = btn => {
@@ -101,7 +101,6 @@
     for (const b of $$('.palettes button')) b.setAttribute('aria-pressed', b.dataset.palette === name);
     term.classList.toggle('light', name === 'github-light');
   };
-  const nextPalette = () => setPalette(PALETTES[(PALETTES.indexOf(palette) + 1) % PALETTES.length]);
   const press = k => {
     chip.innerHTML = '';
     const kb = document.createElement('kbd');
@@ -153,46 +152,10 @@
   if (!reduced.matches) play();
   else $('#replay').textContent = '▶ play';
 
-  // Keys: press a key (or click it) to see what it does in r3.
-  const board = $('#keyboard');
-  const caps = $$('.kc', board);
-  const kName = $('.keybar-k', board);
-  const kDesc = $('.keybar-d', board);
-  let boardVisible = false;
-  let armed = null;
-  new IntersectionObserver(([e]) => { boardVisible = e.isIntersecting; }, { threshold: 0.35 }).observe(board);
-  const say = (cap, key) => {
-    const twice = cap.dataset.twice;
-    caps.forEach(c => c.classList.remove('armed'));
-    if (twice && armed !== cap) {
-      armed = cap;
-      cap.classList.add('armed');
-      kName.textContent = key;
-      kDesc.textContent = twice;
-    } else {
-      armed = null;
-      kName.textContent = twice ? `${key} ${key}` : key;
-      kDesc.textContent = cap.dataset.d;
-    }
-    cap.classList.remove('hit'); void cap.offsetWidth; cap.classList.add('hit');
-    setTimeout(() => cap.classList.remove('hit'), 160);
-  };
-  for (const c of caps) c.addEventListener('click', () => say(c, c.dataset.k.split(' ')[0] || 'space'));
-
+  // T cycles the hero's colors, like in r3.
   document.addEventListener('keydown', e => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('button, a, summary')) return; // let the focused control act
-    if (e.key === 'T' && !boardVisible) { // T anywhere cycles the hero's colors, like in r3
-      run++; chip.innerHTML = '';
-      nextPalette();
-      return;
-    }
-    if (!boardVisible) return;
-    const cap = caps.find(c => c.dataset.k.split(' ').includes(e.key) || (c.dataset.k === ' ' && e.key === ' '));
-    if (!cap) { armed = null; caps.forEach(c => c.classList.remove('armed')); return; }
-    if (e.key === ' ' && e.target === document.body) e.preventDefault(); // space shows the key instead of scrolling
-    const label = { ' ': 'space', Enter: 'enter', Escape: 'esc' }[e.key] || e.key;
-    say(cap, label);
-    if (e.key === 'T') nextPalette();
+    if (e.key !== 'T' || e.metaKey || e.ctrlKey || e.altKey) return;
+    run++; chip.innerHTML = '';
+    setPalette(PALETTES[(PALETTES.indexOf(palette) + 1) % PALETTES.length]);
   });
 })();

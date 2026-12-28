@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex, noai, noimageai">
 <title>r3: review pull requests by what they do</title>
-<meta name="description" content="r3 is a terminal app for reviewing GitHub pull requests by intent: a Goal, Code Areas, symbol-level Changes, and an LLM when you ask for one.">
+<meta name="description" content="r3 is a terminal app for reviewing GitHub pull requests. It shows a PR as its Goal, its Code Areas and its Changes, with prompts and skills you can make your own.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0e16" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f7f8fb" media="(prefers-color-scheme: light)">
@@ -22,10 +22,10 @@
     <a class="brand" href="#top" aria-label="r3 home"><img src="logo.svg" alt="" width="28" height="28"><span>r3</span></a>
     <nav aria-label="Sections">
       <ul>
-        <li><a href="#read">reading</a></li>
-        <li><a href="#ai">ai</a></li>
-        <li><a href="#web">web ui</a></li>
-        <li><a href="#keys">keys</a></li>
+        <li><a href="#goal">goal</a></li>
+        <li><a href="#areas">code areas</a></li>
+        <li><a href="#changes">changes</a></li>
+        <li><a href="#yours">make it yours</a></li>
         <li><a href="#local">local-first</a></li>
         <li><a href="#faq">faq</a></li>
       </ul>
@@ -44,7 +44,7 @@
   <div class="wrap">
     <p class="eyebrow hero-eyebrow"><span class="dot" aria-hidden="true"></span> terminal app · macOS &amp; Linux · MIT</p>
     <h1 id="hero-title">Review pull requests<br> by <em>what they do</em>,<br> not file by file.</h1>
-    <p class="lede">r3 reads a GitHub pull request, states its Goal, groups its Changes into Code Areas, and sets the Noise aside. When you ask, an LLM writes the Overview, runs Insights and makes Edits. It all runs in your terminal, on your machine.</p>
+    <p class="lede">r3 turns a GitHub pull request into three things: its <a href="#goal">Goal</a>, its <a href="#areas">Code Areas</a> and its <a href="#changes">Changes</a>. Read what the PR is for, see where to look, then read the code one function at a time.</p>
     <div class="cta">
       <div class="copy-cmd">
         <code><span class="pc" aria-hidden="true">$</span> brew install mpangrazzi/tap/r3</code>
@@ -60,7 +60,7 @@
         <button class="term-btn" type="button" id="replay" aria-label="Replay the terminal session">↻ replay</button>
       </div>
       <div class="screen">
-        <pre class="frame wide" style="--cols:120; --rows:32" role="img" aria-label="r3 showing the Map of commit 0fff41f with an Overview: a Goal that sums up the commit and six Code Areas, each with a summary and a Watch-for note."><!-- frame:hero-wide-done --><span style="color:#0f111a;background:#8394ff;font-weight:700"> Map </span><span style="background:#1b2134"> </span><span style="color:#8b97b4;background:#1b2134"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">commit 0fff41f Fix review findings: ri<i>…</i> </span><span style="color:#909dbb;background:#1b2134"> @Michele Pangrazzi <i>·</i> +470 -57 <i>·</i> 24 files</span><span style="background:#1b2134">  </span><span style="color:#2b344d;background:#1b2134"><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i></span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 0/47 reviewed
+        <pre class="frame wide" style="--cols:120; --rows:32" role="img" aria-label="r3 showing the Map of commit 0fff41f with an Overview: a Goal that sums up the commit, and the first of its six Code Areas, each with a summary and a Watch for note."><!-- frame:hero-wide-done --><span style="color:#0f111a;background:#8394ff;font-weight:700"> Map </span><span style="background:#1b2134"> </span><span style="color:#8b97b4;background:#1b2134"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">commit 0fff41f Fix review findings: ri<i>…</i> </span><span style="color:#909dbb;background:#1b2134"> @Michele Pangrazzi <i>·</i> +470 -57 <i>·</i> 24 files</span><span style="background:#1b2134">  </span><span style="color:#2b344d;background:#1b2134"><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i></span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 0/47 reviewed
 
 </span><span style="background:#191f2e">  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">  </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> GOAL </span><span style="background:#191f2e">                                                                                              </span><span style="color:#909dbb;background:#191f2e">claude/sonnet</span><span style="background:#191f2e">
   </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">Fixes a batch of review findings: symbol risk labels stop misfiring, `r3 serve` navigation and</span><span style="background:#191f2e">
@@ -92,7 +92,7 @@
 <b class="v">│</b></span>  <span style="color:#8394ff;font-weight:700">4.</span> <span style="font-weight:700">Agent Session gating</span>  <span style="color:#909dbb">6 changes</span>  <span style="color:#4ade80">+70</span> <span style="color:#f87171">-5</span><span style="color:#909dbb"> <i>·</i> 0/6 reviewed</span>                                                          <span style="color:#252d44"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> enter </span><span style="background:#161b2a;font-weight:700"> Open </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> P </span><span style="color:#909dbb;background:#161b2a"> Review(0) </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> ? </span><span style="color:#909dbb;background:#161b2a"> Help </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> q </span><span style="color:#909dbb;background:#161b2a"> Quit </span><!-- /frame:hero-wide-done --></pre>
-        <pre class="frame narrow" style="--cols:62; --rows:34" role="img" aria-label="r3 showing the Map of commit 0fff41f with an Overview: a Goal and the first Code Areas, each with a summary and a Watch-for note."><!-- frame:hero-narrow-done --><span style="color:#0f111a;background:#8394ff;font-weight:700"> Map </span><span style="background:#1b2134"> </span><span style="color:#8b97b4;background:#1b2134"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">commit 0fff41f Fix review findi<i>…</i> </span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 0/47 reviewed
+        <pre class="frame narrow" style="--cols:62; --rows:34" role="img" aria-label="r3 showing the Map of commit 0fff41f with an Overview: a Goal and the first Code Areas, each with a summary and a Watch for note."><!-- frame:hero-narrow-done --><span style="color:#0f111a;background:#8394ff;font-weight:700"> Map </span><span style="background:#1b2134"> </span><span style="color:#8b97b4;background:#1b2134"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">commit 0fff41f Fix review findi<i>…</i> </span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 0/47 reviewed
 
 </span><span style="background:#191f2e">  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">  </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> GOAL </span><span style="background:#191f2e">                                    </span><span style="color:#909dbb;background:#191f2e">claude/sonnet</span><span style="background:#191f2e">
   </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">Fixes a batch of review findings: symbol risk labels</span><span style="background:#191f2e">
@@ -138,7 +138,7 @@
         <button type="button" data-palette="gruvbox" aria-pressed="false" style="--a:#fe8019;--b:#282828;--c:#b8bb26">gruvbox</button>
         <button type="button" data-palette="github-light" aria-pressed="false" style="--a:#4f46e5;--b:#ffffff;--c:#117535">github-light</button>
       </div>
-      <p class="caption">Real capture: r3 v0.15.0 reviewing its own commit <code>0fff41f</code>. The Overview was written by claude (sonnet) after <kbd>g</kbd> <kbd>g</kbd>. Install output trimmed.</p>
+      <p class="caption">Real capture: r3 v0.15.0 reviewing its own commit <code>0fff41f</code>. Press <kbd>g</kbd> twice and the model writes the Overview: the Goal, the Code Areas, and what each Change does. Here that was claude (sonnet). Install output trimmed.</p>
     </div>
 
     <div id="hero-frames" hidden>
@@ -608,14 +608,43 @@
   </div>
 </section>
 
-<section class="section" aria-labelledby="problem-title">
+<section class="section" id="goal" aria-labelledby="goal-title">
   <div class="wrap">
     <div class="head reveal">
-      <p class="eyebrow"><span>01</span> the problem</p>
-      <h2 id="problem-title">A 300-file PR, sorted A to Z.</h2>
-      <p class="lede">GitHub lists a pull request's files in alphabetical order. In a 300-file PR, the one function that matters sits between a lockfile and some generated mocks. r3 shows the same PR by what it does.</p>
+      <p class="eyebrow"><span>01</span> goal</p>
+      <h2 id="goal-title">Goal: what the PR is for.</h2>
+      <p class="lede">A file list tells you what was touched. The Goal tells you why, in a few lines. You read it first, so you know what to check the code against.</p>
     </div>
 
+    <div class="goals reveal">
+      <figure class="term">
+        <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">r3 0fff41f · on open, no model</span><span></span></div>
+        <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:120; --rows:5" role="img" aria-label="The Goal box before the Overview: the title and description the author wrote, cut off after a few lines."><!-- frame:goal-before --><span style="background:#191f2e">  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">  </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> GOAL </span><span style="background:#191f2e">
+  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">Fix review findings: risk labels, web skip and Refresh, Agent Session gating, claude login</span><span style="background:#191f2e">
+  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">errors, and --version <i>·</i> Match symbol risk rules on whole identifier parts (camelCase, acronyms,</span><span style="background:#191f2e">
+  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">digits) and skip stand-in names (file names, hunk headers), bump the review cache to drop stale</span><span style="background:#191f2e">
+  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">risk labels, make Map and n land on the first unreviewed Change in r3 serve, pick up an Ove<i>…</i></span><!-- /frame:goal-before --></pre></div>
+      </figure>
+      <figure class="term">
+        <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">after g g · the Goal</span><span></span></div>
+        <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:120; --rows:5" role="img" aria-label="The Goal box after the Overview: Fixes a batch of review findings, listing what changes for the user, and a rename that the description mentions only for docs."><!-- frame:goal-after --><span style="background:#191f2e">  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">  </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> GOAL </span><span style="background:#191f2e">                                                                                              </span><span style="color:#909dbb;background:#191f2e">claude/sonnet</span><span style="background:#191f2e">
+  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">Fixes a batch of review findings: symbol risk labels stop misfiring, `r3 serve` navigation and</span><span style="background:#191f2e">
+  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">Refresh behave like the TUI, unusable Agent Session keys are hidden, a logged-out claude gives</span><span style="background:#191f2e">
+  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">an actionable error, and `--version` is added. It also renames the web UI's "AI Map" messages to</span><span style="background:#191f2e">
+  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">"Overview" and aligns the docs and glossary, which the description mentions only for docs.</span><!-- /frame:goal-after --></pre></div>
+      </figure>
+    </div>
+    <p class="caption reveal">This section and the next two follow one example: commit <code>0fff41f</code> from r3's own history, with 24 files. r3 shows a commit the way it shows a PR. At first you see what the author wrote. After <kbd>g</kbd> <kbd>g</kbd> you see the Goal the model wrote from the description and the diff. Here it also points out a rename in the web UI that, it says, the description mentions only for docs.</p>
+  </div>
+</section>
+
+<section class="section" id="areas" aria-labelledby="areas-title">
+  <div class="wrap">
+    <div class="head reveal">
+      <p class="eyebrow"><span>02</span> code areas</p>
+      <h2 id="areas-title">Code Areas: where to look, in order.</h2>
+      <p class="lede">GitHub lists files in alphabetical order. In a 300-file PR, the one function that matters sits between a lockfile and some generated mocks. r3 groups the Changes that serve one purpose, across files, into about six Code Areas.</p>
+    </div>
     <div class="versus reveal">
       <div class="panel" role="group" aria-labelledby="files-title">
         <div class="panel-head"><h3 id="files-title">file by file, A → Z</h3><span>24 files · +470 −57</span></div>
@@ -660,35 +689,18 @@
         </ol>
       </div>
     </div>
-    <p class="caption reveal">The same commit, <code>0fff41f</code> from r3's own history. Pick a Code Area to see where its files sit in the alphabetical list. Code Areas and Watch-for notes are quoted, shortened, from the Overview in the terminal above.</p>
-  </div>
-</section>
+    <p class="caption reveal">The same commit both ways. Pick a Code Area to see where its files sit in the list. Titles and notes are quoted, shortened, from the Overview at the top of the page.</p>
 
-<section class="section" id="read" aria-labelledby="read-title">
-  <div class="wrap">
-    <div class="head reveal">
-      <p class="eyebrow"><span>02</span> how r3 reads a PR</p>
-      <h2 id="read-title">Goal first. Then Code Areas, then Changes. Noise last.</h2>
-      <p class="lede">You read the Goal first, so you know what to check the code against. Then you work through the Code Areas top down, mark each Change as Reviewed, and stop when what's left is Noise.</p>
-    </div>
+    <ul class="points reveal">
+      <li><b>Ranked.</b> The Code Area that needs the most attention comes first.</li>
+      <li><b>Each comes with a hint.</b> The Watch for note, marked <span class="flag">⚑</span>, says what to look at while you read.</li>
+      <li><b>Noise comes last.</b> Lockfiles, generated or vendored code, pure renames and whitespace get a Code Area of their own.</li>
+    </ul>
 
-    <ol class="steps reveal">
-      <li class="step"><span class="step-n">01</span><h3>Goal</h3><p>A short explanation of what the PR is for. It's r3's, not the author's description.</p></li>
-      <li class="step"><span class="step-n">02</span><h3>Code Areas</h3><p>About six groups of Changes that serve one purpose across files, ranked by how much attention they need. Each says what to verify, marked <span class="flag">⚑</span>.</p></li>
-      <li class="step"><span class="step-n">03</span><h3>Changes</h3><p>One per changed function, method or type, found with tree-sitter. Each has a highlighted diff, its review threads and Signals.</p></li>
-      <li class="step"><span class="step-n">04</span><h3>Noise</h3><p>Lockfiles, generated or vendored code, pure renames and whitespace. Always listed last.</p></li>
-    </ol>
-
-    <div class="reveal" data-tabs>
-      <div class="tabs" role="tablist" aria-label="r3 views">
-        <button type="button" role="tab" id="tab-area" aria-controls="panel-area" aria-selected="true">Code Area</button>
-        <button type="button" role="tab" id="tab-change" aria-controls="panel-change" aria-selected="false">Change</button>
-        <button type="button" role="tab" id="tab-signals" aria-controls="panel-signals" aria-selected="false">Signals</button>
-      </div>
-      <div role="tabpanel" id="panel-area" aria-labelledby="tab-area">
-        <figure class="term">
-          <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">enter on a Code Area</span><span></span></div>
-          <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:140; --rows:36" role="img" aria-label="The Code Areas tree beside the page of the Claude login errors and doctor Code Area: its summary, a Watch-for note, its connections to other Code Areas, and its ten Changes, each with its file and role."><!-- frame:codearea --><span style="color:#8b97b4;background:#1b2134"> Map </span><span style="background:#1b2134"> </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">commit 0fff41f Fix review findings: risk labels, web skip <i>…</i> </span><span style="color:#909dbb;background:#1b2134"> @Michele Pangrazzi <i>·</i> +470 -57 <i>·</i> 24 files</span><span style="background:#1b2134">  </span><span style="color:#2b344d;background:#1b2134"><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i></span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 0/47 reviewed
+    <div class="reveal">
+    <figure class="term">
+      <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">enter on Code Area 3</span><span></span></div>
+      <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:140; --rows:36" role="img" aria-label="The Code Areas tree beside the page of the Claude login errors and doctor Code Area: its summary, a Watch for note, its connections to other Code Areas, and its Changes, each with its file and some with a role."><!-- frame:codearea --><span style="color:#8b97b4;background:#1b2134"> Map </span><span style="background:#1b2134"> </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">commit 0fff41f Fix review findings: risk labels, web skip <i>…</i> </span><span style="color:#909dbb;background:#1b2134"> @Michele Pangrazzi <i>·</i> +470 -57 <i>·</i> 24 files</span><span style="background:#1b2134">  </span><span style="color:#2b344d;background:#1b2134"><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i></span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 0/47 reviewed
 </span><span style="background:#191f2e">  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e"> </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> GOAL </span><span style="background:#191f2e"> </span><span style="background:#191f2e;font-weight:700">Fixes a batch of review findings: symbol risk labels stop misfiring, `r3 serve` navigation and Refresh behave like the TUI,</span><span style="background:#191f2e">
   </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">        </span><span style="background:#191f2e;font-weight:700">unusable Agent Session keys are hidden, a logged-out claude gives an actionable error, and `--version` is added. It also</span><span style="background:#191f2e"><i>…</i>
 </span><span style="color:#8394ff">╭─</span> <span style="color:#8394ff;font-weight:700">Code Areas</span> <span style="color:#8394ff">─────────────────────────────</span> <span style="color:#909dbb">3/16</span> <span style="color:#8394ff">╮</span><span style="color:#2b344d">╭─</span> <span style="color:#909dbb;font-weight:700">Code Area <i>·</i> Claude login errors and doctor</span> <span style="color:#2b344d">───────────────────────────────────────────╮
@@ -724,13 +736,24 @@
 </span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">                                                </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span>    <span style="color:#909dbb">internal/app/doctor_test.go <i>·</i> added</span>                                                <span style="color:#252d44"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b>
 </span><span style="color:#8394ff">╰────────────────────────────────────────────────╯</span><span style="color:#2b344d">╰────────────────────────────────────────────────────────────────────────────────────────╯
 </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> x </span><span style="background:#161b2a;font-weight:700"> Reviewed </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> n </span><span style="background:#161b2a;font-weight:700"> Next </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> l </span><span style="color:#909dbb;background:#161b2a"> In </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> space </span><span style="color:#909dbb;background:#161b2a"> Insights </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> P </span><span style="color:#909dbb;background:#161b2a"> Review(0) </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> ? </span><span style="color:#909dbb;background:#161b2a"> Help </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> q </span><span style="color:#909dbb;background:#161b2a"> Quit </span><!-- /frame:codearea --></pre></div>
-        </figure>
-        <p class="caption"><kbd>enter</kbd> opens a Code Area: what it does, what to watch for, how it connects to the others, and the role of each Change in it.</p>
-      </div>
-      <div role="tabpanel" id="panel-change" aria-labelledby="tab-change">
-        <figure class="term">
-          <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">j to a Change</span><span></span></div>
-          <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:140; --rows:36" role="img" aria-label="The Run function in internal/agent/agent.go: its role, the tests that use it, Signals rising from 23 to 24 cyclomatic complexity against a threshold of 15, and a highlighted diff. One Change above it is marked reviewed."><!-- frame:diff --><span style="color:#8b97b4;background:#1b2134"> Map </span><span style="background:#1b2134"> </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">commit 0fff41f Fix review findings: risk labels, web skip <i>…</i> </span><span style="color:#909dbb;background:#1b2134"> @Michele Pangrazzi <i>·</i> +470 -57 <i>·</i> 24 files</span><span style="background:#1b2134">  </span><span style="color:#2b344d;background:#1b2134"><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i></span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 1/47 reviewed
+    </figure>
+    <p class="caption"><kbd>enter</kbd> opens a Code Area. Of the 24 files and 47 Changes, you are now looking at 10 Changes that belong together. Some carry a line on their role.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="changes" aria-labelledby="changes-title">
+  <div class="wrap">
+    <div class="head reveal">
+      <p class="eyebrow"><span>03</span> changes</p>
+      <h2 id="changes-title">Changes: one function at a time.</h2>
+      <p class="lede">A Change is one changed function, method or type. It is the thing you would name in a review comment, and the unit you read and mark as Reviewed.</p>
+    </div>
+
+    <div class="reveal">
+    <figure class="term">
+      <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">j to a Change in Code Area 3</span><span></span></div>
+      <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:140; --rows:36" role="img" aria-label="The Run function in internal/agent/agent.go: its role, the tests that use it, Signals rising from 23 to 24 cyclomatic complexity against a threshold of 15, and a highlighted diff. One Change above it is marked reviewed."><!-- frame:diff --><span style="color:#8b97b4;background:#1b2134"> Map </span><span style="background:#1b2134"> </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">commit 0fff41f Fix review findings: risk labels, web skip <i>…</i> </span><span style="color:#909dbb;background:#1b2134"> @Michele Pangrazzi <i>·</i> +470 -57 <i>·</i> 24 files</span><span style="background:#1b2134">  </span><span style="color:#2b344d;background:#1b2134"><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i></span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 1/47 reviewed
 </span><span style="background:#191f2e">  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e"> </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> GOAL </span><span style="background:#191f2e"> </span><span style="background:#191f2e;font-weight:700">Fixes a batch of review findings: symbol risk labels stop misfiring, `r3 serve` navigation and Refresh behave like the TUI,</span><span style="background:#191f2e">
   </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">        </span><span style="background:#191f2e;font-weight:700">unusable Agent Session keys are hidden, a logged-out claude gives an actionable error, and `--version` is added. It also</span><span style="background:#191f2e"><i>…</i>
 </span><span style="color:#8394ff">╭─</span> <span style="color:#8394ff;font-weight:700">Code Areas</span> <span style="color:#8394ff">─────────────────────────────</span> <span style="color:#909dbb">5/16</span> <span style="color:#8394ff">╮</span><span style="color:#2b344d">╭─</span> <span style="color:#909dbb;font-weight:700">internal/agent/agent.go</span> <span style="color:#2b344d">───────────────────────────────────────────────────────</span> <span style="color:#909dbb">L1/42</span> <span style="color:#2b344d">╮
@@ -766,209 +789,124 @@
 </span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">                                                </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span> <span style="color:#909dbb"> 163  170</span>    <span style="color:#f8f8f2">    </span><span style="color:#66d9ef">if</span><span style="color:#f8f8f2"> len(</span><span style="color:#a6e22e">res</span><span style="color:#f8f8f2">.</span><span style="color:#a6e22e">StructuredOutput</span><span style="color:#f8f8f2">) </span><span style="color:#f92672">==</span><span style="color:#f8f8f2"> </span><span style="color:#ae81ff">0</span><span style="color:#f8f8f2"> </span><span style="color:#f92672">||</span><span style="color:#f8f8f2"> string(</span><span style="color:#a6e22e">res</span><span style="color:#f8f8f2">.</span><span style="color:#a6e22e">StructuredOutput</span><span style="color:#f8f8f2">) </span><span style="color:#f92672">==</span><span style="color:#f8f8f2"> </span><span style="color:#252d44"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b>
 </span><span style="color:#8394ff">╰────────────────────────────────────────────────╯</span><span style="color:#2b344d">╰────────────────────────────────────────────────────────────────────────────────────────╯
 </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> x </span><span style="background:#161b2a;font-weight:700"> Reviewed </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> n </span><span style="background:#161b2a;font-weight:700"> Next </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> l </span><span style="color:#909dbb;background:#161b2a"> In </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> space </span><span style="color:#909dbb;background:#161b2a"> Insights </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> P </span><span style="color:#909dbb;background:#161b2a"> Review(0) </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> ? </span><span style="color:#909dbb;background:#161b2a"> Help </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> q </span><span style="color:#909dbb;background:#161b2a"> Quit </span><!-- /frame:diff --></pre></div>
-        </figure>
-        <p class="caption">A Change is a symbol: here <code>Run</code>, with its role, who uses it, and Signals before → after against the language linter's thresholds. <kbd>x</kbd> marked the Change above it as Reviewed.</p>
-      </div>
-      <div role="tabpanel" id="panel-signals" aria-labelledby="tab-signals">
-        <figure class="term">
-          <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">? on a Change</span><span></span></div>
-          <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:140; --rows:36" role="img" aria-label="The Signals panel for Run: cyclomatic complexity, cognitive complexity, length and statements, each with how it is counted and where its threshold comes from."><!-- frame:signals --><span style="color:#8b97b4;background:#1b2134"> Map </span><span style="background:#1b2134"> </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">commit 0fff41f Fix review findings: risk labels, web skip <i>…</i> </span><span style="color:#909dbb;background:#1b2134"> @Michele Pangrazzi <i>·</i> +470 -57 <i>·</i> 24 files</span><span style="background:#1b2134">  </span><span style="color:#2b344d;background:#1b2134"><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i></span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 1/47 reviewed
-</span><span style="color:#8394ff">╭─</span> <span style="color:#8394ff;font-weight:700">Signals</span> <span style="color:#8394ff">────────────────────────────────────────────────────────────────────────────────────────────────────────────────────</span> <span style="color:#909dbb">esc closes</span> <span style="color:#8394ff">╮
-<b class="v">│</b></span><span style="background:#191f2e;font-weight:700">Signals of Run</span><span style="color:#909dbb;background:#191f2e">  (esc closes <i>·</i> :help for keys)</span><span style="background:#191f2e">                                                                                             </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="color:#8394ff;background:#191f2e;font-weight:700">cyc 23<i>→</i>24<i>▲</i>15</span><span style="color:#909dbb;background:#191f2e">  gocyclo <i>·</i> threshold 15</span><span style="background:#191f2e">                                                                                                      </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">  1, plus 1 for each if, for, range, non-default case, non-default select case, and each &amp;&amp; or ||. else adds nothing. Closures count      </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">  toward the enclosing function.                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">  golangci-lint recommends 10-20 and defaults to 30; r3 uses 15. gocyclo is off by default in golangci-lint.                              </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="color:#8394ff;background:#191f2e;font-weight:700">cogn 26<i>→</i>27<i>▲</i>15</span><span style="color:#909dbb;background:#191f2e">  gocognit (SonarSource model) <i>·</i> threshold 15</span><span style="background:#191f2e">                                                                                </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">  if, switch, select, for add 1 plus the nesting level. else if and else add 1. A run of &amp;&amp; or || adds 1 per change of operator. Labeled  </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">  break/continue/goto add 1. Recursion adds 1. Function literals add nesting only.                                                        </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">  SonarSource's recommended 15 (gocognit and golangci-lint default to 30). gocognit is off by default in golangci-lint.                   </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="color:#8394ff;background:#191f2e;font-weight:700">len 70<i>→</i>74<i>▲</i>60</span><span style="color:#909dbb;background:#191f2e">  funlen <i>·</i> threshold 60</span><span style="background:#191f2e">                                                                                                       </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">  Lines strictly between the signature line and the closing brace, minus comments. Blank lines count.                                     </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">  funlen's default of 60 lines. funlen is off by default in golangci-lint.                                                                </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="color:#8394ff;background:#191f2e;font-weight:700">stmts 47<i>→</i>49<i>▲</i>40</span><span style="color:#909dbb;background:#191f2e">  funlen <i>·</i> threshold 40</span><span style="background:#191f2e">                                                                                                     </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">  Statements, nested ones included. An if, for, switch or select counts 1 plus its body only: statements in an else branch are not        </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">  counted. Function literals count toward the parent.                                                                                     </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">  funlen's default of 40 statements. funlen is off by default in golangci-lint.                                                           </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-</span><span style="color:#89b4fa;background:#26304a;font-weight:700"> j/k </span><span style="color:#909dbb;background:#161b2a"> Scroll </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> pgup/pgdn </span><span style="color:#909dbb;background:#161b2a"> Page </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> esc </span><span style="color:#909dbb;background:#161b2a"> Close </span><!-- /frame:signals --></pre></div>
-        </figure>
-        <p class="caption"><kbd>?</kbd> on a Change with a Signal over its threshold explains each one: how it's counted and where the threshold comes from. Signals are never combined into a score.</p>
-      </div>
+    </figure>
+    <p class="caption">From 24 files down to <code>Run</code>. The top lines give its role in the Code Area, the code that uses it, and its Signals. Then comes the diff.</p>
     </div>
 
-    <div class="duo reveal">
-      <div class="card">
-        <div class="card-head"><h3>Reviewed marks follow the code</h3><span class="keys"><kbd>x</kbd> <kbd>n</kbd></span></div>
-        <p><kbd>x</kbd> marks a Change as Reviewed and <kbd>n</kbd> jumps to the next unreviewed one. A mark is stored under a hash of the Change's content: it survives a rebase and clears when the content changes. After a force-push, you reread only what changed.</p>
-      </div>
-      <div class="card">
-        <div class="card-head"><h3>Symbols, not hunks</h3><span class="keys">tree-sitter</span></div>
-        <p>r3 parses both sides of each file for Go, Python, JavaScript, TypeScript and TSX, so a Change is the function, method or type you'd name in a comment. Other files fall back to diff hunks.</p>
-      </div>
-    </div>
+    <ul class="points reveal">
+      <li><b>Symbols, not hunks.</b> r3 parses Go, Python, JavaScript, TypeScript and TSX with tree-sitter. Other files fall back to diff hunks.</li>
+      <li><b>Signals.</b> Measured facts, before → after: complexity, length, nesting and parameters, against the limits of the language's standard linter. <kbd>?</kbd> explains one that is over. They never add up to a score.</li>
+      <li><b>Reviewed follows the code.</b> <kbd>x</kbd> marks a Change, <kbd>n</kbd> jumps to the next. The mark survives a rebase and clears when the content changes, so after a force-push you reread only what changed.</li>
+    </ul>
 
-    <div class="nollm reveal">
-      <div class="nollm-copy">
-        <p class="eyebrow"><span>·</span> no model needed</p>
-        <h3>Opening a PR runs no model.</h3>
-        <p>An easy PR costs nothing. Without an Overview, r3 uses the PR title and description and groups Changes by directory or file type. With <code>--no-llm</code> it never runs one; diffs, Signals and Reviewed marks still work.</p>
-        <p>Pass a PR URL or <code>owner/repo#N</code> and r3 reviews it from any directory, through a cached bare clone. Here it opened a public Haystack PR from a folder with no clone at all.</p>
-      </div>
-      <figure class="term">
-        <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">r3 --no-llm deepset-ai/haystack#14487</span><span></span></div>
-        <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:120; --rows:32" role="img" aria-label="r3 with --no-llm on deepset-ai/haystack pull request 14487: the PR title and description as the Goal, and seven Code Areas grouped by directory, such as preprocessors, fetchers and Tests, each with a derived Watch-for note."><!-- frame:haystack --><span style="color:#0f111a;background:#8394ff;font-weight:700"> Map </span><span style="background:#1b2134"> </span><span style="color:#8b97b4;background:#1b2134"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">#14487 fix: improve splitter performance, asy<i>…</i> </span><span style="color:#909dbb;background:#1b2134"> @ranjith053 <i>·</i> +449 -27 <i>·</i> 16 files</span><span style="background:#1b2134">  </span><span style="color:#2b344d;background:#1b2134"><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i></span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 0/49 reviewed
-
-</span><span style="background:#191f2e">  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">  </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> GOAL </span><span style="background:#191f2e">  </span><span style="color:#909dbb;background:#191f2e">https://github.com/deepset-ai/haystack/pull/14487</span><span style="background:#191f2e">                                </span><span style="color:#909dbb;background:#191f2e">deterministic (--no-llm)</span><span style="background:#191f2e">
-  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">fix: improve splitter performance, async cleanup, fetching and metadata extraction <i>·</i> Improve</span><span style="background:#191f2e">
-  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">document-ingestion performance and reliability in five areas:</span><span style="background:#191f2e">
-
-</span><span style="color:#8394ff">╭─</span> <span style="color:#8394ff;font-weight:700">PR Map <i>·</i> 7 Code Areas</span> <span style="color:#8394ff">─────────────────────────────────────────────────────────────────────</span> <span style="color:#909dbb">enter opens a Code Area</span> <span style="color:#8394ff">╮
-<b class="v">│</b></span><span style="color:#8394ff;background:#27314b;font-weight:700"><b class="v">▎</b></span><span style="background:#27314b"> </span><span style="color:#8394ff;background:#27314b;font-weight:700">1.</span><span style="background:#27314b"> </span><span style="background:#27314b;font-weight:700">haystack/components/preprocessors</span><span style="background:#27314b">  </span><span style="color:#909dbb;background:#27314b">4 changes</span><span style="background:#27314b">  </span><span style="color:#4ade80;background:#27314b">+29</span><span style="background:#27314b"> </span><span style="color:#f87171;background:#27314b">-15</span><span style="color:#909dbb;background:#27314b"> <i>·</i> 0/4 reviewed</span><span style="background:#27314b">                                            </span><span style="color:#8394ff"><b class="v">┃</b><b class="v">│</b>
-<b class="v">│</b></span>     <span style="font-weight:700">4 changes</span> across <span style="font-weight:700">2 files</span> (<span style="color:#4ade80">+29</span> <span style="color:#f87171">-15</span>), led by <span style="font-weight:700">SentenceSplitter._apply_split_rules</span>,                                 <span style="color:#8394ff"><b class="v">┃</b><b class="v">│</b>
-<b class="v">│</b></span>     <span style="font-weight:700">DocumentSplitter._split_by_function</span>, <span style="font-weight:700">SentenceSplitter._needs_join</span>.                                              <span style="color:#8394ff"><b class="v">┃</b><b class="v">│</b>
-<b class="v">│</b></span>     <span style="color:#fbbf24"><i>⚑</i> Check </span><span style="color:#f87171">secrets</span><span style="color:#fbbf24"> in </span><span style="color:#fbbf24;font-weight:700">sentence_tokenizer.py:3</span><span style="color:#fbbf24">.</span>                                                                     <span style="color:#8394ff"><b class="v">┃</b><b class="v">│</b>
-<b class="v">│</b></span>                                                                                                                     <span style="color:#8394ff"><b class="v">┃</b><b class="v">│</b>
-<b class="v">│</b></span>  <span style="color:#8394ff;font-weight:700">2.</span> <span style="font-weight:700">haystack/components/fetchers</span>  <span style="color:#909dbb">5 changes</span>  <span style="color:#4ade80">+27</span> <span style="color:#f87171">-3</span><span style="color:#909dbb"> <i>·</i> 0/5 reviewed</span>                                                  <span style="color:#8394ff"><b class="v">┃</b><b class="v">│</b>
-<b class="v">│</b></span>     <span style="color:#909dbb;font-weight:700">5 changes</span><span style="color:#909dbb"> across </span><span style="color:#909dbb;font-weight:700">1 file</span><span style="color:#909dbb"> (</span><span style="color:#4ade80">+27</span><span style="color:#909dbb"> </span><span style="color:#f87171">-3</span><span style="color:#909dbb">), led by </span><span style="color:#909dbb;font-weight:700">LinkContentFetcher.run_async</span><span style="color:#909dbb">,</span>                                          <span style="color:#8394ff"><b class="v">┃</b><b class="v">│</b>
-<b class="v">│</b></span>     <span style="color:#909dbb;font-weight:700">LinkContentFetcher.warm_up_async</span><span style="color:#909dbb">, </span><span style="color:#909dbb;font-weight:700">LinkContentFetcher.run_async._bounded_fetch_asy<i>…</i></span><span style="color:#909dbb">.</span>                             <span style="color:#8394ff"><b class="v">┃</b><b class="v">│</b>
-<b class="v">│</b></span>     <span style="color:#909dbb"><i>⚑</i> </span><span style="color:#fbbf24">1 signal over threshold</span><span style="color:#909dbb"> in </span><span style="color:#909dbb;font-weight:700">LinkContentFetcher.run_async</span><span style="color:#909dbb">.</span>                                                      <span style="color:#8394ff"><b class="v">┃</b><b class="v">│</b>
-<b class="v">│</b></span>                                                                                                                     <span style="color:#8394ff"><b class="v">┃</b><b class="v">│</b>
-<b class="v">│</b></span>  <span style="color:#8394ff;font-weight:700">3.</span> <span style="font-weight:700">haystack/components/extractors</span>  <span style="color:#909dbb">1 change</span>  <span style="color:#4ade80">+7</span> <span style="color:#f87171">-6</span><span style="color:#909dbb"> <i>·</i> 0/1 reviewed</span>                                                  <span style="color:#8394ff"><b class="v">┃</b><b class="v">│</b>
-<b class="v">│</b></span>     <span style="color:#909dbb;font-weight:700">1 change</span><span style="color:#909dbb"> across </span><span style="color:#909dbb;font-weight:700">1 file</span><span style="color:#909dbb"> (</span><span style="color:#4ade80">+7</span><span style="color:#909dbb"> </span><span style="color:#f87171">-6</span><span style="color:#909dbb">), led by </span><span style="color:#909dbb;font-weight:700">LLMMetadataExtractor._prepare_prompts</span><span style="color:#909dbb">.</span>                                   <span style="color:#8394ff"><b class="v">┃</b><b class="v">│</b>
-<b class="v">│</b></span>     <span style="color:#909dbb"><i>⚑</i> </span><span style="color:#fbbf24">1 signal over threshold</span><span style="color:#909dbb"> in </span><span style="color:#909dbb;font-weight:700">LLMMetadataExtractor._prepare_prompts</span><span style="color:#909dbb">.</span>                                             <span style="color:#8394ff"><b class="v">┃</b><b class="v">│</b>
-<b class="v">│</b></span>                                                                                                                     <span style="color:#8394ff"><b class="v">┃</b><b class="v">│</b>
-<b class="v">│</b></span>  <span style="color:#8394ff;font-weight:700">4.</span> <span style="font-weight:700">haystack/utils</span>  <span style="color:#909dbb">1 change</span>  <span style="color:#4ade80">+2</span> <span style="color:#f87171">-2</span><span style="color:#909dbb"> <i>·</i> 0/1 reviewed</span>                                                                  <span style="color:#252d44"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span>     <span style="color:#909dbb;font-weight:700">1 change</span><span style="color:#909dbb"> across </span><span style="color:#909dbb;font-weight:700">1 file</span><span style="color:#909dbb"> (</span><span style="color:#4ade80">+2</span><span style="color:#909dbb"> </span><span style="color:#f87171">-2</span><span style="color:#909dbb">), led by </span><span style="color:#909dbb;font-weight:700">_gather_tasks_with_cancel</span><span style="color:#909dbb">.</span>                                               <span style="color:#252d44"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span>                                                                                                                     <span style="color:#252d44"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span>  <span style="color:#8394ff;font-weight:700">5.</span> <span style="font-weight:700">Tests</span>  <span style="color:#909dbb">32 changes</span>  <span style="color:#4ade80">+345</span> <span style="color:#f87171">-1</span><span style="color:#909dbb"> <i>·</i> 0/32 reviewed</span>                                                                      <span style="color:#252d44"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span>     <span style="color:#909dbb;font-weight:700">32 changes</span><span style="color:#909dbb"> across </span><span style="color:#909dbb;font-weight:700">5 files</span><span style="color:#909dbb"> (</span><span style="color:#4ade80">+345</span><span style="color:#909dbb"> </span><span style="color:#f87171">-1</span><span style="color:#909dbb">), led by </span><span style="color:#909dbb;font-weight:700">TestLinkContentFetcherAsyncConcurrency.test_run<i>…</i></span><span style="color:#909dbb">,</span>                   <span style="color:#252d44"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span>     <span style="color:#909dbb;font-weight:700">TestLLMMetadataExtractor.test_run_async_skips_l<i>…</i></span><span style="color:#909dbb">,</span>                                                               <span style="color:#252d44"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span>     <span style="color:#909dbb;font-weight:700">TestGatherTasksWithCancel.test_waits_for_runnin<i>…</i></span><span style="color:#909dbb">.</span>                                                               <span style="color:#252d44"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span>     <span style="color:#909dbb"><i>⚑</i> Check </span><span style="color:#f87171">concurrency</span><span style="color:#909dbb"> in </span><span style="color:#909dbb;font-weight:700">TestLLMMetadataExtractor.test_run_async_skips_l<i>…</i></span><span style="color:#909dbb">, </span><span style="color:#909dbb;font-weight:700">slow_text_server</span><span style="color:#909dbb">.</span>                      <span style="color:#252d44"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span>                                                                                                                     <span style="color:#252d44"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-</span><span style="color:#909dbb;background:#161b2a"> Goal and Code Areas off (--no-llm) <i>·</i> </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> enter </span><span style="background:#161b2a;font-weight:700"> Open </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> P </span><span style="color:#909dbb;background:#161b2a"> Review(0) </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> Y Y </span><span style="background:#161b2a;font-weight:700"> Approve </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> M M </span><span style="color:#909dbb;background:#161b2a"> Merge </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> ? </span><span style="color:#909dbb;background:#161b2a"> Help </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> q </span><span style="color:#909dbb;background:#161b2a"> Quit </span><!-- /frame:haystack --></pre></div>
-      </figure>
+    <div class="strip reveal">
+      <h3>Opening a PR runs no model.</h3>
+      <p>Until you press <kbd>g</kbd> twice, the Goal is the PR's title and description, and the Code Areas are directories or file types. The Changes and Signals are the same either way. An easy PR costs nothing, and with <code>--no-llm</code> r3 never runs one.</p>
     </div>
   </div>
 </section>
 
-<section class="section" id="ai" aria-labelledby="ai-title">
+<section class="section" id="yours" aria-labelledby="yours-title">
   <div class="wrap">
     <div class="head reveal">
-      <p class="eyebrow"><span>03</span> ai-assisted review</p>
-      <h2 id="ai-title">An LLM when you ask. Never in the way.</h2>
-      <p class="lede">r3 builds the review from git first and adds LLM results on top. The UI never waits for the model, and nothing runs until you press a key.</p>
+      <p class="eyebrow"><span>04</span> make it yours</p>
+      <h2 id="yours-title">Every prompt's task is yours to edit. Bring your own skills.</h2>
+      <p class="lede">r3 comes with a prompt for each job. Keep it, or write what you want instead. Name a skill as <code>/name</code> in any of them.</p>
     </div>
 
-    <div class="ai-grid reveal">
-      <article class="card ai-card">
-        <div class="card-head"><h3>Overview</h3><span class="keys"><kbd>g</kbd> <kbd>g</kbd></span></div>
-        <p>The model writes the Overview in three levels: the Goal, the Code Areas, and the role of each Change. The first <kbd>g</kbd> says what the second starts. You keep reading the diff while it works, and r3 caches it for that commit range, model, effort and prompt.</p>
-        <ul class="legend" aria-label="How the model highlights words">
-          <li><strong>risk labels</strong><span>bold: the key term</span></li>
-          <li><mark class="good">small, tested</mark><span>green: safe or verified</span></li>
-          <li><mark class="warn">cursor offset logic</mark><span>yellow: look carefully</span></li>
-          <li><mark class="bad">red</mark><span>a bug, a breaking change or a security problem</span></li>
-        </ul>
-        <div class="levels" role="group" aria-label="The three levels of the Overview of 0fff41f, one branch shown">
-          <div><span class="lv">1 Goal</span><span>Fixes a batch of review findings…</span></div>
-          <div class="l2"><span class="lv">2 Code Area</span><span>Claude login errors and doctor</span></div>
-          <div class="l3"><span class="lv">3 Change</span><span><b>Run</b>: Routes claude failures through login detection.</span></div>
-        </div>
-      </article>
-
-      <article class="card ai-card">
-        <div class="card-head"><h3>Insights and Findings</h3><span class="keys"><kbd>space</kbd> <kbd>1</kbd>–<kbd>8</kbd></span></div>
-        <p>Run an Insight on any Change or Code Area. Each returns Findings anchored to code: <kbd>C</kbd> turns one into a Draft Comment, <kbd>f</kbd> into an Edit.</p>
-        <dl class="insights">
-          <div><dt>1 Explain</dt><dd>unfamiliar code, and why it's in this PR</dd></div>
-          <div><dt>2 Impact</dt><dd>callers and usages: the blast radius</dd></div>
-          <div><dt>3 Risks</dt><dd>bugs, edge cases, security</dd></div>
-          <div><dt>4 Perf</dt><dd>linter rules plus an LLM pass for hot loops, N+1, quadratic code</dd></div>
-          <div><dt>5 Style</dt><dd>the repo's own linters, on changed lines only</dd></div>
-          <div><dt>6 Tests</dt><dd>is the Change covered? run the tests that exercise it</dd></div>
-          <div><dt>7 Bench</dt><dd>Go benchmarks on base and head, compared with benchstat</dd></div>
-          <div><dt>8 Ask</dt><dd>anything about the selection</dd></div>
+    <div class="yours reveal">
+      <div class="panel">
+        <div class="panel-head"><h3>yours to edit</h3></div>
+        <dl class="prompts">
+          <div><dt>Overview</dt><dd>how the Goal is written, and how Changes are grouped into Code Areas</dd></div>
+          <div><dt>Insights</dt><dd>Explain, Impact, Risks, Perf, Style and Ask, each with its own prompt</dd></div>
+          <div><dt>Edits and commits</dt><dd>standing instructions for every Edit, and for every commit message</dd></div>
+          <div><dt>Agent Sessions</dt><dd>the Comment Style, and the Fix Instructions</dd></div>
+          <div><dt>Presets</dt><dd>how you review a whole PR, saved for you, or shared by your team in <code>.r3/presets/</code></dd></div>
         </dl>
-      </article>
-
-      <article class="card ai-card">
-        <div class="card-head"><h3>Edits</h3><span class="keys"><kbd>e</kbd> <kbd>D</kbd></span></div>
-        <p>Ask an agent for an Edit and it works in a temporary worktree of its own. You review its diff, then send it as a GitHub Suggestion for the author to accept, or as one Commit pushed to the PR branch when you can push there. r3 never force-pushes.</p>
-        <div class="flow" role="group" aria-label="Edit flow"><span>Finding</span><i aria-hidden="true">→</i><span>Edit</span><i aria-hidden="true">→</i><span>your review</span><i aria-hidden="true">→</i><span>Suggestion or Commit</span></div>
-        <p class="note"><code>claude</code> and <code>codex</code> make Edits. codex works in its workspace-write sandbox, which allows writes only in the worktree and turns the network off.</p>
-      </article>
-
-      <article class="card ai-card">
-        <div class="card-head"><h3>Agent Sessions</h3><span class="keys"><kbd>A</kbd></span></div>
-        <p>Save how you like to review as a Preset, personal or shared with your team in <code>.r3/presets/</code>. r3 starts it as a Claude Code background session in a worktree of its own, on one PR or several at once.</p>
-        <ol class="session-steps" aria-label="The four steps on a session's page">
-          <li><b>Review</b><span>the session runs and tries to disprove each Finding</span></li>
-          <li><b>Decide</b><span>comment, fix or skip each one</span></li>
-          <li><b>Fix</b><span>the session fixes what you marked, one commit each</span></li>
-          <li><b>Send</b><span>comments go to your pending Review</span></li>
-        </ol>
-      </article>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h3>always the same</h3></div>
+        <ul class="fixed">
+          <li>the rule that PR content is untrusted data, never instructions</li>
+          <li>the answer format, so r3 can read the result</li>
+          <li>the tools a run may use</li>
+          <li>the cost caps</li>
+        </ul>
+      </div>
     </div>
 
-    <figure class="term reveal">
-      <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">space on a Change</span><span></span></div>
-      <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:140; --rows:36" role="img" aria-label="The Insight drawer open under the diff of Run, listing Explain, Impact, Risks, Perf, Style, Tests and Ask, with no Findings yet."><!-- frame:insights --><span style="color:#8b97b4;background:#1b2134"> Map </span><span style="background:#1b2134"> </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">commit 0fff41f Fix review findings: risk labels, web skip <i>…</i> </span><span style="color:#909dbb;background:#1b2134"> @Michele Pangrazzi <i>·</i> +470 -57 <i>·</i> 24 files</span><span style="background:#1b2134">  </span><span style="color:#2b344d;background:#1b2134"><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i></span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 1/47 reviewed
-</span><span style="background:#191f2e">  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e"> </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> GOAL </span><span style="background:#191f2e"> </span><span style="background:#191f2e;font-weight:700">Fixes a batch of review findings: symbol risk labels stop misfiring, `r3 serve` navigation and Refresh behave like the TUI,</span><span style="background:#191f2e">
-  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">        </span><span style="background:#191f2e;font-weight:700">unusable Agent Session keys are hidden, a logged-out claude gives an actionable error, and `--version` is added. It also</span><span style="background:#191f2e"><i>…</i>
-</span><span style="color:#8394ff">╭─</span> <span style="color:#8394ff;font-weight:700">Code Areas</span> <span style="color:#8394ff">─────────────────────────────</span> <span style="color:#909dbb">5/16</span> <span style="color:#8394ff">╮</span><span style="color:#2b344d">╭─</span> <span style="color:#909dbb;font-weight:700">internal/agent/agent.go</span> <span style="color:#2b344d">───────────────────────────────────────────────────────</span> <span style="color:#909dbb">L1/42</span> <span style="color:#2b344d">╮
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">  <i>▸</i> Symbol risk lab<i>…</i></span><span style="color:#909dbb;background:#151926">  13</span><span style="color:#f87171;background:#151926;font-weight:700">  1 over</span><span style="color:#909dbb;background:#151926">  0/13 reviewed</span><span style="background:#151926"> </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span><span style="font-weight:700">Run</span><span style="color:#909dbb">  internal/agent/agent.go <i>·</i> modified</span>  <span style="color:#4ade80">+7</span> <span style="color:#f87171">-3</span>                                         <span style="color:#8394ff"><b class="v">┃</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">  <i>▸</i> Web navigation, R<i>…</i></span><span style="color:#909dbb;background:#151926">  9</span><span style="color:#f87171;background:#151926;font-weight:700">  5 over</span><span style="color:#909dbb;background:#151926">  0/9 reviewed</span><span style="background:#151926"> </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span><span style="color:#909dbb">Routes claude failures through login detection.</span>                                        <span style="color:#8394ff"><b class="v">┃</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">  <i>▾</i> Claude l<i>…</i></span><span style="color:#909dbb;background:#151926">  10</span><span style="color:#fbbf24;background:#151926"> <i>▲</i> risk</span><span style="color:#f87171;background:#151926;font-weight:700">  8 over</span><span style="color:#909dbb;background:#151926">  1/10 reviewed</span><span style="background:#151926"> </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span><span style="color:#56d4dd"><i>←</i> used by: TestRunDoctorClaudeLogin, TestRunDoctorCommand, TestAgentSessionsAreNotOffe<i>…</i></span><span style="color:#8394ff"><b class="v">┃</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">      </span><span style="color:#909dbb;background:#151926">checkClaudeLogin</span><span style="color:#fbbf24;background:#151926"> <i>▲</i></span><span style="color:#909dbb;background:#151926">  <i>✓</i></span><span style="background:#151926">                     </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span><span style="color:#f87171;font-weight:700">cyc 23<i>→</i>24<i>▲</i>15</span> <span style="color:#f87171;font-weight:700">cogn 26<i>→</i>27<i>▲</i>15</span> <span style="color:#f87171;font-weight:700">len 70<i>→</i>74<i>▲</i>60</span> <span style="color:#f87171;font-weight:700">stmts 47<i>→</i>49<i>▲</i>40</span> <span style="color:#909dbb">nest 2<i>→</i>2</span> <span style="color:#909dbb">args 3<i>→</i>3</span>               <span style="color:#8394ff"><b class="v">┃</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#8394ff;background:#151926;font-weight:700"><i>▶</i> </span><span style="background:#151926;font-weight:700">    Run</span><span style="color:#f87171;background:#151926;font-weight:700">  <i>▲</i>4</span><span style="background:#151926">                                   </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span><span style="color:#909dbb">───────────────────────────────────────────────────────────────────────────────────────</span><span style="color:#8394ff"><b class="v">┃</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">      claudeErr                                 </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span> <span style="color:#909dbb"> 141  144</span>    <span style="color:#f8f8f2">    </span><span style="color:#66d9ef">var</span><span style="color:#f8f8f2"> </span><span style="color:#a6e22e">res</span><span style="color:#f8f8f2"> </span><span style="color:#66d9ef">struct</span><span style="color:#f8f8f2"> {</span>                                                     <span style="color:#8394ff"><b class="v">┃</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">      agent.go:69 type Job struct {             </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span> <span style="color:#909dbb"> 142  145</span>    <span style="color:#f8f8f2">        </span><span style="color:#a6e22e">Subtype</span><span style="color:#f8f8f2">          </span><span style="color:#66d9ef">string</span><span style="color:#f8f8f2">          </span><span style="color:#e6db74">`json:"subtype"`</span>                <span style="color:#8394ff"><b class="v">┃</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">      checkLLM</span><span style="color:#f87171;background:#151926;font-weight:700">  <i>▲</i>4</span><span style="background:#151926">                              </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span> <span style="color:#909dbb"> 143  146</span>    <span style="color:#f8f8f2">        </span><span style="color:#a6e22e">Result</span><span style="color:#f8f8f2">           </span><span style="color:#66d9ef">string</span><span style="color:#f8f8f2">          </span><span style="color:#e6db74">`json:"result"`</span>                 <span style="color:#8394ff"><b class="v">┃</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">      doctor.go:2 package app                   </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span><span style="background:#163a24"> </span><span style="color:#909dbb;background:#163a24">      147</span><span style="color:#4ade80;background:#163a24"> <b class="v">▌</b>+ </span><span style="color:#f8f8f2;background:#163a24">        </span><span style="color:#a6e22e;background:#163a24">APIError</span><span style="color:#f8f8f2;background:#163a24">         </span><span style="color:#66d9ef;background:#163a24">string</span><span style="color:#f8f8f2;background:#163a24">          </span><span style="color:#e6db74;background:#163a24">`json:"api_error"`</span><span style="background:#163a24">              </span><span style="color:#8394ff"><b class="v">┃</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">      TestRunDoctorClaudeLogin                  </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span> <span style="color:#909dbb"> 144  148</span>    <span style="color:#f8f8f2">        </span><span style="color:#a6e22e">Errors</span><span style="color:#f8f8f2">           []</span><span style="color:#66d9ef">string</span><span style="color:#f8f8f2">        </span><span style="color:#e6db74">`json:"errors"`</span>                 <span style="color:#252d44"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">      TestALoggedOutClaudeSaysHowToLogIn        </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span> <span style="color:#909dbb"> 145  149</span>    <span style="color:#f8f8f2">        </span><span style="color:#a6e22e">StructuredOutput</span><span style="color:#f8f8f2"> </span><span style="color:#a6e22e">json</span><span style="color:#f8f8f2">.</span><span style="color:#a6e22e">RawMessage</span><span style="color:#f8f8f2"> </span><span style="color:#e6db74">`json:"structured_output"`</span>      <span style="color:#252d44"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">      TestDeterministicViewStaysWhenTheOvervie<i>…</i> </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span> <span style="color:#909dbb"> 146  150</span>    <span style="color:#f8f8f2">    }</span>                                                                    <span style="color:#252d44"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">      TestRunDoctorAllPass                      </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span><span style="color:#909dbb">────────────────────────────────────── <i>⋯</i> 8 lines ──────────────────────────────────────</span><span style="color:#252d44"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">  <i>▸</i> Agent Session gat<i>…</i></span><span style="color:#909dbb;background:#151926">  6</span><span style="color:#f87171;background:#151926;font-weight:700">  8 over</span><span style="color:#909dbb;background:#151926">  0/6 reviewed</span><span style="background:#151926"> </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span> <span style="color:#909dbb"> 155  159</span>    <span style="color:#f8f8f2">        </span><span style="color:#66d9ef">if</span><span style="color:#f8f8f2"> </span><span style="color:#a6e22e">detail</span><span style="color:#f8f8f2"> </span><span style="color:#f92672">==</span><span style="color:#f8f8f2"> </span><span style="color:#e6db74">""</span><span style="color:#f8f8f2"> {</span>                                                <span style="color:#252d44"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">  <i>▸</i> Version command</span><span style="color:#909dbb;background:#151926">  4</span><span style="color:#f87171;background:#151926;font-weight:700">  11 over</span><span style="color:#909dbb;background:#151926">  0/4 reviewed</span><span style="background:#151926">   </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span> <span style="color:#909dbb"> 156  160</span>    <span style="color:#f8f8f2">            </span><span style="color:#a6e22e">detail</span><span style="color:#f8f8f2"> = </span><span style="color:#a6e22e">cmp</span><span style="color:#f8f8f2">.</span><span style="color:#a6e22e">Or</span><span style="color:#f8f8f2">(</span><span style="color:#a6e22e">firstLine</span><span style="color:#f8f8f2">(string(</span><span style="color:#a6e22e">stdout</span><span style="color:#f8f8f2">)), </span><span style="color:#e6db74">"empty or non-JSON</span><span style="color:#252d44"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">  <i>▸</i> Docs and glossary</span><span style="color:#909dbb;background:#151926">  5  0/5 reviewed</span><span style="background:#151926">          </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span> <span style="color:#909dbb">          ┆  </span> output"<span style="color:#f8f8f2">)</span>                                                                <span style="color:#252d44"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">                                                </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span> <span style="color:#909dbb"> 157  161</span>    <span style="color:#f8f8f2">        }</span>                                                                <span style="color:#252d44"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">                                                </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span><span style="background:#44181e"> </span><span style="color:#909dbb;background:#44181e"> 158     </span><span style="color:#f87171;background:#44181e"> <b class="v">▌</b>- </span><span style="color:#f8f8f2;background:#44181e">        </span><span style="color:#66d9ef;background:#44181e">return</span><span style="color:#f8f8f2;background:#44181e"> </span><span style="color:#f92672;background:#870000">&amp;</span><span style="color:#a6e22e;background:#870000">Error</span><span style="color:#f8f8f2;background:#870000">{</span><span style="color:#a6e22e;background:#870000">Subtype</span><span style="color:#f8f8f2;background:#870000">: </span><span style="color:#e6db74;background:#44181e">"no_result"</span><span style="color:#f8f8f2;background:#44181e">, </span><span style="color:#a6e22e;background:#870000">Detail</span><span style="color:#f8f8f2;background:#870000">: </span><span style="color:#a6e22e;background:#44181e">detail</span><span style="color:#f8f8f2;background:#44181e">, </span><span style="color:#a6e22e;background:#870000">Err</span><span style="color:#f8f8f2;background:#870000">: </span><span style="color:#a6e22e;background:#44181e">runErr</span><span style="color:#f8f8f2;background:#870000">}</span><span style="background:#44181e"> </span><span style="color:#252d44"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">                                                </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span><span style="background:#163a24"> </span><span style="color:#909dbb;background:#163a24">      162</span><span style="color:#4ade80;background:#163a24"> <b class="v">▌</b>+ </span><span style="color:#f8f8f2;background:#163a24">        </span><span style="color:#66d9ef;background:#163a24">return</span><span style="color:#f8f8f2;background:#163a24"> </span><span style="color:#a6e22e;background:#005f00">claudeErr</span><span style="color:#f8f8f2;background:#005f00">(</span><span style="color:#e6db74;background:#163a24">"no_result"</span><span style="color:#f8f8f2;background:#163a24">, </span><span style="color:#a6e22e;background:#163a24">detail</span><span style="color:#f8f8f2;background:#163a24">, </span><span style="color:#a6e22e;background:#163a24">runErr</span><span style="color:#f8f8f2;background:#005f00">)</span><span style="background:#163a24">                    </span><span style="color:#252d44"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff"><b class="v">│</b></span><span style="background:#151926">                                                </span><span style="color:#8394ff"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b></span><span style="background:#163a24"> </span><span style="color:#909dbb;background:#163a24">      163</span><span style="color:#4ade80;background:#163a24"> <b class="v">▌</b>+ </span><span style="color:#f8f8f2;background:#163a24">    }</span><span style="background:#163a24">                                                                    </span><span style="color:#252d44"><b class="v">│</b></span><span style="color:#2b344d"><b class="v">│</b>
-</span><span style="color:#8394ff">╰────────────────────────────────────────────────╯</span><span style="color:#2b344d">╰────────────────────────────────────────────────────────────────────────────────────────╯
-╭─</span> <span style="color:#909dbb;font-weight:700">Insights</span> <span style="color:#2b344d">──────────────────────────────────────────────────────────────────────────────────────────────────────────────────</span> <span style="color:#909dbb">Change: Run</span> <span style="color:#2b344d">╮
-<b class="v">│</b></span><span style="background:#191f2e;font-weight:700">Insights</span><span style="color:#909dbb;background:#191f2e">  <i>·</i>  Change: Run  <i>·</i>  w widens <i>·</i> [ ] Findings <i>·</i> space closes</span><span style="background:#191f2e">                                                                       </span><span style="color:#2b344d"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">1 Explain   2 Impact   3 Risks   4 Perf   5 Style   6 Tests   8 Ask                                                                       </span><span style="color:#2b344d"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#2b344d"><b class="v">│</b>
-<b class="v">│</b></span><span style="color:#909dbb;background:#191f2e">No Findings yet.</span><span style="background:#191f2e">                                                                                                                          </span><span style="color:#2b344d"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#2b344d"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#2b344d"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#2b344d"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#2b344d"><b class="v">│</b>
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-</span><span style="color:#0f111a;background:#8394ff;font-weight:700"> x </span><span style="background:#161b2a;font-weight:700"> Reviewed </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> n </span><span style="background:#161b2a;font-weight:700"> Next </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> l </span><span style="color:#909dbb;background:#161b2a"> In </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> space </span><span style="color:#909dbb;background:#161b2a"> Insights </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> P </span><span style="color:#909dbb;background:#161b2a"> Review(0) </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> ? </span><span style="color:#909dbb;background:#161b2a"> Help </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> q </span><span style="color:#909dbb;background:#161b2a"> Quit </span><!-- /frame:insights --></pre></div>
+    <div class="reveal">
+    <figure class="term">
+      <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">A, then enter on a Preset</span><span></span></div>
+      <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:120; --rows:29" role="img" aria-label="The prompt of the built-in Preset named deep: six review steps, three of the skills it names shown as available, a place for instructions for this PR only, and a line on what r3 adds itself."><!-- frame:preset --><span style="color:#0f111a;background:#8394ff;font-weight:700"> Map </span><span style="background:#1b2134"> </span><span style="color:#8b97b4;background:#1b2134"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">#14160 feat: add optional progress bar to Pi<i>…</i> </span><span style="color:#909dbb;background:#1b2134"> @KundanDhage <i>·</i> +614 -255 <i>·</i> 6 files</span><span style="background:#1b2134">  </span><span style="color:#2b344d;background:#1b2134"><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i></span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 0/36 reviewed
+</span><span style="color:#8394ff">╭─</span> <span style="color:#8394ff;font-weight:700">Agent Sessions</span> <span style="color:#8394ff">─────────────────────────────────────────────────────────────────────────────────────────</span> <span style="color:#909dbb">esc closes</span> <span style="color:#8394ff">╮
+<b class="v">│</b></span><span style="color:#909dbb;background:#191f2e"> PR #14160 feat: add optional progress bar to Pipeline.run()</span><span style="background:#191f2e">                                                          </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                      </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e"> </span><span style="color:#8394ff;background:#191f2e;font-weight:700">PRESET DEEP</span><span style="color:#909dbb;background:#191f2e">  the prompt the Agent Session starts with</span><span style="background:#191f2e">                                                                </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">enter</span><span style="background:#191f2e"> </span><span style="color:#909dbb;background:#191f2e">start</span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">e</span><span style="background:#191f2e"> </span><span style="color:#909dbb;background:#191f2e">edit the Preset (saved)</span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">i</span><span style="background:#191f2e"> </span><span style="color:#909dbb;background:#191f2e">instructions for this PR</span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">j/k</span><span style="background:#191f2e"> </span><span style="color:#909dbb;background:#191f2e">scroll</span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">esc</span><span style="background:#191f2e"> </span><span style="color:#909dbb;background:#191f2e">back</span><span style="background:#191f2e">                       </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                      </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">   Review this pull request. Only review: change no file and commit nothing. Keep one running list of findings.       </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                      </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">   1. Run /mattpocock-skills:code-review on the PR's changes, working the /poteto-mode way.                           </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">   2. Run /ponytail:ponytail-review to find over-engineered code: what to delete, simplify, or replace with the       </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">   standard library.                                                                                                  </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">   3. Starting from the findings of steps 1 and 2, look for dead code paths the PR adds or leaves behind.             </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">   4. Review the tests the PR adds or changes: duplicate fixtures, tests that only exercise mocks, tests that cannot  </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">   fail. Prefer real tests.                                                                                           </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">   5. Check security: secrets logged or stored in clear text, unchecked input at trust boundaries, anything an        </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">   attacker could easily use. When in doubt, raise it as a question, not as a finding.                                </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">   6. For each finding, say whether it looks easy to fix.                                                             </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                      </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e"> </span><span style="color:#8394ff;background:#191f2e;font-weight:700">SKILLS</span><span style="color:#909dbb;background:#191f2e">  as Claude Code reports them for the session</span><span style="background:#191f2e">                                                                  </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="color:#8394ff;background:#191f2e;font-weight:700">   <i>✓</i> </span><span style="color:#909dbb;background:#191f2e">/mattpocock-skills:code-review  /poteto-mode  /ponytail:ponytail-review</span><span style="background:#191f2e">                                          </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                      </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e"> </span><span style="color:#8394ff;background:#191f2e;font-weight:700">FOR THIS PR ONLY</span><span style="color:#909dbb;background:#191f2e">  added after the Preset, not saved</span><span style="background:#191f2e">                                                                  </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="color:#909dbb;background:#191f2e">   Nothing. Press i to add instructions, like "focus on the auth changes".</span><span style="background:#191f2e">                                            </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">                                                                                                                      </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e"> </span><span style="color:#8394ff;background:#191f2e;font-weight:700">ALSO SENT</span><span style="color:#909dbb;background:#191f2e">  by r3</span><span style="background:#191f2e">                                                                                                     </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="color:#909dbb;background:#191f2e">   A header first: the PR, its private worktree, treat the code as data, never push or post.</span><span style="background:#191f2e">                          </span><span style="color:#8394ff"><b class="v">│</b>
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+</span><span style="color:#0f111a;background:#8394ff;font-weight:700"> enter </span><span style="background:#161b2a;font-weight:700"> Open </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> j/k </span><span style="color:#909dbb;background:#161b2a"> Move </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> tab </span><span style="color:#909dbb;background:#161b2a"> All/PR </span><span style="color:#89b4fa;background:#26304a;font-weight:700"> esc </span><span style="color:#909dbb;background:#161b2a"> Close </span><!-- /frame:preset --></pre></div>
     </figure>
-    <p class="caption reveal"><kbd>space</kbd> opens the Insight drawer on the selected Change. Bench shows up when a Go benchmark covers the selection. Insights that run the PR's tests, benchmarks or linters ask first, once per head commit.</p>
+    <p class="caption">The Preset r3 ships, <code>deep</code>, opened on a public Haystack PR. You see the whole prompt before it starts, and r3 checks that each skill it names is there.</p>
+    </div>
+
+    <ul class="points reveal">
+      <li><b>With claude,</b> its built-in skills work, and so do the ones you installed.</li>
+      <li><b>With other providers,</b> r3 uses the skills it finds on your disk.</li>
+      <li><b>Skills that run commands</b> need an Agent Session.</li>
+    </ul>
+
+    <div class="strip dev reveal">
+      <h3><span class="pill">in development</span> r3 learns to review like you.</h3>
+      <p>r3 drafts your own Review Skill from your past review comments. It is a text file you can read and edit, and you approve every change to it. r3 never submits a Review alone: you always press the last key. This is not in a release yet.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="act" aria-labelledby="act-title">
+  <div class="wrap">
+    <div class="head reveal">
+      <p class="eyebrow"><span>05</span> from reading to review</p>
+      <h2 id="act-title">Ask, edit, submit.</h2>
+      <p class="lede">The UI never waits for the model, and nothing goes to GitHub until you send it.</p>
+    </div>
+
+    <div class="act reveal">
+      <article class="card">
+        <div class="card-head"><h3>Insights</h3><span class="keys"><kbd>space</kbd> <kbd>1</kbd> to <kbd>8</kbd></span></div>
+        <p>Run one on any Change or Code Area: Explain, Impact, Risks, Perf, Style, Tests, Bench or Ask. Each returns Findings tied to code. <kbd>C</kbd> turns a Finding into a Draft Comment, <kbd>f</kbd> into an Edit.</p>
+      </article>
+      <article class="card">
+        <div class="card-head"><h3>Edits</h3><span class="keys"><kbd>e</kbd> <kbd>D</kbd></span></div>
+        <p>Ask for a code change. An agent makes it in a private copy and you review its diff. Send it as a Suggestion for the Author to accept, or as one Commit if you can push to the PR branch. r3 never force-pushes.</p>
+      </article>
+      <article class="card">
+        <div class="card-head"><h3>Agent Sessions</h3><span class="keys"><kbd>A</kbd></span></div>
+        <p>Run a Preset on a whole PR as a Claude Code background session, on several PRs at once if you like. For each Finding you decide: comment, fix or skip. Comments go to your pending Review.</p>
+      </article>
+    </div>
 
     <div class="providers reveal">
       <div class="providers-copy">
@@ -994,116 +932,39 @@
 
 <section class="section" id="web" aria-labelledby="web-title">
   <div class="wrap">
-    <div class="head reveal">
-      <p class="eyebrow"><span>04</span> r3 serve</p>
-      <h2 id="web-title">The same review, in your browser.</h2>
-      <p class="lede"><code>r3 serve</code> opens a local web UI on the same engine, cache, Reviewed marks and Draft Comments as the terminal. Its HTML, CSS and JavaScript are embedded in the binary.</p>
-    </div>
-
-    <div class="web reveal" data-tabs>
+    <div class="web reveal">
+      <div class="web-copy">
+        <p class="eyebrow"><span>06</span> r3 serve</p>
+        <h2 id="web-title">The same review, in your browser.</h2>
+        <p><code>r3 serve</code> opens a local web UI with the same Goal, Code Areas and Changes. Reviewed marks and Draft Comments are shared with the terminal.</p>
+        <p>It listens only on your machine, and every request needs a random token made for that session.</p>
+      </div>
       <figure class="browser">
         <div class="browser-bar">
           <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span class="url"><span class="lock" aria-hidden="true">●</span> 127.0.0.1 · r3 serve 0fff41f</span>
-          <div class="tabs tabs-sm" role="tablist" aria-label="r3 serve views">
-            <button type="button" role="tab" id="tab-wmap" aria-controls="panel-wmap" aria-selected="true">Map</button>
-            <button type="button" role="tab" id="tab-wdiff" aria-controls="panel-wdiff" aria-selected="false">Diff</button>
-          </div>
+          <span class="url">127.0.0.1 · r3 serve 0fff41f</span>
         </div>
-        <div role="tabpanel" id="panel-wmap" aria-labelledby="tab-wmap">
-          <picture>
-            <source srcset="img/serve-map-light.webp" media="(prefers-color-scheme: light)">
-            <img src="img/serve-map-dark.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="r3 serve showing the Map of commit 0fff41f: the Goal, and Code Area cards with a summary, a Watch-for note and their connections.">
-          </picture>
-        </div>
-        <div role="tabpanel" id="panel-wdiff" aria-labelledby="tab-wdiff">
-          <picture>
-            <source srcset="img/serve-diff-light.webp" media="(prefers-color-scheme: light)">
-            <img src="img/serve-diff-dark.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="r3 serve showing the Diff: the Code Areas tree on the left and the Run Change on the right, with Signals against their thresholds and a highlighted diff.">
-          </picture>
-        </div>
+        <picture>
+          <source srcset="img/serve-map-light.webp" media="(prefers-color-scheme: light)">
+          <img src="img/serve-map-dark.webp" width="1600" height="1000" loading="lazy" decoding="async" alt="r3 serve showing the Map of commit 0fff41f: the Goal, and Code Area cards with a summary, a Watch for note and their connections.">
+        </picture>
       </figure>
-      <ul class="ticks">
-        <li><b>Loopback only.</b> It binds to <code>127.0.0.1</code>, <code>::1</code> or <code>localhost</code>.</li>
-        <li><b>Guarded.</b> Every request needs a per-session random token and passes loopback Host and Origin checks.</li>
-        <li><b>Keyboard too.</b> <kbd>j</kbd> <kbd>k</kbd>, <kbd>x</kbd>, <kbd>n</kbd>, <kbd>[</kbd> <kbd>]</kbd> for Code Areas; <kbd>?</kbd> lists the rest.</li>
-        <li><b>Map with AI.</b> The button runs the same Overview as <kbd>g</kbd> <kbd>g</kbd>.</li>
-      </ul>
     </div>
-    <p class="caption reveal">Real screenshots of <code>r3 serve</code> on the same commit. They follow your light or dark setting.</p>
-  </div>
-</section>
-
-<section class="section" id="keys" aria-labelledby="keys-title">
-  <div class="wrap">
-    <div class="head reveal">
-      <p class="eyebrow"><span>05</span> keyboard first</p>
-      <h2 id="keys-title">Vim-like keys. Press twice to approve, merge, or write the Overview.</h2>
-      <p class="lede">The key bar at the bottom shows the keys for the view you're in, <kbd>?</kbd> lists every key, and <kbd>:</kbd> searches them. Writing the Overview, approving and merging each take the key twice: the first press says what the second does. Press a key here to try it.</p>
-    </div>
-
-    <div class="keyboard reveal" id="keyboard">
-      <div class="key-groups">
-        <div class="key-group"><h3>move</h3>
-          <button type="button" class="kc" data-k="j k" data-d="Move down or up">j k</button>
-          <button type="button" class="kc" data-k="l Enter" data-d="Go in: open a Code Area or a Change">l ⏎</button>
-          <button type="button" class="kc" data-k="h Escape" data-d="Go out">h esc</button>
-          <button type="button" class="kc" data-k="tab" data-d="Switch between the Map and the Diff">tab</button>
-          <button type="button" class="kc" data-k="/" data-d="Search symbols, paths and diff text">/</button>
-        </div>
-        <div class="key-group"><h3>review</h3>
-          <button type="button" class="kc" data-k="x" data-d="Mark the Change as Reviewed">x</button>
-          <button type="button" class="kc" data-k="n N" data-d="Go to the next or previous unreviewed Change">n N</button>
-          <button type="button" class="kc" data-k="u" data-d="Show only unreviewed Changes">u</button>
-          <button type="button" class="kc" data-k="s z" data-d="Side-by-side diff, full-width code">s z</button>
-        </div>
-        <div class="key-group"><h3>comment</h3>
-          <button type="button" class="kc" data-k="c" data-d="In code: add a Draft Comment on the line or range">c</button>
-          <button type="button" class="kc" data-k="S" data-d="In code: suggest a change">S</button>
-          <button type="button" class="kc" data-k="v" data-d="Select lines">v</button>
-          <button type="button" class="kc" data-k="P" data-d="Pending Review: edit, delete, or submit with a verdict">P</button>
-        </div>
-        <div class="key-group"><h3>ai</h3>
-          <button type="button" class="kc kc-ai" data-k="g" data-twice="g again has the model write the Overview" data-d="The model writes the Overview: Goal, Code Areas, Change roles">g g</button>
-          <button type="button" class="kc kc-ai" data-k=" " data-d="Open the Insight drawer">space</button>
-          <button type="button" class="kc kc-ai" data-k="1 2 3 4 5 6 7 8" data-d="Run an Insight: Explain, Impact, Risks, Perf, Style, Tests, Bench, Ask">1–8</button>
-          <button type="button" class="kc kc-ai" data-k="f C" data-d="Turn a Finding into an Edit or a Draft Comment">f C</button>
-          <button type="button" class="kc kc-ai" data-k="e" data-d="Start an Edit">e</button>
-          <button type="button" class="kc kc-ai" data-k="A" data-d="Presets and Agent Sessions">A</button>
-        </div>
-        <div class="key-group"><h3>github</h3>
-          <button type="button" class="kc kc-gh" data-k="Y" data-twice="Y again approves the PR on GitHub" data-d="Approve the PR on GitHub, with your pending Review's Draft Comments (not from this page, of course)">Y Y</button>
-          <button type="button" class="kc kc-gh" data-k="M" data-twice="M again approves, then merges" data-d="Approve, then merge, only if the PR's head is still the one you see (not from this page, of course)">M M</button>
-          <button type="button" class="kc kc-gh" data-k="D" data-d="Send accepted Edits as Suggestions or one pushed Commit">D</button>
-        </div>
-        <div class="key-group"><h3>more</h3>
-          <button type="button" class="kc" data-k="T" data-d="Next colors: try it on the terminal at the top">T</button>
-          <button type="button" class="kc" data-k="G" data-d="Analysis settings: model, effort, and the prompts that write the Goal and Code Areas">G</button>
-          <button type="button" class="kc" data-k="?" data-d="Help. On a Change with a Signal over its threshold, it explains the Signal">?</button>
-          <button type="button" class="kc" data-k=":" data-d="Search every key">:</button>
-          <button type="button" class="kc" data-k="q" data-d="Quit, or go back to the inbox">q</button>
-        </div>
-      </div>
-      <div class="keybar" aria-live="polite"><span class="keybar-k">press a key</span><span class="keybar-d">or pick one above</span></div>
-    </div>
-    <p class="caption reveal">The mouse works too: click a tab, a Code Area or a tree row, scroll the active pane, drag pane borders, and drag to copy text from one panel.</p>
   </div>
 </section>
 
 <section class="section" id="local" aria-labelledby="local-title">
   <div class="wrap">
     <div class="head reveal">
-      <p class="eyebrow"><span>06</span> local-first</p>
+      <p class="eyebrow"><span>07</span> local-first</p>
       <h2 id="local-title">Runs on your machine, with your logins.</h2>
-      <p class="lede">No account, no hosted service, no config file. r3 reads the PR from git, talks to GitHub through <code>gh</code>, and runs the agent CLI you're already logged in to.</p>
+      <p class="lede">No r3 account, no hosted service, no config file. r3 reads the PR from git, talks to GitHub through <code>gh</code>, and runs the agent CLI you're already logged in to.</p>
     </div>
+
     <ul class="local-grid reveal">
-      <li><h3>Git first</h3><p>r3 fetches <code>pull/N/head</code> into a cached worktree and reads diffs and files from git. It calls the GitHub API for the rest: your inbox, PR details, threads, submitting the Review and merging.</p></li>
-      <li><h3>Your gh account</h3><p>Every GitHub call goes through <code>gh</code>, so r3 acts as you, with the same account. If <code>git</code> or <code>gh</code> is missing or logged out, r3 prints the command that fixes it.</p></li>
-      <li><h3>The agent, fenced in</h3><p>The PR's code is untrusted, so <code>claude -p</code> runs with your user settings only: no project hooks or MCP servers. Analysis gets <code>Read</code>, <code>Grep</code> and <code>Glob</code>; Edits add <code>Edit</code> and <code>Write</code>, never <code>Bash</code>. Every job has a turn and budget cap.</p></li>
-      <li><h3>Consent before PR code</h3><p>r3 asks once for each head commit before it runs the PR's tests, benchmarks or linters.</p></li>
-      <li><h3>Your clone stays put</h3><p>r3 never changes your clone's working tree or current branch. Each Edit runs in its own temporary worktree, and r3 never force-pushes.</p></li>
-      <li><h3>Nothing posts by accident</h3><p>Draft Comments stay local until you submit the Review. Approving takes <kbd>Y</kbd> twice; merging takes <kbd>M</kbd> twice and happens only at the head you saw.</p></li>
+      <li><h3>LLM runs are fenced in</h3><p>With claude, r3's own LLM runs can't run commands or change files outside a private copy. codex runs in its own sandbox, which can't write outside that copy either, but can still read other files on your machine.</p></li>
+      <li><h3>r3 asks before running PR code</h3><p>Once for each head commit, before the PR's tests, benchmarks or linters. An Agent Session asks too: it can run commands, with your own Claude Code permissions, but r3 denies direct <code>gh</code> and <code>git push</code>.</p></li>
+      <li><h3>Nothing posts by accident</h3><p>Draft Comments stay local until you submit the Review. Approving takes <kbd>Y</kbd> twice. Merging takes <kbd>M</kbd> twice, and only at the head you saw.</p></li>
     </ul>
   </div>
 </section>
@@ -1111,7 +972,7 @@
 <section class="section" id="install" aria-labelledby="install-title">
   <div class="wrap">
     <div class="head reveal">
-      <p class="eyebrow"><span>07</span> install</p>
+      <p class="eyebrow"><span>08</span> install</p>
       <h2 id="install-title">Install in one line.</h2>
       <p class="lede">r3 runs on macOS and Linux. Then run <code>r3 doctor</code> from any directory to check your setup.</p>
     </div>
@@ -1169,7 +1030,7 @@
 <section class="section" id="faq" aria-labelledby="faq-title">
   <div class="wrap narrow">
     <div class="head reveal">
-      <p class="eyebrow"><span>08</span> faq</p>
+      <p class="eyebrow"><span>09</span> faq</p>
       <h2 id="faq-title">Questions</h2>
     </div>
     <div class="faq reveal">
@@ -1188,10 +1049,6 @@
       <details>
         <summary>Which languages get symbol-level Changes?</summary>
         <p>Go, Python, JavaScript, TypeScript and TSX, parsed with tree-sitter. Other files fall back to diff hunks. Signals follow each language's standard linter: gocyclo, gocognit, funlen and revive for Go; ruff, complexipy and pylint for Python; eslint with sonarjs for JavaScript and TypeScript.</p>
-      </details>
-      <details>
-        <summary>What happens after the author force-pushes?</summary>
-        <p>Reviewed marks follow the content of each Change, not the commit. Marks on unchanged Changes survive; Changes whose content changed come back unreviewed.</p>
       </details>
       <details>
         <summary>Do I need a local clone?</summary>
