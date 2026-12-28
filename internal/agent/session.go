@@ -194,6 +194,9 @@ func SessionPrompt(repo string, number int, title, head, base, preset string, hi
 		}
 		b.WriteString("\n")
 	}
+	if slices.Contains(SkillRefs(preset), ReviewSkill) {
+		b.WriteString(rulesOnlyJudge)
+	}
 	b.WriteString(ExpandSkills(preset))
 	return b.String()
 }
