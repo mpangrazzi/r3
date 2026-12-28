@@ -419,9 +419,13 @@ func (m *Model) inboxView() string {
 	} else if m.note != "" {
 		footerContent = dim.Render(" " + m.note)
 	} else {
+		secondary := []string{keycap("tab", tabLabel), keycap("type", "Filter"), keycap("↑/↓", "Move")}
+		if m.agentsOff() == "" {
+			secondary = append(secondary, keycap("ctrl+a", m.agentsLabel()))
+		}
 		footerContent = fitKeycaps(
 			[]string{hotcap("enter", "Open")},
-			[]string{keycap("tab", tabLabel), keycap("type", "Filter"), keycap("↑/↓", "Move"), keycap("ctrl+a", m.agentsLabel()), keycap("ctrl+r", "Refresh")},
+			append(secondary, keycap("ctrl+r", "Refresh")),
 			[]string{keycap("esc", "Quit")},
 			m.w,
 		)

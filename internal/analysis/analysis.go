@@ -53,6 +53,9 @@ type Change struct {
 	// Role is a one-line explanation of what this Change contributes to its
 	// Theme, filled by the Overview LLM when available.
 	Role string
+	// Unnamed is set when Symbol is a stand-in (the file name, or a hunk's
+	// position and header) rather than a symbol, so symbol risk rules skip it.
+	Unnamed bool
 }
 
 // Stat counts c's added and deleted lines.

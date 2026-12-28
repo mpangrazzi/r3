@@ -29,7 +29,12 @@ A mark the Reviewer puts on a Change, tied to its content: it disappears if the 
 _Avoid_: Viewed, seen, done
 
 **Overview**:
-The LLM job that analyses a PR in three levels: the Goal of the PR, its Code Areas, and the role of each Change in its Code Area. It runs when the Reviewer presses `g` twice, and is cached per head SHA.
+The LLM job that analyses a PR in three levels: the Goal of the PR, its Code Areas, and the role of each Change in its Code Area. It runs when the Reviewer presses `g` twice, and is cached per head SHA. In `r3 serve` the button that runs it reads "Map with AI"; status and error text still say Overview.
+_Avoid_: AI Map
+
+**Watch for**:
+The note under a Code Area saying what the Reviewer should check there, marked ⚑. The Overview writes it; without one, r3 derives it from the Code Area's risks and Signals. The code calls it `Why` (`analysis.Theme.Why`).
+_Avoid_: Why (in UI text), risk note
 
 ## Acting on a PR
 

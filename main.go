@@ -46,6 +46,7 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 	fs.SetOutput(stderr)
 	registerLLMFlags(fs, &o)
 	fs.StringVar(&o.Theme, "colors", "", "color palette: textual-dark, tokyo-night, catppuccin, gruvbox, github-light (T cycles it)")
+	version := fs.Bool("version", false, "print r3's version and exit")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: r3 [flags] [number|url|owner/repo#number|commit]")
 		fmt.Fprintln(stderr, "       r3 serve [flags] [number|url|owner/repo#number|commit]")
@@ -71,6 +72,10 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 	if len(pos) > 1 {
 		fs.Usage()
 		return 2
+	}
+	if *version || len(pos) == 1 && pos[0] == "version" {
+		printVersion(stdout)
+		return 0
 	}
 	o = tui.WithSettings(o)
 	if len(pos) == 1 && pos[0] == "doctor" {
@@ -192,6 +197,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.Theme, "colors", "", "unused in web UI; accepted for flag compatibility")
 	fs.StringVar(&addr, "addr", addr, "loopback listen address (127.0.0.1, localhost, or ::1)")
 	fs.BoolVar(&noOpen, "no-open", false, "do not open the browser automatically")
+	version := fs.Bool("version", false, "print r3's version and exit")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: r3 serve [flags] [number|url|owner/repo#number|commit]")
 		fs.PrintDefaults()
@@ -215,6 +221,10 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	if len(pos) > 1 {
 		fs.Usage()
 		return 2
+	}
+	if *version {
+		printVersion(stdout)
+		return 0
 	}
 	if err := web.ValidateLoopbackAddr(addr); err != nil {
 		fmt.Fprintln(stderr, "r3 serve:", err)
@@ -336,4 +346,12 @@ func newer(latest, current string) bool {
 	l, okL := release(latest)
 	c, okC := release(current)
 	return okL && okC && slices.Compare(l, c) > 0
+}
+
+func printVersion(w io.Writer) {
+	v := "(devel)"
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" {
+		v = bi.Main.Version
+	}
+	fmt.Fprintln(w, "r3", v)
 }

@@ -69,6 +69,9 @@ type Job struct {
 // ErrNoClaude means the claude CLI is not on PATH.
 var ErrNoClaude = errors.New("claude is not installed")
 
+// ErrNotLoggedIn means claude ran but has no account to run on.
+var ErrNotLoggedIn = errors.New("claude is not logged in. Fix: claude auth login")
+
 // Error is a run that ended without valid structured output.
 type Error struct {
 	Subtype string // claude's result subtype, e.g. error_max_turns
@@ -141,6 +144,7 @@ func Run(ctx context.Context, j Job, out any) error {
 	var res struct {
 		Subtype          string          `json:"subtype"`
 		Result           string          `json:"result"`
+		APIError         string          `json:"api_error"`
 		Errors           []string        `json:"errors"`
 		StructuredOutput json.RawMessage `json:"structured_output"`
 	}
@@ -155,18 +159,30 @@ func Run(ctx context.Context, j Job, out any) error {
 		if detail == "" {
 			detail = cmp.Or(firstLine(string(stdout)), "empty or non-JSON output")
 		}
-		return &Error{Subtype: "no_result", Detail: detail, Err: runErr}
+		return claudeErr("no_result", detail, runErr)
+	}
+	if res.APIError == "no_credential" {
+		return ErrNotLoggedIn
 	}
 	if res.Subtype != "success" {
-		return &Error{Subtype: res.Subtype, Detail: firstLine(strings.Join(res.Errors, "; "))}
+		return claudeErr(res.Subtype, firstLine(strings.Join(res.Errors, "; ")), nil)
 	}
 	if len(res.StructuredOutput) == 0 || string(res.StructuredOutput) == "null" {
-		return &Error{Subtype: "no_structured_output", Detail: firstLine(res.Result)}
+		return claudeErr("no_structured_output", firstLine(res.Result), nil)
 	}
 	if err := json.Unmarshal(res.StructuredOutput, out); err != nil {
 		return &Error{Subtype: "invalid_output", Detail: err.Error(), Err: err}
 	}
 	return nil
+}
+
+// claudeErr is a failed claude run. Claude reports a missing login as an
+// ordinary result ("Not logged in · Please run /login"), so it is matched by text.
+func claudeErr(subtype, detail string, err error) error {
+	if strings.Contains(detail, "Not logged in") {
+		return ErrNotLoggedIn
+	}
+	return &Error{Subtype: subtype, Detail: detail, Err: err}
 }
 
 func firstLine(s string) string {

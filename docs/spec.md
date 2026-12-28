@@ -219,7 +219,7 @@ Plus:
 - Any aggregate "score".
 - LLM providers other than `claude -p` and `codex` for Edits. HTTP providers and `agy` run the Overview and the Insights that need no repository access (ADR 0008, ADR 0009).
 - Mouse-first interaction (mouse may work incidentally; keyboard is the contract).
-- Writing PR descriptions, opening PRs, or merging. r3 never merges.
+- Writing PR descriptions or opening PRs. r3 merges only on `M` twice, at the head the Reviewer saw (story 83).
 
 ## Further Notes
 

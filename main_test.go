@@ -125,6 +125,18 @@ func TestRunDoctorCommand(t *testing.T) {
 		}
 	})
 
+	for _, args := range [][]string{{"--version"}, {"version"}, {"serve", "--version"}, {"serve", "123", "--version"}} {
+		t.Run(strings.Join(args, " ")+" prints the version", func(t *testing.T) {
+			var out, errBuf bytes.Buffer
+			if code := run(args, &out, &errBuf, false); code != 0 {
+				t.Fatalf("exit = %d, want 0\nstderr:\n%s", code, errBuf.String())
+			}
+			if v := strings.TrimSpace(out.String()); !strings.HasPrefix(v, "r3 ") || len(v) <= len("r3 ") {
+				t.Errorf("stdout = %q, want r3 and a version", out.String())
+			}
+		})
+	}
+
 	t.Run("help mentions r3 doctor and r3 serve", func(t *testing.T) {
 		var out, errBuf bytes.Buffer
 		if code := run([]string{"--help"}, &out, &errBuf, false); code != 0 {

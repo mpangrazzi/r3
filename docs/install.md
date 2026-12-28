@@ -65,7 +65,7 @@ Run `r3 doctor` from any directory to check your setup. It verifies these items:
 - `git` (required). Installed and able to report its version.
 - `gh` (required). Installed and logged in to `github.com`.
 - `storage` (required). The Cache and State directories are writable.
-- `llm` (optional). The active CLI provider is on `PATH`, or the required HTTP provider variables (`R3_BASE_URL` and API key) are set. Respects `--provider`, `--model`, `--no-llm`, and saved settings.
+- `llm` (optional). The active CLI provider is on `PATH` (for `claude`, also logged in, checked with `claude auth status` and no model call), or the required HTTP provider variables (`R3_BASE_URL` and API key) are set. Respects `--provider`, `--model`, `--no-llm`, and saved settings.
 - `insights` (optional). `golangci-lint`, `ruff`, `eslint`, `pytest`, and `benchstat` on `PATH`.
 
 `r3 doctor` exits `0` when all required checks pass, and `1` otherwise.

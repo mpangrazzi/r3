@@ -359,7 +359,7 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 		kind = "renamed"
 	}
 	if len(f.TextFragments) == 0 {
-		c := &Change{Symbol: path.Base(file), File: file, Kind: kind}
+		c := &Change{Symbol: path.Base(file), File: file, Kind: kind, Unnamed: true}
 		c.ID = contentID(c, "")
 		return []*Change{c}
 	}
@@ -463,7 +463,7 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 			c = &Change{Symbol: l.key, File: file, Kind: kind}
 			switch {
 			case hunkName[l.key] != "":
-				c.Symbol = hunkName[l.key]
+				c.Symbol, c.Unnamed = hunkName[l.key], true
 			case !base.has(l.key):
 				c.Kind = "added"
 			case !head.has(l.key):

@@ -1096,7 +1096,7 @@ func TestConcurrentOverviewRequestsAndFailureWithWritingSubstring(t *testing.T) 
 	t.Run("concurrent POST does not cancel active run", func(t *testing.T) {
 		h := apptest.New(t, apptest.PR{
 			Number: 13,
-			Title:  "Guard concurrent AI Map",
+			Title:  "Guard concurrent Overview",
 			Base: map[string]string{
 				"auth.go": "package p\n\nfunc Check(tok string) bool {\n\treturn tok != \"\"\n}\n",
 			},
@@ -1284,10 +1284,10 @@ func TestConcurrentOverviewRequestsAndFailureWithWritingSubstring(t *testing.T) 
 		}
 	})
 
-	t.Run("failure containing writing sets AI Map failed", func(t *testing.T) {
+	t.Run("failure containing writing sets Overview failed", func(t *testing.T) {
 		h := apptest.New(t, apptest.PR{
 			Number: 14,
-			Title:  "Handle AI Map failure text",
+			Title:  "Handle Overview failure text",
 			Base: map[string]string{
 				"auth.go": "package p\n\nfunc Check(tok string) bool {\n\treturn tok != \"\"\n}\n",
 			},
@@ -1356,7 +1356,7 @@ func TestConcurrentOverviewRequestsAndFailureWithWritingSubstring(t *testing.T) 
 		deadline = time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
 			st = getState()
-			if !st.OverviewRunning && strings.Contains(st.OverviewStatus, "AI Map failed:") {
+			if !st.OverviewRunning && strings.Contains(st.OverviewStatus, "Overview failed:") {
 				break
 			}
 			time.Sleep(25 * time.Millisecond)
@@ -1364,11 +1364,103 @@ func TestConcurrentOverviewRequestsAndFailureWithWritingSubstring(t *testing.T) 
 		if st.OverviewRunning || st.OverviewReady {
 			t.Fatalf("expected running=false ready=false after failure, got running=%v ready=%v status=%q", st.OverviewRunning, st.OverviewReady, st.OverviewStatus)
 		}
-		if !strings.Contains(st.OverviewStatus, "AI Map failed:") {
-			t.Fatalf("expected status to contain 'AI Map failed:', got %q", st.OverviewStatus)
+		if !strings.Contains(st.OverviewStatus, "Overview failed:") {
+			t.Fatalf("expected status to contain 'Overview failed:', got %q", st.OverviewStatus)
 		}
 		if !strings.Contains(st.OverviewStatus, "error writing output") {
 			t.Fatalf("expected status to preserve error text, got %q", st.OverviewStatus)
 		}
 	})
+}
+
+func TestRefreshPicksUpOverviewCachedAfterLoad(t *testing.T) {
+	catBin, err := exec.LookPath("cat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := apptest.New(t, apptest.PR{
+		Number: 12,
+		Title:  "Refactor auth middleware",
+		Base:   map[string]string{"auth.go": "package p\n\nfunc Check(tok string) bool {\n\treturn tok != \"\"\n}\n"},
+		Head:   map[string]string{"auth.go": "package p\n\nfunc Check(tok string) bool {\n\treturn len(tok) > 8\n}\n"},
+	})
+	h.Reply("gh", apptest.Reply{
+		Args:   []string{"api", "graphql", "-f", "owner=" + apptest.Owner, "-f", "repo=" + apptest.Repo, "-F", "number=12"},
+		Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`,
+	})
+
+	fakeBin := t.TempDir()
+	outFile := filepath.Join(fakeBin, "overview.json")
+	runs := filepath.Join(fakeBin, "runs")
+	script := "#!/bin/sh\necho run >> '" + runs + "'\n'" + catBin + "' '" + outFile + "'\n"
+	if err := os.WriteFile(filepath.Join(fakeBin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	open := func() (*Server, func(method, path string) stateDTO) {
+		srv, err := New(h.Clone, "12", app.Options{Provider: "claude"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		baseURL, client := newTestServer(t, srv)
+		return srv, func(method, path string) stateDTO {
+			t.Helper()
+			req, _ := http.NewRequest(method, baseURL+path, strings.NewReader(`{}`))
+			req.Header.Set("X-R3-Token", srv.Token())
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			var st stateDTO
+			_ = json.NewDecoder(resp.Body).Decode(&st)
+			return st
+		}
+	}
+	waitFor := func(call func(string, string) stateDTO, ok func(stateDTO) bool, what string) stateDTO {
+		t.Helper()
+		var st stateDTO
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+			if st = call("GET", "/api/state"); ok(st) {
+				return st
+			}
+		}
+		t.Fatalf("timed out waiting for %s: ready=%v ask=%v status=%q", what, st.OverviewReady, st.OverviewAsk, st.OverviewStatus)
+		return st
+	}
+
+	_, web := open()
+	st := waitFor(web, func(st stateDTO) bool { return !st.Parsing && st.OverviewAsk }, "no cached Overview")
+	var changeID string
+	for id := range st.Changes {
+		changeID = id
+	}
+
+	raw, _ := json.Marshal(map[string]any{
+		"subtype": "success",
+		"structured_output": map[string]any{
+			"goal":         "Tighten token length validation.",
+			"themes":       []map[string]any{{"title": "Token validation", "summary": "s", "why": "w", "change_ids": []string{changeID}}},
+			"connections":  []any{},
+			"change_roles": []map[string]any{{"id": changeID, "role": "Raises the minimum token length."}},
+		},
+	})
+	if err := os.WriteFile(outFile, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	other, otherCall := open()
+	waitFor(otherCall, func(st stateDTO) bool { return !st.Parsing && st.OverviewAsk }, "second reviewer loaded")
+	otherCall("POST", "/api/pr/overview")
+	waitFor(otherCall, func(st stateDTO) bool { return st.OverviewReady }, "Overview written to cache")
+	other.Close()
+
+	web("POST", "/api/pr/refresh")
+	st = waitFor(web, func(st stateDTO) bool { return st.OverviewReady }, "Refresh to pick up the cached Overview")
+	if len(st.Areas) != 1 || st.Areas[0].Title != "Token validation" {
+		t.Fatalf("expected cached Code Area after Refresh, got %#v", st.Areas)
+	}
+	if b, _ := os.ReadFile(runs); strings.Count(string(b), "run") != 1 {
+		t.Fatalf("Refresh ran a model: claude ran %d times, want 1", strings.Count(string(b), "run"))
+	}
 }

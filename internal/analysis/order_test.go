@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -146,6 +147,55 @@ func TestRiskByAddedContent(t *testing.T) {
 	for f, w := range want {
 		if got[f] != w {
 			t.Errorf("%s: risk %q, want %q", f, got[f], w)
+		}
+	}
+}
+
+func TestRiskSymbolRulesMatchIdentifierPartsOfRealSymbols(t *testing.T) {
+	want := map[string]string{
+		"api_token": "secrets", "access_token": "secrets", "get_token": "secrets",
+		"TokenSource": "secrets", "refresh_token": "secrets",
+		"authenticate": "auth", "AuthMiddleware": "auth", "oauth_callback": "auth", "authorize": "auth",
+		"password": "secrets", "db_password": "secrets",
+		"encrypt": "crypto", "decrypt": "crypto",
+		"migrate_users": "migration", "run_sql": "sql",
+		"OAuth2Client": "auth", "Auth0Client": "auth", "Token2": "secrets",
+		"unauthorized": "auth", "handleUnauthorized": "auth", "isAuthed": "auth", "reauthenticate": "auth",
+		"bcrypt_hash": "crypto", "hashBcrypt": "crypto", "scrypt": "crypto",
+		"count_tokens": "", "max_tokens": "", "tokenize": "", "Tokenizer": "",
+		"author": "", "get_author_name": "",
+	}
+	base := map[string]string{
+		"nlp/sentence_tokenizer.py": "import re\n\n\ndef split(s):\n    return s\n",
+		"nlp/header.py":             "def get_token():\n    return 1\n\n\n\n\nx = 1\n",
+		"nlp/token_store.bin":       "\x00\x01a",
+	}
+	head := map[string]string{
+		"nlp/sentence_tokenizer.py": "import re\nfrom bisect import bisect_left\n\n\ndef split(s):\n    return s\n",
+		"nlp/header.py":             "def get_token():\n    return 1\n\n\n\n\nx = 2\n",
+		"nlp/token_store.bin":       "\x00\x02b",
+	}
+	i := 0
+	for name := range want {
+		i++
+		f := fmt.Sprintf("lib/s%d.go", i)
+		base[f] = "package lib\n\nfunc " + name + "() {}\n"
+		head[f] = "package lib\n\nfunc " + name + "() { _ = 1 }\n"
+	}
+	want["sentence_tokenizer.py:1"] = ""
+	want["header.py:4 def get_token():"] = ""
+	want["token_store.bin"] = ""
+	r := analyze(t, base, head)
+	got := map[string]string{}
+	for _, c := range r.Changes {
+		got[c.Symbol] = c.Risk
+	}
+	for sym, w := range want {
+		g, ok := got[sym]
+		if !ok {
+			t.Errorf("no Change %q in %v", sym, got)
+		} else if g != w {
+			t.Errorf("%s: risk %q, want %q", sym, g, w)
 		}
 	}
 }

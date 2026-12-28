@@ -45,7 +45,7 @@ func TestRunDoctorAllPass(t *testing.T) {
 	setupDoctorEnv(t, map[string]string{
 		"git":    "echo 'git version 2.47.1'",
 		"gh":     "exit 0",
-		"claude": "exit 0",
+		"claude": `echo '{"loggedIn":true,"authMethod":"claude.ai"}'`,
 		"ruff":   "exit 0",
 	})
 	checks := RunDoctor(Options{})
@@ -122,6 +122,26 @@ func TestRunDoctorGHLoggedOut(t *testing.T) {
 	got := checkByName(t, checks, "gh")
 	if got.Status != CheckFail || !got.Required || got.Fix != "gh auth login" {
 		t.Errorf("gh = %+v, want fail with gh auth login", got)
+	}
+}
+
+func TestRunDoctorClaudeLogin(t *testing.T) {
+	for _, tc := range []struct {
+		name, claude string
+		status       CheckStatus
+		detail, fix  string
+	}{
+		{"logged in", `[ "$*" = "auth status --json" ] && echo '{"loggedIn":true}'`, CheckOK, "claude/sonnet (logged in)", ""},
+		{"logged out", `[ "$*" = "auth status --json" ] && echo '{"loggedIn":false}'; exit 1`, CheckFail, "claude/sonnet (not logged in)", "claude auth login"},
+		{"unknown", "exit 3", CheckWarn, "claude/sonnet (found; could not check login", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupDoctorEnv(t, map[string]string{"git": "echo 'git version 2.47.1'", "gh": "exit 0", "claude": tc.claude})
+			got := checkByName(t, RunDoctor(Options{}), "llm")
+			if got.Status != tc.status || got.Required || !strings.HasPrefix(got.Detail, tc.detail) || got.Fix != tc.fix {
+				t.Errorf("llm = %+v, want %s %q fix %q", got, tc.status, tc.detail, tc.fix)
+			}
+		})
 	}
 }
 

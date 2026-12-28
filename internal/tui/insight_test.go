@@ -225,6 +225,14 @@ func TestAFailedInsightShowsWhyAndCanBeRetried(t *testing.T) {
 	}
 }
 
+func TestALoggedOutClaudeSaysHowToLogIn(t *testing.T) {
+	h := apptest.New(t, sizes)
+	s := onLarge(t, h)
+	h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1, Stdout: `{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}`})
+	s.Keys(" ", "3")
+	expect(t, s.Frame(), []string{"✗ Risks failed: claude is not logged in. Fix: claude auth login"}, []string{"no_structured_output"})
+}
+
 const textualDarkMutedFG = "38;2;144;157;187m"
 
 func TestRepoReadingInsightsNeedClaude(t *testing.T) {

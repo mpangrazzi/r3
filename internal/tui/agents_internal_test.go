@@ -18,7 +18,7 @@ import (
 func TestAgentsOffBareRepo(t *testing.T) {
 	m := &Model{repo: &repo.Repo{Owner: "o", Name: "r", Dir: t.TempDir(), Bare: true}}
 	got := m.agentsOff()
-	want := "Agent Sessions need a local clone: Claude Code requires workspace trust on the clone"
+	want := "Agent Sessions need a local clone: run r3 from inside a clone of o/r"
 	if got != want {
 		t.Fatalf("agentsOff() = %q, want %q", got, want)
 	}

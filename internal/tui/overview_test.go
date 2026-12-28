@@ -208,6 +208,12 @@ func TestDeterministicViewStaysWhenTheOverviewCannotRun(t *testing.T) {
 		{"a failed run", func(h *apptest.Harness) {
 			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1, Stdout: `{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["too many turns"]}`})
 		}, []string{"g", "g"}, "Goal and Code Areas failed: claude: error_max_turns: too many turns"},
+		{"claude logged out", func(h *apptest.Harness) {
+			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1, Stdout: `{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}`})
+		}, []string{"g", "g"}, "Goal and Code Areas failed: claude is not logged in. Fix: claude auth login"},
+		{"claude has no credential, worded otherwise", func(h *apptest.Harness) {
+			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1, Stdout: `{"type":"result","subtype":"success","is_error":true,"api_error":"no_credential","result":"Nicht angemeldet"}`})
+		}, []string{"g", "g"}, "Goal and Code Areas failed: claude is not logged in. Fix: claude auth login"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := apptest.New(t, sizes)

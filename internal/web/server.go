@@ -488,7 +488,7 @@ func (s *Server) startOverviewAsync(gen uint64, rev *analysis.Review, pr github.
 		}
 		s.mu.Unlock()
 		if run {
-			return false, errors.New("AI Map is disabled (--no-llm)")
+			return false, errors.New("Overview is disabled (--no-llm)")
 		}
 		return false, nil
 	}
@@ -556,7 +556,7 @@ func (s *Server) startOverviewAsync(gen uint64, rev *analysis.Review, pr github.
 			s.overviewAsk = true
 			s.overviewReady = false
 		case err != nil:
-			s.overviewStatus = "AI Map failed: " + err.Error()
+			s.overviewStatus = "Overview failed: " + err.Error()
 			s.overviewAsk = false
 			s.overviewReady = false
 		default:
@@ -1462,6 +1462,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	headMoved, nextGen, stale := s.applyRefreshLocked(gen, rp, nextPR, nextWT)
+	rev, parsing := s.review, s.parsing
 	s.mu.Unlock()
 	if stale {
 		writeJSON(w, http.StatusOK, s.snapshotState())
@@ -1469,6 +1470,10 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 	if !headMoved {
 		s.goBG(func() { s.fetchThreadsAsync(gen, rp.Owner, rp.Name, nextPR.Number) })
+		if !parsing {
+			// The TUI may have written the Overview since load; this only reads the cache.
+			s.startOverviewAsync(gen, rev, nextPR, nextWT, rp.Owner, rp.Name, false)
+		}
 		writeJSON(w, http.StatusOK, s.snapshotState())
 		return
 	}
@@ -1480,7 +1485,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	if s.opts.NoLLM {
-		writeErr(w, http.StatusBadRequest, "AI Map is disabled (--no-llm)")
+		writeErr(w, http.StatusBadRequest, "Overview is disabled (--no-llm)")
 		return
 	}
 	s.mu.RLock()

@@ -199,26 +199,29 @@ func CompareRank(a, b Rank) int {
 	return 0
 }
 
-// riskRules is the table: a path segment glob, a symbol substring (any case)
-// or a substring of an added line → label. The first match wins. Content
-// is matched with substrings, not regexps, to keep a 50k-line PR's first
-// paint in budget.
-var riskRules = []struct {
-	label, glob, symbol string
-	content             []string
-}{
-	{label: "auth", glob: "auth*", symbol: "auth"},
+// riskRule labels a Change by a path segment glob, a symbol identifier part
+// or a substring of an added line. A symbol pattern matches a whole part of
+// the name split at non-alphanumerics and camelCase ("get_token",
+// "TokenSource"), or with a trailing "*" any part it prefixes, so "token"
+// spares count_tokens and "auth" spares author.
+type riskRule struct {
+	label, glob string
+	symbol      []string
+	content     []string
+}
+
+// riskRules is the table. The first match wins. Content is matched with
+// substrings, not regexps, to keep a 50k-line PR's first paint in budget.
+var riskRules = []riskRule{
+	{label: "auth", glob: "auth*", symbol: []string{"auth", "authn", "authz", "authed", "oauth*", "authent*", "authoriz*", "unauthoriz*", "reauth*"}},
 	{label: "auth", glob: "oauth*"},
-	{label: "permissions", glob: "*permission*", symbol: "permission"},
-	{label: "crypto", glob: "*crypto*", symbol: "crypt"},
-	{label: "secrets", glob: "*secret*", symbol: "secret"},
-	{label: "secrets", symbol: "password"},
-	{label: "secrets", symbol: "token"},
-	{label: "migration", glob: "migration*", symbol: "migrat"},
-	{label: "sql", glob: "*.sql", symbol: "sql"},
-	{label: "concurrency", symbol: "mutex"},
-	{label: "concurrency", symbol: "atomic"},
-	{label: "concurrency", symbol: "semaphore"},
+	{label: "permissions", glob: "*permission*", symbol: []string{"permission*"}},
+	{label: "crypto", glob: "*crypto*", symbol: []string{"crypt*", "encrypt*", "decrypt*", "bcrypt*", "scrypt*"}},
+	{label: "secrets", glob: "*secret*", symbol: []string{"secret*"}},
+	{label: "secrets", symbol: []string{"password*", "token"}},
+	{label: "migration", glob: "migration*", symbol: []string{"migrat*"}},
+	{label: "sql", glob: "*.sql", symbol: []string{"sql*"}},
+	{label: "concurrency", symbol: []string{"mutex*", "atomic*", "semaphore*"}},
 	{label: "concurrency", content: []string{".Lock()", ".RLock()", "sync.", "go func", "make(chan", " chan ", "<-chan", "chan<-", "threading."}},
 	{label: "sql", content: quoted("SELECT ", "INSERT INTO", "UPDATE ", "DELETE FROM")},
 	{label: "exec", content: []string{"exec.Command", "os/exec", "subprocess.", "child_process"}},
@@ -242,10 +245,7 @@ type contentNeedle struct {
 
 var (
 	firstContentRule int
-	contentRules     []struct {
-		label, glob, symbol string
-		content             []string
-	}
+	contentRules     []riskRule
 	contentNeedles   []contentNeedle
 	contentFirstByte [256]uint64
 	contentRuleMask  []uint64
@@ -295,11 +295,79 @@ func firstGlobMatch(file string) int {
 	return len(riskRules)
 }
 
+const (
+	notIdent = iota
+	upperChar
+	lowerChar
+	digitChar
+)
+
+func identKind(c byte) int {
+	switch {
+	case 'A' <= c && c <= 'Z':
+		return upperChar
+	case 'a' <= c && c <= 'z':
+		return lowerChar
+	case '0' <= c && c <= '9':
+		return digitChar
+	}
+	return notIdent
+}
+
+// identParts splits an identifier into lower-case parts at non-alphanumerics,
+// letter-digit boundaries and camelCase boundaries, keeping acronyms whole:
+// "parseJSONToken" is parse, json, token, and "OAuth2Client" is o, auth, 2,
+// client.
+func identParts(s string) []string {
+	var parts []string
+	start := -1
+	for i := 0; i < len(s); i++ {
+		k := identKind(s[i])
+		if k == notIdent {
+			if start >= 0 {
+				parts = append(parts, strings.ToLower(s[start:i]))
+				start = -1
+			}
+			continue
+		}
+		if start >= 0 {
+			p := identKind(s[i-1])
+			camel := k == upperChar && (p == lowerChar || p == upperChar && i+1 < len(s) && identKind(s[i+1]) == lowerChar)
+			if camel || (p == digitChar) != (k == digitChar) {
+				parts = append(parts, strings.ToLower(s[start:i]))
+				start = i
+			}
+		}
+		if start < 0 {
+			start = i
+		}
+	}
+	if start >= 0 {
+		parts = append(parts, strings.ToLower(s[start:]))
+	}
+	return parts
+}
+
+func anyPartMatches(parts, patterns []string) bool {
+	for _, p := range patterns {
+		prefix, isPrefix := strings.CutSuffix(p, "*")
+		for _, part := range parts {
+			if part == p || isPrefix && strings.HasPrefix(part, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func riskOf(c *Change, globHit int) string {
-	sym := strings.ToLower(c.Symbol)
+	var parts []string
+	if !c.Unnamed {
+		parts = identParts(c.Symbol)
+	}
 	for i := range firstContentRule {
 		r := riskRules[i]
-		if r.symbol != "" && strings.Contains(sym, r.symbol) {
+		if anyPartMatches(parts, r.symbol) {
 			return r.label
 		}
 		if i == globHit {

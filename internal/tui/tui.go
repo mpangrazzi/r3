@@ -931,7 +931,9 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 			}
 			secondary = append(secondary, keycap("M M", "Merge"))
 		}
-		secondary = append(secondary, keycap("A", "Agent Sessions"))
+		if !m.IsCommit() && m.agentsOff() == "" {
+			secondary = append(secondary, keycap("A", "Agent Sessions"))
+		}
 		tail = []string{keycap("?", "Help"), keycap("q", "Quit")}
 	case m.nav.focus == inCode:
 		primary = []string{hotcap("c", "Comment")}
@@ -943,7 +945,9 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 		if !m.IsCommit() && !m.pr.ViewerDidAuthor {
 			secondary = append(secondary, hotcap("Y Y", "Approve"))
 		}
-		secondary = append(secondary, keycap("A", "Agent Sessions"))
+		if !m.IsCommit() && m.agentsOff() == "" {
+			secondary = append(secondary, keycap("A", "Agent Sessions"))
+		}
 		tail = []string{keycap("?", "Help"), keycap("q", "Quit")}
 	}
 	var prefix string

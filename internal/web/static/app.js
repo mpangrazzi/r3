@@ -565,7 +565,7 @@
       }
       if (overviewLanded && prevOverviewRunning) {
         const nonNoise = (st.areas || []).filter((a) => !a.noise).length;
-        showToast(`AI Map ready · ${nonNoise} Code Area${nonNoise === 1 ? '' : 's'}`, 'ok');
+        showToast(`Overview ready · ${nonNoise} Code Area${nonNoise === 1 ? '' : 's'}`, 'ok');
       }
     }
 
@@ -1128,7 +1128,7 @@
       } else if (failed) {
         els.btnOverview.className = 'btn btn-danger btn-sm';
         els.btnOverview.title = 'Retry mapping Code Areas with AI (g g)';
-        els.btnOverview.append('Retry AI Map ', el('kbd', { class: 'btn-kbd', text: 'g g' }));
+        els.btnOverview.append('Retry Map with AI ', el('kbd', { class: 'btn-kbd', text: 'g g' }));
       } else {
         els.btnOverview.className = 'btn btn-accent-soft btn-sm';
         els.btnOverview.title = 'Group Changes by intent and add Goal, Area summaries, Watch for notes, and Change roles (g g)';
@@ -1661,7 +1661,7 @@
           el('div', { class: 'overview-callout-copy' },
             el('span', {
               class: 'overview-callout-title',
-              text: running ? 'Mapping...' : failed ? 'AI Map failed' : 'Group Code Areas by intent',
+              text: running ? 'Mapping...' : failed ? 'Overview failed' : 'Group Code Areas by intent',
             }),
             el('span', {
               class: 'overview-callout-sub',
@@ -1684,7 +1684,7 @@
         }, running
           ? [el('span', { class: 'spinner' }), ' Mapping...']
           : failed
-            ? ['Retry AI Map ', el('kbd', { class: 'btn-kbd', text: 'g g' })]
+            ? ['Retry Map with AI ', el('kbd', { class: 'btn-kbd', text: 'g g' })]
             : [sparkleIcon(), ' Map with AI ', el('kbd', { class: 'btn-kbd', text: 'g g' })])
       ));
     }
@@ -3494,7 +3494,15 @@
       }
     }
     if (all.length === 0) return false;
-    const curIdx = all.findIndex((x) => x.id === ui.activeChangeId);
+    let curIdx = all.findIndex((x) => x.id === ui.activeChangeId);
+    if (ui.treeCursor && ui.treeCursor.kind === 'area') {
+      // On a Code Area header the cursor sits before its first Change, as in the TUI.
+      curIdx = all.findIndex((x) => x.areaIdx === ui.treeCursor.areaIdx);
+      if (curIdx >= 0 && delta > 0) curIdx--;
+    } else if (ui.prTab === 'map' && curIdx >= 0) {
+      // On the Map no Change is open yet, so the selected one counts, as in the TUI.
+      curIdx -= delta;
+    }
     for (let step = 1; step <= all.length; step++) {
       const idx = curIdx < 0
         ? (delta > 0 ? step - 1 : all.length - step)

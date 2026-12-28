@@ -570,3 +570,60 @@ func TestRepoPresetsShowFromBaseAndIgnorePRHead(t *testing.T) {
 		t.Errorf("started session used wrong preset prompt:\n%s", p)
 	}
 }
+
+func TestAgentSessionsAreNotOfferedWhereTheyCannotRun(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, h *apptest.Harness) (dir, arg string)
+		note  string
+	}{
+		{"PR opened outside a clone", func(t *testing.T, h *apptest.Harness) (string, string) {
+			gitconfig := filepath.Join(t.TempDir(), "gitconfig")
+			if err := os.WriteFile(gitconfig, []byte("[url \"file://"+filepath.Dir(h.Clone)+"/\"]\n\tinsteadOf = https://github.com/\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+			return t.TempDir(), "https://github.com/acme/widgets/pull/7"
+		}, "Agent Sessions need a local clone: run r3 from inside a clone of acme/widgets"},
+		{"--no-llm", func(t *testing.T, h *apptest.Harness) (string, string) {
+			h.Options.NoLLM = true
+			return h.Clone, "7"
+		}, "Agent Sessions are off with --no-llm"},
+		{"without claude", func(t *testing.T, h *apptest.Harness) (string, string) {
+			h.Remove("claude")
+			return h.Clone, "7"
+		}, "Agent Sessions need the claude CLI"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := apptest.New(t, widgets)
+			dir, arg := tc.setup(t, h)
+			s, err := h.StartIn(dir, arg, 160, 30)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Settle()
+			if bar := lastLine(s.Frame()); strings.Contains(bar, "Agent Sessions") {
+				t.Errorf("Map key bar offers Agent Sessions: %q", bar)
+			}
+			s.Keys("tab")
+			if bar := lastLine(s.Frame()); strings.Contains(bar, "Agent Sessions") {
+				t.Errorf("Change key bar offers Agent Sessions: %q", bar)
+			}
+			s.Keys("A")
+			if bar := lastLine(s.Frame()); !strings.Contains(bar, tc.note) {
+				t.Errorf("A should explain %q, got %q", tc.note, bar)
+			}
+		})
+	}
+}
+
+func TestInboxDoesNotOfferAgentSessionsWhenTheyCannotRun(t *testing.T) {
+	h := apptest.New(t, widgets)
+	inboxReplies(h, []string{prJSON(7, "Add widget sizes", "octocat")}, nil, nil)
+	h.Options.NoLLM = true
+	s := h.StartInbox(160, 24)
+	s.Settle()
+	if bar := lastLine(s.Frame()); strings.Contains(bar, "ctrl+a") {
+		t.Errorf("Inbox key bar offers Agent Sessions: %q", bar)
+	}
+}

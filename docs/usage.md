@@ -54,12 +54,13 @@ r3 https://github.com/owner/repo/pull/123 # open any PR without a local clone
 r3 owner/repo#123                         # shorthand for the same PR
 r3 a1b2c3d                                # review a local commit or a commit range, read-only
 r3 serve [number|url|owner/repo#N|commit] # open the local web UI in your browser
-r3 doctor                                 # check git, gh, storage, LLM, and optional insight tools
+r3 doctor                                 # check git, gh, storage, LLM (and that claude is logged in), and optional insight tools
+r3 --version                              # print r3's version
 ```
 
 If you pass a PR URL or `owner/repo#N` outside a matching clone, r3 fetches the PR into a cached bare clone under the Cache root. Inside a matching clone, r3 reuses your clone.
 
-In the inbox, `tab` switches to local commits and `ctrl+a` opens every PR's Agent Sessions. Bot PRs carry a `[bot]` tag. The `+N -M` size goes from dim through amber to bold red as the PR grows, so big PRs stand out.
+In the inbox, `tab` switches to local commits and `ctrl+a` opens every PR's Agent Sessions (shown only when they can run). Bot PRs carry a `[bot]` tag. The `+N -M` size goes from dim through amber to bold red as the PR grows, so big PRs stand out.
 
 ![The deepset-ai/haystack inbox filtered by “bar” with PR #14160 selected](images/inbox.png)
 
@@ -108,7 +109,9 @@ Each Finding takes one Decision: comment, fix or skip. r3 keeps what you did wit
 - The PR header shows this PR's sessions (`agent running 2/6 (A)`) and other PRs whose session needs you (`#12 needs you`). The inbox shows each PR's state and, next to `ctrl+a`, how many sessions need you or are running.
 - While a session runs, r3 checks on it every few seconds and tells you when one is done or needs you.
 
-Agent Sessions need the `claude` CLI and use your own Claude Code permission settings.
+Agent Sessions need the `claude` CLI and a local clone, and use your own Claude Code permission settings. A PR opened through the cached bare clone, with `--no-llm`, or without `claude` does not offer `A`; pressing it says what to do instead, for example to run r3 from inside a clone of the PR's repository.
+
+If `claude` is not logged in, the Overview, Insights and Edits fail with `claude is not logged in. Fix: claude auth login`, and `r3 doctor` shows the same fix.
 
 ## Keys
 

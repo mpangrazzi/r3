@@ -2,12 +2,15 @@ package app
 
 import (
 	"cmp"
+	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mpangrazzi/r3/internal/agent"
 	"github.com/mpangrazzi/r3/internal/store"
@@ -226,6 +229,9 @@ func checkLLM(o Options) DoctorCheck {
 		if _, err := exec.LookPath(prov); err == nil {
 			c.Status = CheckOK
 			c.Detail = label + " (found" + also + ")"
+			if prov == "claude" {
+				checkClaudeLogin(&c, label, also)
+			}
 			return c
 		}
 		c.Status = CheckWarn
@@ -274,6 +280,34 @@ func checkLLM(o Options) DoctorCheck {
 		c.Detail = label + " (" + strings.Join(configured, " and ") + " set)"
 	}
 	return c
+}
+
+// checkClaudeLogin asks claude for its login without a model call.
+func checkClaudeLogin(c *DoctorCheck, label, also string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "claude", "auth", "status", "--json")
+	// A shell shim's child can hold stdout open after the kill.
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	var st struct {
+		LoggedIn *bool `json:"loggedIn"`
+	}
+	switch {
+	case json.Unmarshal(out, &st) != nil || st.LoggedIn == nil:
+		why := "no loggedIn in its output"
+		if err != nil {
+			why = err.Error()
+		}
+		c.Status = CheckWarn
+		c.Detail = label + " (found; could not check login with claude auth status: " + why + also + ")"
+	case !*st.LoggedIn:
+		c.Status = CheckFail
+		c.Detail = label + " (not logged in" + also + ")"
+		c.Fix = "claude auth login"
+	default:
+		c.Detail = label + " (logged in" + also + ")"
+	}
 }
 
 func checkInsights() DoctorCheck {
