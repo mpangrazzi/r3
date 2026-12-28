@@ -18,7 +18,9 @@ import (
 // never runs in the worktree: its working directory is an empty temporary
 // directory and the worktree is named in the prompt (ADR 0009). Analysis runs
 // in the read-only sandbox; an Edit gets workspace-write on the worktree alone,
-// with no network.
+// with no network. The user's own codex config and command rules stay out: the
+// rules run commands outside the sandbox, and MCP servers, apps and web search
+// reach the network under the user's logins.
 func runCodex(ctx context.Context, model string, j Job, out any) error {
 	if _, err := exec.LookPath("codex"); err != nil {
 		return &Error{Subtype: "not_installed", Detail: "codex is not installed"}
@@ -42,6 +44,8 @@ func runCodex(ctx context.Context, model string, j Job, out any) error {
 	}
 	prompt := fmt.Sprintf("Where this prompt says your working directory, it means the PR checkout at %s. %s\n\n%s", j.Dir, note, j.Prompt)
 	args := []string{"exec", "--skip-git-repo-check", "--ephemeral", "-c", "project_doc_max_bytes=0",
+		"--ignore-user-config", "--ignore-rules", "--disable", "apps", "--disable", "plugins", "--disable", "browser_use",
+		"--disable", "computer_use", "--disable", "image_generation", "-c", `web_search="disabled"`,
 		"--sandbox", sandbox, "--output-schema", schema, "-o", last}
 	if j.Kind == Edit {
 		args = append(args, "--add-dir", j.Dir)

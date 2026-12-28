@@ -150,16 +150,24 @@ func InsightJob(d InsightDef, s Scope, c Context, q string) Job {
 		b.WriteString("You see only the diff below, not the repository: say so rather than guess about code you cannot see.\n")
 	}
 	kind := Insight
+	var dirs []string
 	if d.Backend == Ask {
 		kind = Question
 		d.Task += "\n\nQuestion: " + q
 		// "/name args" runs one of the Reviewer's skills on the selection.
 		if name, args, _ := strings.Cut(strings.TrimSpace(q), " "); strings.HasPrefix(name, "/") && len(name) > 1 {
-			d.Task = fmt.Sprintf("Invoke the Skill tool with skill %q and apply it to the selection below, with these arguments from the reviewer: %s\nReport what it finds as Findings.", name[1:], cmp.Or(strings.TrimSpace(args), "(none)"))
+			how := fmt.Sprintf("Invoke the Skill tool with skill %q", name[1:])
+			if pasted, _ := PasteSkills(name); pasted != "" {
+				how = "Follow the " + name + " skill given above"
+			}
+			d.Task = fmt.Sprintf("%s and apply it to the selection below, with these arguments from the reviewer: %s\nReport what it finds as Findings.", how, cmp.Or(strings.TrimSpace(args), "(none)"))
 		}
+		var pasted string
+		pasted, dirs = PasteSkills(q)
+		b.WriteString(pasted)
 	}
 	writeSelection(&b, s, c, d.Task)
-	return Job{Kind: kind, Prompt: b.String(), Schema: insightSchema, Dir: c.Dir, Model: c.Model, Effort: c.Effort}
+	return Job{Kind: kind, Prompt: b.String(), Schema: insightSchema, Dir: c.Dir, AddDirs: dirs, Model: c.Model, Effort: c.Effort}
 }
 
 // writeSelection writes the PR's title and description, the task and the

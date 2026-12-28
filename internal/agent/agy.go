@@ -9,10 +9,10 @@ import (
 	"os/exec"
 )
 
-// agyNoTools denies agy every shell command. Headless agy also denies
+// agyNoTools denies agy every shell command and every file. Headless agy also denies
 // write_file, since it cannot prompt. The user's own allow list (which may hold
 // gh or git push) would otherwise apply to a prompt that carries the PR's diff.
-const agyNoTools = `{"permissions":{"allow":[],"deny":["command(*)"]}}`
+const agyNoTools = `{"permissions":{"allow":[],"deny":["command(*)","read_file(*)"]}}`
 
 // runAgy runs j through the Antigravity CLI. agy loads a workspace's
 // .agents/mcp_config.json and AGENTS.md even when the workspace is untrusted,

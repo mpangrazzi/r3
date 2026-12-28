@@ -36,14 +36,20 @@ type Session struct {
 	StartedAt int64  `json:"startedAt"`
 }
 
+// sessionDeny are the commands no Agent Session may run, whatever the
+// Reviewer's own rules allow: they reach GitHub under the Reviewer's login.
+// It stops the direct command only, not one wrapped in a script or sh -c.
+var sessionDeny = []string{"Bash(gh *)", "Bash(git push *)"}
+
 // StartSession starts prompt as a background session named name in dir and
 // returns its short id. It runs isolated from the PR's own config like every
-// claude job (ADR 0003). r3 pre-approves no tool: the Reviewer's own
-// permission mode and rules decide what it may run, and it waits in
-// `claude agents` when it needs the Reviewer. Background sessions take no
+// claude job (ADR 0003). r3 pre-approves no tool and denies
+// only sessionDeny: the Reviewer's own permission mode and rules decide what
+// else it may run, and it waits in `claude agents` when it needs the Reviewer. Background sessions take no
 // --max-turns or --max-budget-usd (those are -p only).
 func StartSession(dir, name, prompt string) (string, error) {
-	return background(dir, "--bg", "-n", name, "--setting-sources", "user", "--strict-mcp-config", "--", prompt)
+	args := append([]string{"--bg", "-n", name, "--setting-sources", "user", "--strict-mcp-config", "--disallowedTools"}, sessionDeny...)
+	return background(dir, append(args, "--", prompt)...)
 }
 
 // ResumeSession sends prompt to session s, which continues in the
@@ -130,21 +136,21 @@ func RemoveSession(s Session) error {
 // purge`: for a worktree, purge also drops the main clone's entry in
 // ~/.claude.json, trust included, and later sessions would not start.
 func deleteData(s Session) error {
-	home, err := os.UserHomeDir()
+	claude, err := claudeDir()
 	if err != nil {
 		return err
 	}
 	var errs []error
 	if s.Cwd != "" {
-		errs = append(errs, os.RemoveAll(filepath.Join(home, ".claude", "projects", projectSlug(s.Cwd))))
+		errs = append(errs, os.RemoveAll(filepath.Join(claude, "projects", projectSlug(s.Cwd))))
 	}
 	if s.SessionID != "" {
 		// Claude Code shortens a long path's folder name: find the transcript by its id.
-		left, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", s.SessionID+".jsonl"))
+		left, _ := filepath.Glob(filepath.Join(claude, "projects", "*", s.SessionID+".jsonl"))
 		for _, p := range left {
 			errs = append(errs, os.Remove(p))
 		}
-		errs = append(errs, os.RemoveAll(filepath.Join(home, ".claude", "tasks", s.SessionID)))
+		errs = append(errs, os.RemoveAll(filepath.Join(claude, "tasks", s.SessionID)))
 	}
 	return errors.Join(errs...)
 }
@@ -207,27 +213,51 @@ var (
 func ExpandSkills(text string) string {
 	var b strings.Builder
 	b.WriteString(text)
-	for _, sk := range userOnlySkills(text) {
-		fmt.Fprintf(&b, "\n\n# The /%s skill\n\n%s\n", sk.ref, sk.body)
+	for _, sk := range skillsIn(text, true) {
+		b.WriteString(sk.text())
 	}
 	return b.String()
+}
+
+// PasteSkills is the instructions of every skill text names that is on disk,
+// for a run that cannot load them itself, and their folders, which may hold
+// files the skill refers to. --restricted hides the user's own skills from
+// claude's Skill tool, which keeps the built-in ones and those of plugins.
+func PasteSkills(text string) (pasted string, dirs []string) {
+	var b strings.Builder
+	for _, sk := range skillsIn(text, false) {
+		b.WriteString(sk.text())
+		if sk.dir != "" {
+			dirs = append(dirs, sk.dir)
+		}
+	}
+	return b.String(), dirs
 }
 
 // InlinedSkills lists the skills ExpandSkills pastes into text, as /refs.
 func InlinedSkills(text string) []string {
 	var out []string
-	for _, sk := range userOnlySkills(text) {
+	for _, sk := range skillsIn(text, true) {
 		out = append(out, "/"+sk.ref)
 	}
 	return out
 }
 
-type skill struct{ ref, body string }
+// skill is a skill on disk: the name text gave it, its instructions and its
+// folder, symlinks resolved, or "" for a command.
+type skill struct{ ref, body, dir string }
 
-// userOnlySkills are the skills text names, once each, that only the user
-// may invoke.
-func userOnlySkills(text string) []skill {
-	home, err := os.UserHomeDir()
+func (sk skill) text() string {
+	if sk.dir != "" {
+		return fmt.Sprintf("\n\n# The /%s skill\n\nIts other files, if it names any, are in %s\n\n%s\n", sk.ref, sk.dir, sk.body)
+	}
+	return fmt.Sprintf("\n\n# The /%s skill\n\n%s\n", sk.ref, sk.body)
+}
+
+// skillsIn are the skills on disk that text names, once each: all of them, or
+// only those just the user may invoke.
+func skillsIn(text string, userOnly bool) []skill {
+	claude, err := claudeDir()
 	if err != nil {
 		return nil
 	}
@@ -237,7 +267,7 @@ func userOnlySkills(text string) []skill {
 		var paths []string
 		if plugin, name, ok := strings.Cut(ref, ":"); ok {
 			if plugins == nil {
-				plugins = installedPlugins(home)
+				plugins = installedPlugins(claude)
 			}
 			for _, dir := range plugins[plugin] {
 				paths = append(paths, filepath.Join(dir, "skills", name, "SKILL.md"))
@@ -245,13 +275,22 @@ func userOnlySkills(text string) []skill {
 				paths = append(paths, more...)
 			}
 		} else {
-			paths = []string{filepath.Join(home, ".claude", "skills", ref, "SKILL.md")}
+			paths = []string{filepath.Join(claude, "skills", ref, "SKILL.md"), filepath.Join(claude, "commands", ref+".md")}
 		}
 		for _, path := range paths {
-			if body, ok := userOnlySkill(path); ok {
-				out = append(out, skill{ref, body})
-				break
+			body, only, ok := readSkill(path)
+			if !ok || userOnly && !only {
+				continue
 			}
+			dir := "" // a command is one file
+			if filepath.Base(path) == "SKILL.md" {
+				dir = filepath.Dir(path)
+				if d, err := filepath.EvalSymlinks(dir); err == nil {
+					dir = d
+				}
+			}
+			out = append(out, skill{ref, body, dir})
+			break
 		}
 	}
 	return out
@@ -323,14 +362,14 @@ func MissingSkills(text string, have map[string]bool) []string {
 
 // installedPlugins maps each plugin Claude Code has installed to the
 // directories of its installed versions, from installed_plugins.json.
-func installedPlugins(home string) map[string][]string {
+func installedPlugins(claude string) map[string][]string {
 	var f struct {
 		Plugins map[string][]struct {
 			InstallPath string `json:"installPath"`
 		} `json:"plugins"`
 	}
 	out := map[string][]string{}
-	raw, err := os.ReadFile(filepath.Join(home, ".claude", "plugins", "installed_plugins.json"))
+	raw, err := os.ReadFile(filepath.Join(claude, "plugins", "installed_plugins.json"))
 	if err != nil || json.Unmarshal(raw, &f) != nil {
 		return out
 	}
@@ -343,22 +382,19 @@ func installedPlugins(home string) map[string][]string {
 	return out
 }
 
-// userOnlySkill is the body of the SKILL.md at path when its front matter
-// sets disable-model-invocation: true.
-func userOnlySkill(path string) (string, bool) {
+// readSkill is the body of the SKILL.md at path, without its front matter, and
+// whether only the user may invoke it (disable-model-invocation: true).
+func readSkill(path string) (body string, userOnly, ok bool) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return "", false
+		return "", false, false
 	}
-	rest, ok := bytes.CutPrefix(raw, []byte("---\n"))
-	if !ok {
-		return "", false
+	if rest, found := bytes.CutPrefix(raw, []byte("---\n")); found {
+		if front, after, found := bytes.Cut(rest, []byte("\n---\n")); found {
+			raw, userOnly = after, userOnlyRe.Match(front)
+		}
 	}
-	front, body, ok := bytes.Cut(rest, []byte("\n---\n"))
-	if !ok || !userOnlyRe.Match(front) {
-		return "", false
-	}
-	return strings.TrimSpace(string(body)), true
+	return strings.TrimSpace(string(raw)), userOnly, true
 }
 
 // DefaultPresets are the Presets r3 ships; a file of the same name in the
@@ -403,7 +439,8 @@ func FixPrompt(instructions string, nums []int, fs []Finding) string {
 	for i, f := range fs {
 		fmt.Fprintf(&b, "%d. %s:%d: %s\n", nums[i], f.File, f.Line, f.Text)
 	}
-	return ExpandSkills(b.String())
+	b.WriteString(strings.TrimPrefix(ExpandSkills(instructions), instructions)) // never by a Finding's text
+	return b.String()
 }
 
 const findingsInstructions = `List the findings of this review, each written as a review comment to the PR author. Write as the reviewer, not as an assistant, and do not mention this session.
@@ -432,8 +469,9 @@ type FindingsResult struct {
 // comment in style. head is the PR worktree, which holds the PR head as
 // pushed; lines lists the diff's lines (one "file: ranges" per line).
 func FindingsJob(s Session, head, lines, style string) Job {
-	return Job{Kind: SessionFindings, Resume: s.SessionID, Dir: s.Cwd, AddDir: head, Schema: findingsSchema,
-		Prompt: ExpandSkills(fmt.Sprintf(findingsInstructions, head, lines, style))}
+	pasted, dirs := PasteSkills(style)
+	return Job{Kind: SessionFindings, Resume: s.SessionID, Dir: s.Cwd, AddDirs: append(dirs, head), Schema: findingsSchema,
+		Prompt: fmt.Sprintf(findingsInstructions, head, lines, style) + pasted}
 }
 
 // Progress is how far a session has got, read from its transcript: the task
@@ -489,11 +527,11 @@ func cloneTasks(src []*progressTask) []*progressTask {
 // That file is Claude Code's own, not a published format: what r3 cannot
 // read there just shows no progress.
 func (s Session) Progress() Progress {
-	home, err := os.UserHomeDir()
+	claude, err := claudeDir()
 	if err != nil || s.SessionID == "" {
 		return Progress{}
 	}
-	paths, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", s.SessionID+".jsonl"))
+	paths, _ := filepath.Glob(filepath.Join(claude, "projects", "*", s.SessionID+".jsonl"))
 	if len(paths) == 0 {
 		return Progress{}
 	}

@@ -152,6 +152,7 @@ func New(t testing.TB, pr PR) *Harness {
 			"[ \"$1\" = fetch ] && "+sleepBin+" \"${R3_FETCH_DELAY:-0}\"\nexec "+realGit+" \"$@\"\n"), 0o755))
 
 	t.Setenv("HOME", h.Home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("XDG_CACHE_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")

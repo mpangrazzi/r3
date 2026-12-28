@@ -19,6 +19,8 @@ The full test suite takes a few minutes. `TestLargePRBudgets` checks first paint
 R3_LIVE_AGENTS=1 R3_LIVE_CODEX_MODEL=gpt-6-luna go test ./internal/agent -run Live -v
 ```
 
+The same command runs `TestLiveClaudeStaysInTheWorktree`, which checks that no `claude -p` job can use a shell or touch files outside its worktree, even when your settings allow everything.
+
 The tests use two seams plus the local web UI suite:
 
 - **App seam** in `internal/apptest`: the real TUI against a real temporary git repository, with fake `gh` and `claude` programs first on `PATH`. Tests send keys and check the rendered screen and the recorded calls.

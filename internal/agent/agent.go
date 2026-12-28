@@ -1,16 +1,21 @@
 // Package agent runs structured LLM jobs via the claude, codex or agy CLI, or HTTP API providers.
-// Claude CLI jobs run isolated from the PR's own Claude config (ADR 0003): user
-// settings only, no project MCP servers, a fixed tool allowlist, and the worktree
-// as working dir.
+// Claude CLI jobs run isolated from the PR's own Claude config (ADR 0003): no
+// project settings or MCP servers, a fixed set of tools that reach only the
+// worktree, and the worktree as working dir.
 package agent
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -29,9 +34,10 @@ const (
 	SessionFindings             // the Findings of an Agent Session, from a fork of it
 )
 
-// kinds is the only place tools, turn caps and cost caps are set. acceptEdits
-// lets touch, mv and cp run without Bash, hence the explicit Bash ban for
-// Edits. The caps bound a run that wanders: reading answers need a few
+// kinds is the only place tools, turn caps and cost caps are set. A run has no
+// tool but these (--tools), whatever the user's own settings allow, and
+// --restricted keeps the file tools inside the worktree. acceptEdits lets touch,
+// mv and cp run, hence the second ban on Bash for Edits. The caps bound a run that wanders: reading answers need a few
 // lookups, an Edit reads, writes and rereads. A run over its cap fails as
 // error_max_turns or error_max_budget_usd.
 var kinds = [...]struct {
@@ -62,8 +68,8 @@ type Job struct {
 	// Resume is a claude session ID to fork and continue (--resume
 	// --fork-session): the job sees that session's conversation. Model and
 	// Effort are then the session's own, and the job always runs on claude.
-	Resume string
-	AddDir string // another directory the agent may read (--add-dir)
+	Resume  string
+	AddDirs []string // other directories the agent may read (--add-dir)
 }
 
 // ErrNoClaude means the claude CLI is not on PATH.
@@ -73,6 +79,7 @@ var ErrNoClaude = errors.New("claude is not installed")
 // account to run on.
 var (
 	ErrNotLoggedIn      = errors.New("claude is not logged in. Fix: claude auth login")
+	errOldClaude        = errors.New("this claude is too old for r3. Fix: claude update")
 	errCodexNotLoggedIn = errors.New("codex is not logged in. Fix: codex login")
 	errAgyNotLoggedIn   = errors.New("agy is not logged in. Fix: agy login")
 )
@@ -141,15 +148,23 @@ func Run(ctx context.Context, j Job, out any) error {
 	}
 	k := kinds[j.Kind]
 	args := append([]string{"-p", j.Prompt, "--output-format", "json",
-		"--setting-sources", "user", "--strict-mcp-config", "--allowedTools", k.tools, "--max-turns", strconv.Itoa(k.maxTurns), "--max-budget-usd", k.maxBudget},
+		"--restricted", "--setting-sources", "user", "--strict-mcp-config", "--tools", k.tools, "--allowedTools", k.tools, "--max-turns", strconv.Itoa(k.maxTurns), "--max-budget-usd", k.maxBudget},
 		k.flags...)
 	if j.Resume != "" {
 		args = append(args, "--resume", j.Resume, "--fork-session")
 	} else {
 		args = append(args, "--model", model)
 	}
-	if j.AddDir != "" {
-		args = append(args, "--add-dir", j.AddDir)
+	for _, d := range j.AddDirs {
+		args = append(args, "--add-dir", d)
+	}
+	settings, err := keptSettings(strings.Contains(k.tools, "Skill"))
+	if err != nil {
+		return err
+	}
+	if settings != "" {
+		defer os.Remove(settings)
+		args = append(args, "--settings", settings)
 	}
 	if j.Effort != "" && j.Resume == "" {
 		args = append(args, "--effort", j.Effort)
@@ -200,12 +215,89 @@ func Run(ctx context.Context, j Job, out any) error {
 	return nil
 }
 
+// loginSettings and pluginSettings are the keys of the user's settings.json
+// that a run still needs under --restricted, which ignores the file: how claude
+// logs in and reaches its API, and where its plugins' skills come from (those
+// plugins' hooks come along). Permissions and the file's own hooks stay behind.
+var (
+	loginSettings  = []string{"env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "proxyAuthHelper", "modelOverrides"}
+	pluginSettings = []string{"enabledPlugins", "extraKnownMarketplaces"}
+)
+
+const keptPattern = "r3-claude-*.json"
+
+// keptSettings copies those keys to a temporary file for --settings and
+// returns its path, or "" when the user has none of them. A file, not an
+// argument, because env may hold secrets and ps shows arguments.
+func keptSettings(plugins bool) (string, error) {
+	// A run r3 was quit in the middle of leaves its copy behind.
+	old, _ := filepath.Glob(filepath.Join(os.TempDir(), keptPattern))
+	for _, p := range old {
+		if fi, err := os.Stat(p); err == nil && time.Since(fi.ModTime()) > time.Hour {
+			os.Remove(p)
+		}
+	}
+	dir, err := claudeDir()
+	if err != nil {
+		return "", err
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	raw = bytes.TrimSpace(bytes.TrimPrefix(raw, []byte("\ufeff")))
+	if len(raw) == 0 {
+		return "", nil
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return "", fmt.Errorf("%s: %w", filepath.Join(dir, "settings.json"), err)
+	}
+	keys := loginSettings
+	if plugins {
+		keys = slices.Concat(keys, pluginSettings)
+	}
+	maps.DeleteFunc(all, func(k string, _ json.RawMessage) bool { return !slices.Contains(keys, k) })
+	if len(all) == 0 {
+		return "", nil
+	}
+	b, err := json.Marshal(all)
+	if err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp("", keptPattern) // mode 0600
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(b)
+	if err = errors.Join(err, f.Close()); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// claudeDir is Claude Code's own folder.
+func claudeDir() (string, error) {
+	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
+		return d, nil
+	}
+	home, err := os.UserHomeDir()
+	return filepath.Join(home, ".claude"), err
+}
+
 // claudeErr is a failed claude run, with detail in claude's own words. Claude
 // reports a missing login as an ordinary result ("Not logged in · Please run
 // /login"), so it is matched by text.
 func claudeErr(subtype, detail string, err error) error {
 	if strings.Contains(detail, "Not logged in") {
 		return ErrNotLoggedIn
+	}
+	if strings.Contains(detail, "unknown option") {
+		return errOldClaude
 	}
 	return &Error{Subtype: subtype, Detail: detail, Err: err}
 }

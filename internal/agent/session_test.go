@@ -88,7 +88,7 @@ func TestExpandSkillsInlinesUserOnlyPluginSkillsFromTheInstalledVersion(t *testi
 		`{"version":2,"plugins":{"kit@market":[{"scope":"user","installPath":"`+filepath.Join(cache, "2.0")+`"}]}}`)
 
 	got := ExpandSkills("Then /kit:retro, and /kit:tdd, and /other:retro.")
-	if !strings.Contains(got, "# The /kit:retro skill\n\nLook back.") {
+	if !strings.Contains(got, "# The /kit:retro skill") || !strings.Contains(got, "Look back.") {
 		t.Errorf("the user-only plugin skill of the installed version is not inlined:\n%s", got)
 	}
 	if strings.Contains(got, "Old retro.") || strings.Contains(got, "Red, green.") || strings.Count(got, "# The /") != 1 {

@@ -81,6 +81,9 @@ func TestAgentSessionRunsThePresetIsolatedInItsOwnWorktree(t *testing.T) {
 	if slices.Contains(c.Args, "--dangerously-skip-permissions") || arg(c, "--permission-mode") != "" || arg(c, "--allowedTools") != "" {
 		t.Errorf("r3 must leave permissions to the Reviewer's own settings: %q", c.Args)
 	}
+	if i := slices.Index(c.Args, "--disallowedTools"); i < 0 || !slices.Equal(c.Args[i+1:i+3], []string{"Bash(gh *)", "Bash(git push *)"}) {
+		t.Errorf("a session must not reach GitHub, whatever the Reviewer's own rules allow: %q", c.Args)
+	}
 	if got := arg(c, "-n"); got != "r3 acme/widgets#7 deep · Add widget sizes" {
 		t.Errorf("session name = %q", got)
 	}

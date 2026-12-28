@@ -20,16 +20,18 @@ r3 reads repo Presets strictly from the PR's base commit, never from local `HEAD
 
 Press `A` then `e` or `n` to open a Preset in `$EDITOR`. Pressing `e` on a repo Preset copies it into your user State folder and opens that copy, so editing never changes the repository. The same panel edits `comment-style.md` (how Findings are worded as comments) and `fix-instructions.md` (how a session fixes the Findings you pick). Agent Sessions run on `claude` with your Claude Code defaults for model, effort, and permissions, whatever `--provider` and `--model` say.
 
+r3 denies `gh` and `git push` in Agent Sessions, even if your Claude Code settings allow them. This stops accidents and simple attacks from a PR's text, but not a command hidden inside a script. Keep your own allow rules narrow if you review PRs from people you don't know.
+
 `G` edits the model, the effort, and the prompts that write the Goal and the Code Areas. Changes apply at once and are saved for every PR. A flag or an environment variable wins over the saved model.
 
 ## LLM providers
 
-By default r3 runs every LLM job with `claude -p`, kept apart from the PR's own Claude config. It loads your user settings only, no project MCP servers or hooks, gives Claude read-only tools, and caps turns and cost ([ADR 0003](adr/0003-claude-cli-sole-agent-backend.md)).
+By default r3 runs every LLM job with `claude -p`, kept apart from the PR's own Claude config. It loads no project settings, MCP servers or hooks. Whatever your own settings allow, Claude can only read the PR's checkout, the folder of a skill you name, and, for an Agent Session's Findings, that session's worktree; an Edit can only change files in its private copy. Turns and cost are capped ([ADR 0003](adr/0003-claude-cli-sole-agent-backend.md)).
 
 Two other agent CLIs can do the same work with your own login ([ADR 0009](adr/0009-codex-and-agy-cli-backends.md)). Neither runs inside the PR's worktree, because both would start the PR's own MCP servers there.
 
-- `codex` reads the worktree inside codex's read-only sandbox, so it runs every Insight. It makes Edits in the workspace-write sandbox, which allows writes only in the worktree and turns the network off.
-- `agy` sees only the prompt, like an HTTP provider. All its shell commands are denied.
+- `codex` reads the worktree inside codex's read-only sandbox, so it runs every Insight. It makes Edits in the workspace-write sandbox, which allows writes only in the worktree and turns the network off. The sandbox does not stop codex from reading files elsewhere on your machine. r3 does not use your `~/.codex/config.toml`, so set the model with `--model codex:NAME` and the effort with `--effort`; a custom codex provider does not work here.
+- `agy` sees only the prompt, like an HTTP provider. It can't run commands or read files.
 
 An HTTP provider can write the Goal, the Code Areas, and most Insights ([ADR 0008](adr/0008-http-providers-for-analysis-only.md)). It sees only the prompt and can't read the repository.
 

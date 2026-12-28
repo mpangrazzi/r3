@@ -109,7 +109,7 @@ Each Finding takes one Decision: comment, fix or skip. r3 keeps what you did wit
 - The PR header shows this PR's sessions (`agent running 2/6 (A)`) and other PRs whose session needs you (`#12 needs you`). The inbox shows each PR's state and, next to `ctrl+a`, how many sessions need you or are running.
 - While a session runs, r3 checks on it every few seconds and tells you when one is done or needs you.
 
-Agent Sessions need the `claude` CLI and a local clone, and use your own Claude Code permission settings. A PR opened through the cached bare clone, with `--no-llm`, or without `claude` does not offer `A`; pressing it says what to do instead, for example to run r3 from inside a clone of the PR's repository.
+Agent Sessions need the `claude` CLI and a local clone, and use your own Claude Code permission settings, except that r3 denies direct `gh` and `git push` commands. A PR opened through the cached bare clone, with `--no-llm`, or without `claude` does not offer `A`; pressing it says what to do instead, for example to run r3 from inside a clone of the PR's repository.
 
 If `claude` is not logged in, the Overview, Insights and Edits fail with `claude is not logged in. Fix: claude auth login`, an Agent Session does not start and says the same, and `r3 doctor` shows the same fix. A logged-out `codex` or `agy` fails the same way, with `codex login` or `agy login` as the fix. `agy` first waits about a minute for a browser sign-in.
 
