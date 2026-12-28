@@ -55,7 +55,7 @@ type insightState struct {
 	tried    map[string]bool             // cache entries already looked for
 	consent  *consentAsk                 // set while the drawer asks to run the PR's code
 	benches  map[string][]agent.BenchCmd // matching benchmarks by scope
-	outcomes []app.FindingOutcome        // of the Findings looked at so far
+	looked   []app.Origin                // the Findings the Reviewer selected or opened
 	lookPath map[string]bool             // cached exec.LookPath hits keyed by name+"\x00"+PATH
 }
 
@@ -428,25 +428,29 @@ func (m *Model) originOf(f agent.Finding) app.Origin {
 
 // look notes that the Reviewer selected or opened f.
 func (m *Model) look(f agent.Finding) {
-	o := m.originOf(f)
-	if !slices.ContainsFunc(m.ins.outcomes, func(x app.FindingOutcome) bool { return x.Origin == o }) {
-		m.setOutcome(o, app.Skipped)
+	if o := m.originOf(f); !slices.Contains(m.ins.looked, o) {
+		m.ins.looked = append(m.ins.looked, o)
 	}
 }
 
-// setOutcome notes what became of the Finding at o so far.
-func (m *Model) setOutcome(o app.Origin, did string) {
-	m.ins.outcomes = append(slices.DeleteFunc(m.ins.outcomes, func(x app.FindingOutcome) bool { return x.Origin == o }),
-		app.FindingOutcome{Origin: o, Did: did})
-}
-
-// outcomes are the Findings the Reviewer had from Insights, and what became
-// of those they looked at, an Agent Session's included.
-func (m *Model) outcomes() []app.FindingOutcome {
-	out := slices.Clone(m.ins.outcomes)
+// outcomes are what became of the PR's Findings since r3 opened it: those the
+// Reviewer looked at, those the Insights found and those Edits were made from.
+func (m *Model) outcomes() (out []app.FindingOutcome) {
+	for _, o := range m.ins.looked {
+		out = append(out, app.FindingOutcome{Origin: o, Did: app.Skipped})
+	}
 	for _, r := range m.ins.runs {
 		for _, f := range r.fs {
 			out = append(out, app.FindingOutcome{Origin: m.originOf(f), Did: app.Unseen})
+		}
+	}
+	for _, e := range m.ed.list {
+		switch {
+		case e.origin == nil:
+		case e.live():
+			out = append(out, app.FindingOutcome{Origin: *e.origin, Did: app.Marked})
+		case e.step == accepted, e.step == delivered && e.via == byCommit: // a Suggestion counts once a Review carries it
+			out = append(out, app.FindingOutcome{Origin: *e.origin, Did: app.Fixed})
 		}
 	}
 	return out
