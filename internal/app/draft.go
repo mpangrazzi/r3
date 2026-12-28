@@ -8,12 +8,14 @@ import (
 
 	"github.com/mpangrazzi/r3/internal/analysis"
 	"github.com/mpangrazzi/r3/internal/github"
+	"github.com/mpangrazzi/r3/internal/repo"
 	"github.com/mpangrazzi/r3/internal/store"
 )
 
 // DraftComment is an unsent inline comment. Side is LEFT or RIGHT; Start is
 // the first line of a range and 0 for a single line. Suggestion, when set,
-// replaces the commented lines; "" deletes them.
+// replaces the commented lines; "" deletes them. Origin is set when r3
+// proposed the comment, and stays when the Reviewer changes it.
 type DraftComment struct {
 	Path       string  `json:"path"`
 	Side       string  `json:"side"`
@@ -21,20 +23,24 @@ type DraftComment struct {
 	Line       int     `json:"line"`
 	Body       string  `json:"body"`
 	Suggestion *string `json:"suggestion,omitempty"`
+	Origin     *Origin `json:"origin,omitempty"`
 }
 
 // Draft is the pending review of one PR. Summary prefills the Review's
-// summary: what an Agent Session found off the diff's lines.
+// summary: what an Agent Session found off the diff's lines. SummaryFrom is
+// what r3 put there: those Findings, and the session's own summary.
 type Draft struct {
-	Comments []DraftComment `json:"comments"`
-	Summary  string         `json:"summary,omitempty"`
+	Comments    []DraftComment `json:"comments"`
+	Summary     string         `json:"summary,omitempty"`
+	SummaryFrom []Origin       `json:"summaryFrom,omitempty"`
 }
 
-// Add appends ds and summary, as an Agent Session drafted them.
-func (d *Draft) Add(ds []DraftComment, summary string) {
-	d.Comments = append(d.Comments, ds...)
-	if summary != "" {
-		d.Summary = strings.TrimSpace(d.Summary + "\n\n" + summary)
+// Add appends what an Agent Session drafted.
+func (d *Draft) Add(s Sent) {
+	d.Comments = append(d.Comments, s.Comments...)
+	if s.Summary != "" {
+		d.Summary = strings.TrimSpace(d.Summary + "\n\n" + s.Summary)
+		d.SummaryFrom = append(d.SummaryFrom, s.SummaryFrom...)
 	}
 }
 
@@ -161,13 +167,14 @@ func SuggestionBlock(c DraftComment) string {
 
 // Merge approves pr with d, unless the Reviewer wrote it, then merges it by
 // the Reviewer's default method, only if its head is still the one they saw.
-// approved says d reached GitHub, even when the merge then failed.
-func Merge(owner, name string, pr github.PR, d Draft) (approved bool, err error) {
+// approved says d reached GitHub, even when the merge then failed; note and
+// had are as in Submit.
+func Merge(r *repo.Repo, pr github.PR, d Draft, had []FindingOutcome) (approved bool, note string, err error) {
 	if !pr.ViewerDidAuthor {
-		if err := github.SubmitReview(owner, name, pr.Number, pr.HeadSHA, "APPROVE", d.Summary, d.ToReview()); err != nil {
-			return false, err
+		if note, err = Submit(r, pr, "APPROVE", d.Summary, d, had); err != nil {
+			return false, "", err
 		}
 		approved = true
 	}
-	return approved, github.MergePR(owner, name, pr.Number, pr.HeadSHA, pr.MergeMethod)
+	return approved, note, github.MergePR(r.Owner, r.Name, pr.Number, pr.HeadSHA, pr.MergeMethod)
 }

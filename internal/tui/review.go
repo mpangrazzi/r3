@@ -10,7 +10,6 @@ import (
 
 	"github.com/mpangrazzi/r3/internal/analysis"
 	"github.com/mpangrazzi/r3/internal/app"
-	"github.com/mpangrazzi/r3/internal/github"
 )
 
 // phase is where the Reviewer is in writing and sending a Review.
@@ -46,7 +45,11 @@ type reviewState struct {
 	note       string
 }
 
-type submittedMsg struct{ err error }
+// submittedMsg is the end of a submit; note is app.Submit's.
+type submittedMsg struct {
+	note string
+	err  error
+}
 
 // actedMsg is the end of Y or M: note says what happened on GitHub, and
 // approved that the pending Review went with it.
@@ -79,10 +82,8 @@ func (m *Model) saveDraft() tea.Cmd {
 		return nil
 	}
 	path := m.rv.path
-	snap := app.Draft{
-		Comments: slices.Clone(m.rv.draft.Comments),
-		Summary:  m.rv.draft.Summary,
-	}
+	snap := m.rv.draft
+	snap.Comments = slices.Clone(snap.Comments)
 	return func() tea.Msg {
 		return draftSavedMsg{err: app.SaveDraft(path, snap)}
 	}
@@ -279,7 +280,7 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			rv.phase, rv.err = reviewing, msg.err
 			return nil, true
 		}
-		rv.draft, rv.phase, rv.err, rv.note = app.Draft{}, reading, nil, "Review submitted."
+		rv.draft, rv.phase, rv.err, rv.note = app.Draft{}, reading, nil, "Review submitted."+msg.note
 		return tea.Batch(m.saveDraft(), m.loadThreads()), true
 	case tea.PasteMsg:
 		if rv.phase == composing || rv.phase == suggesting || rv.phase == summarising {
@@ -371,10 +372,10 @@ func (m *Model) approve() tea.Cmd {
 	case !m.twice("Y", fmt.Sprintf("approves #%d%s", m.pr.Number, m.withDrafts())):
 		return nil
 	}
-	owner, name, pr, d := m.repo.Owner, m.repo.Name, m.pr, m.rv.draft
+	r, pr, d, had := m.repo, m.pr, m.rv.draft, m.outcomes()
 	return func() tea.Msg {
-		err := github.SubmitReview(owner, name, pr.Number, pr.HeadSHA, "APPROVE", d.Summary, d.ToReview())
-		return actedMsg{fmt.Sprintf("Approved #%d", pr.Number), err == nil, err}
+		note, err := app.Submit(r, pr, "APPROVE", d.Summary, d, had)
+		return actedMsg{fmt.Sprintf("Approved #%d%s", pr.Number, note), err == nil, err}
 	}
 }
 
@@ -397,10 +398,13 @@ func (m *Model) merge() tea.Cmd {
 	if !m.twice("M", what) {
 		return nil
 	}
-	owner, name, pr, d := m.repo.Owner, m.repo.Name, m.pr, m.rv.draft
+	r, pr, d, had := m.repo, m.pr, m.rv.draft, m.outcomes()
 	return func() tea.Msg {
-		approved, err := app.Merge(owner, name, pr, d)
-		return actedMsg{fmt.Sprintf("Merged #%d", pr.Number), approved, err}
+		approved, note, err := app.Merge(r, pr, d, had)
+		if err != nil {
+			err = fmt.Errorf("%w%s", err, note)
+		}
+		return actedMsg{fmt.Sprintf("Merged #%d%s", pr.Number, note), approved, err}
 	}
 }
 
@@ -558,10 +562,10 @@ func (m *Model) summaryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		rv.phase, rv.err = submitting, nil
-		owner, name, n, sha := m.repo.Owner, m.repo.Name, m.pr.Number, m.pr.HeadSHA
-		event, cs := rv.event, rv.draft.ToReview()
+		r, pr, event, d, had := m.repo, m.pr, rv.event, rv.draft, m.outcomes()
 		return func() tea.Msg {
-			return submittedMsg{github.SubmitReview(owner, name, n, sha, event, body, cs)}
+			note, err := app.Submit(r, pr, event, body, d, had)
+			return submittedMsg{note, err}
 		}, true
 	}
 	if _, cancel := rv.in.key(msg); cancel {

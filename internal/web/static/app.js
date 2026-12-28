@@ -3396,7 +3396,7 @@
       ui.draft = { comments: [], summary: '' };
       els.reviewSummary.value = '';
       setDrawerSuccess('Review submitted to GitHub.');
-      showToast('Review submitted', 'ok');
+      showToast('Review submitted' + res.note, 'ok');
       render();
       if (ui.prTab === 'diff' && ui.activeChangeId) loadChange(ui.activeChangeId, true);
     } catch (err) {
@@ -3429,7 +3429,7 @@
       });
       applyState(res.state);
       ui.draft = { comments: [], summary: '' };
-      showToast(`Approved #${st.pr.number}`, 'ok');
+      showToast(`Approved #${st.pr.number}${res.note}`, 'ok');
       render();
       if (ui.prTab === 'diff' && ui.activeChangeId) loadChange(ui.activeChangeId, true);
     } catch (err) {

@@ -45,6 +45,7 @@ type edit struct {
 	dir     string
 	diff    string
 	summary string
+	origin  *app.Origin // the Finding it fixes, or nil
 	err     error
 	cancel  context.CancelFunc
 	// Once accepted: how it is to be delivered, and the Suggestion it would
@@ -59,13 +60,14 @@ func (e *edit) live() bool { return e.step != accepted && e.step != discarded &&
 // editState is the Edit queue, the instruction prompt and the Edit whose
 // diff is in the code pane.
 type editState struct {
-	list []*edit
-	in   input
-	sc   agent.Scope // what the instruction being typed is about
-	from *edit       // the Edit a retry replaces
-	show *edit
-	top  int // first diff row on show
-	dl   deliverState
+	list   []*edit
+	in     input
+	sc     agent.Scope // what the instruction being typed is about
+	from   *edit       // the Edit a retry replaces
+	origin *app.Origin // the Finding it fixes, or nil
+	show   *edit
+	top    int // first diff row on show
+	dl     deliverState
 }
 
 type editAddedMsg struct {
@@ -131,7 +133,7 @@ func (m *Model) startEdit() tea.Cmd {
 		m.note = s
 		return nil
 	}
-	m.ed.sc, m.ed.from, m.ed.in = m.editScope(), nil, input{on: true}
+	m.ed.sc, m.ed.from, m.ed.origin, m.ed.in = m.editScope(), nil, nil, input{on: true}
 	if m.rv.phase == selecting {
 		m.rv.phase = reading
 	}
@@ -177,9 +179,10 @@ func (m *Model) editScope() agent.Scope {
 	return s
 }
 
-// queueEdit adds an Edit and starts making its worktree.
-func (m *Model) queueEdit(instr string, sc agent.Scope) tea.Cmd {
-	e := &edit{n: len(m.ed.list) + 1, instr: instr, sc: sc}
+// queueEdit adds an Edit, for the Finding at origin if any, and starts making
+// its worktree.
+func (m *Model) queueEdit(instr string, sc agent.Scope, origin *app.Origin) tea.Cmd {
+	e := &edit{n: len(m.ed.list) + 1, instr: instr, sc: sc, origin: origin}
 	m.ed.list, m.ed.show = append(m.ed.list, e), nil
 	dir, err := m.repo.ScratchDir(m.pr.Number)
 	if dir == "" || err != nil {
@@ -228,6 +231,9 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		default:
 			e.step, m.ed.show = accepted, nil
+			if e.origin != nil {
+				m.setOutcome(*e.origin, app.Fixed)
+			}
 			clear(m.fileLines)
 			e.sug, e.noSug = msg.sug, msg.noSug
 			e.via = byCommit
@@ -300,7 +306,7 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 				}
 				instr := strings.TrimSpace(m.ed.in.text)
 				m.ed.in = input{}
-				return tea.Batch(rel, m.queueEdit(instr, m.ed.sc)), true
+				return tea.Batch(rel, m.queueEdit(instr, m.ed.sc, m.ed.origin)), true
 			}
 			return nil, true
 		}
@@ -468,18 +474,21 @@ func (m *Model) discardEdit() tea.Cmd {
 
 func (m *Model) retryEdit() tea.Cmd {
 	if e := m.onShow(queued, editing, ready, conflict, editFailed); e != nil {
-		m.ed.sc, m.ed.from, m.ed.in = e.sc, e, input{on: true, text: e.instr}
+		m.ed.sc, m.ed.from, m.ed.origin, m.ed.in = e.sc, e, e.origin, input{on: true, text: e.instr}
 	}
 	return nil
 }
 
-// selectedFinding is the Finding selected in the open drawer.
+// selectedFinding is the Finding selected in the open drawer, for a key that
+// acts on it.
 func (m *Model) selectedFinding() (agent.Scope, agent.Finding, bool) {
 	if m.review != nil && len(m.review.Themes) > 0 && m.ins.open {
 		sc := m.scope()
 		m.prepareScope(sc)
 		if _, fs := m.shown(sc); len(fs) > 0 {
-			return sc, fs[clamp(m.ins.sel, 0, len(fs)-1)], true
+			f := fs[clamp(m.ins.sel, 0, len(fs)-1)]
+			m.look(f)
+			return sc, f, true
 		}
 	}
 	m.note = "No Finding selected: space opens the Insight drawer"
@@ -504,7 +513,8 @@ func (m *Model) findingEdit() tea.Cmd {
 			es.Changes = append(es.Changes, c)
 		}
 	}
-	m.ed.sc, m.ed.from, m.ed.in = es, nil, input{on: true, text: plainMarkup(f.Text)}
+	o := m.originOf(f)
+	m.ed.sc, m.ed.from, m.ed.origin, m.ed.in = es, nil, &o, input{on: true, text: o.Text}
 	return nil
 }
 
@@ -549,7 +559,9 @@ func (m *Model) findingComment() tea.Cmd {
 		return nil
 	}
 	t, _ := m.targetFor(at, at)
-	m.rv.target, m.rv.edit, m.rv.in, m.rv.phase, m.rv.err = t, -1, input{on: true, text: plainMarkup(f.Text), multi: true}, composing, nil
+	o := m.originOf(f)
+	t.Origin = &o
+	m.rv.target, m.rv.edit, m.rv.in, m.rv.phase, m.rv.err = t, -1, input{on: true, text: o.Text, multi: true}, composing, nil
 	return nil
 }
 
