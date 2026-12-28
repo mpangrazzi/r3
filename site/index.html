@@ -44,7 +44,7 @@
   <div class="wrap">
     <p class="eyebrow hero-eyebrow"><span class="dot" aria-hidden="true"></span> terminal app · macOS &amp; Linux · MIT</p>
     <h1 id="hero-title">Review pull requests<br> by <em>what they do</em>,<br> not file by file.</h1>
-    <p class="lede">r3 reads a GitHub pull request, states its Goal, groups its edits into Code Areas, and sets the Noise aside. When you ask, an LLM writes the Overview, runs Insights and makes Edits. It all runs in your terminal, on your machine.</p>
+    <p class="lede">r3 reads a GitHub pull request, states its Goal, groups its Changes into Code Areas, and sets the Noise aside. When you ask, an LLM writes the Overview, runs Insights and makes Edits. It all runs in your terminal, on your machine.</p>
     <div class="cta">
       <div class="copy-cmd">
         <code><span class="pc" aria-hidden="true">$</span> brew install mpangrazzi/tap/r3</code>
@@ -59,7 +59,7 @@
         <span class="term-title">~/r3 · r3 0fff41f</span>
         <button class="term-btn" type="button" id="replay" aria-label="Replay the terminal session">↻ replay</button>
       </div>
-      <div class="screen" style="--rows-wide:32; --rows-narrow:34">
+      <div class="screen">
         <pre class="frame wide" style="--cols:120; --rows:32" role="img" aria-label="r3 showing the Map of commit 0fff41f with an Overview: a Goal that sums up the commit and six Code Areas, each with a summary and a Watch-for note."><!-- frame:hero-wide-done --><span style="color:#0f111a;background:#8394ff;font-weight:700"> Map </span><span style="background:#1b2134"> </span><span style="color:#8b97b4;background:#1b2134"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">commit 0fff41f Fix review findings: ri<i>…</i> </span><span style="color:#909dbb;background:#1b2134"> @Michele Pangrazzi <i>·</i> +470 -57 <i>·</i> 24 files</span><span style="background:#1b2134">  </span><span style="color:#2b344d;background:#1b2134"><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i></span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 0/47 reviewed
 
 </span><span style="background:#191f2e">  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">  </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> GOAL </span><span style="background:#191f2e">                                                                                              </span><span style="color:#909dbb;background:#191f2e">claude/sonnet</span><span style="background:#191f2e">
@@ -468,7 +468,7 @@
 <b class="v">│</b></span>  <span style="color:#8394ff;font-weight:700">5.</span> <span style="font-weight:700">(root)</span>  <span style="color:#909dbb">5 changes</span>  <span style="color:#4ade80">+36</span> <span style="color:#f87171">-1</span><span style="color:#909dbb"> <i>·</i> 0/5 reviewed</span>              <span style="color:#252d44"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
 ╰────────────────────────────────────────────────────────────╯
 </span><span style="color:#909dbb;background:#161b2a"> <i>⠋</i> claude is writing the Overview: Goal, Code Areas, Change r<i>…</i></span><!-- /frame:hero-narrow-running --></template>
-      <template data-set="narrow" data-frame="tokyo-night" data-fg="#c0caf5" data-bg="#1a1b26"><!-- frame:hero-narrow-tokyo-night --><span style="color:#15161e;background:#7aa2f7;font-weight:700"> Map </span><span style="background:#1f2335"> </span><span style="color:#9aa5ce;background:#1f2335"> Diff </span><span style="background:#1f2335"> </span><span style="background:#1f2335;font-weight:700">commit 0fff41f Fix review findi<i>…</i> </span><span style="color:#8f98bf;background:#1f2335"> <i>·</i> 0/47 reviewed
+      <template data-set="narrow" data-frame="tokyo-night"><!-- frame:hero-narrow-tokyo-night --><span style="color:#15161e;background:#7aa2f7;font-weight:700"> Map </span><span style="background:#1f2335"> </span><span style="color:#9aa5ce;background:#1f2335"> Diff </span><span style="background:#1f2335"> </span><span style="background:#1f2335;font-weight:700">commit 0fff41f Fix review findi<i>…</i> </span><span style="color:#8f98bf;background:#1f2335"> <i>·</i> 0/47 reviewed
 
 </span><span style="background:#1f2335">  </span><span style="color:#bb9af7;background:#1f2335;font-weight:700"><b class="v">┃</b></span><span style="background:#1f2335">  </span><span style="color:#15161e;background:#bb9af7;font-weight:700"> GOAL </span><span style="background:#1f2335">                                    </span><span style="color:#8f98bf;background:#1f2335">claude/sonnet</span><span style="background:#1f2335">
   </span><span style="color:#bb9af7;background:#1f2335;font-weight:700"><b class="v">┃</b></span><span style="background:#1f2335">   </span><span style="background:#1f2335;font-weight:700">Fixes a batch of review findings: symbol risk labels</span><span style="background:#1f2335">
@@ -502,7 +502,7 @@
 <b class="v">│</b></span>     <span style="color:#8f98bf">command. `r3 doctor` also runs `claude auth status`</span>   <span style="color:#292e42"><b class="v">│</b></span><span style="color:#7aa2f7"><b class="v">│</b>
 ╰────────────────────────────────────────────────────────────╯
 </span><span style="color:#15161e;background:#bb9af7;font-weight:700"> enter </span><span style="background:#16161e;font-weight:700"> Open </span><span style="color:#7dcfff;background:#292e42;font-weight:700"> P </span><span style="color:#8f98bf;background:#16161e"> Review(0) </span><span style="color:#7dcfff;background:#292e42;font-weight:700"> ? </span><span style="color:#8f98bf;background:#16161e"> Help </span><span style="color:#7dcfff;background:#292e42;font-weight:700"> q </span><span style="color:#8f98bf;background:#16161e"> Quit </span><!-- /frame:hero-narrow-tokyo-night --></template>
-      <template data-set="narrow" data-frame="catppuccin" data-fg="#cdd6f4" data-bg="#1e1e2e"><!-- frame:hero-narrow-catppuccin --><span style="color:#11111b;background:#cba6f7;font-weight:700"> Map </span><span style="background:#181825"> </span><span style="color:#a6adc8;background:#181825"> Diff </span><span style="background:#181825"> </span><span style="background:#181825;font-weight:700">commit 0fff41f Fix review findi<i>…</i> </span><span style="color:#a4abc4;background:#181825"> <i>·</i> 0/47 reviewed
+      <template data-set="narrow" data-frame="catppuccin"><!-- frame:hero-narrow-catppuccin --><span style="color:#11111b;background:#cba6f7;font-weight:700"> Map </span><span style="background:#181825"> </span><span style="color:#a6adc8;background:#181825"> Diff </span><span style="background:#181825"> </span><span style="background:#181825;font-weight:700">commit 0fff41f Fix review findi<i>…</i> </span><span style="color:#a4abc4;background:#181825"> <i>·</i> 0/47 reviewed
 
 </span><span style="background:#313244">  </span><span style="color:#cba6f7;background:#313244;font-weight:700"><b class="v">┃</b></span><span style="background:#313244">  </span><span style="color:#11111b;background:#cba6f7;font-weight:700"> GOAL </span><span style="background:#313244">                                    </span><span style="color:#a4abc4;background:#313244">claude/sonnet</span><span style="background:#313244">
   </span><span style="color:#cba6f7;background:#313244;font-weight:700"><b class="v">┃</b></span><span style="background:#313244">   </span><span style="background:#313244;font-weight:700">Fixes a batch of review findings: symbol risk labels</span><span style="background:#313244">
@@ -536,7 +536,7 @@
 <b class="v">│</b></span>     <span style="color:#a4abc4">command. `r3 doctor` also runs `claude auth status`</span>   <span style="color:#313244"><b class="v">│</b></span><span style="color:#cba6f7"><b class="v">│</b>
 ╰────────────────────────────────────────────────────────────╯
 </span><span style="color:#11111b;background:#cba6f7;font-weight:700"> enter </span><span style="background:#11111b;font-weight:700"> Open </span><span style="color:#89dceb;background:#313244;font-weight:700"> P </span><span style="color:#a4abc4;background:#11111b"> Review(0) </span><span style="color:#89dceb;background:#313244;font-weight:700"> ? </span><span style="color:#a4abc4;background:#11111b"> Help </span><span style="color:#89dceb;background:#313244;font-weight:700"> q </span><span style="color:#a4abc4;background:#11111b"> Quit </span><!-- /frame:hero-narrow-catppuccin --></template>
-      <template data-set="narrow" data-frame="gruvbox" data-fg="#ebdbb2" data-bg="#282828"><!-- frame:hero-narrow-gruvbox --><span style="color:#1d2021;background:#fabd2f;font-weight:700"> Map </span><span style="background:#32302f"> </span><span style="color:#b8aa96;background:#32302f"> Diff </span><span style="background:#32302f"> </span><span style="background:#32302f;font-weight:700">commit 0fff41f Fix review findi<i>…</i> </span><span style="color:#b8aa96;background:#32302f"> <i>·</i> 0/47 reviewed
+      <template data-set="narrow" data-frame="gruvbox"><!-- frame:hero-narrow-gruvbox --><span style="color:#1d2021;background:#fabd2f;font-weight:700"> Map </span><span style="background:#32302f"> </span><span style="color:#b8aa96;background:#32302f"> Diff </span><span style="background:#32302f"> </span><span style="background:#32302f;font-weight:700">commit 0fff41f Fix review findi<i>…</i> </span><span style="color:#b8aa96;background:#32302f"> <i>·</i> 0/47 reviewed
 
 </span><span style="background:#32302f">  </span><span style="color:#fe8019;background:#32302f;font-weight:700"><b class="v">┃</b></span><span style="background:#32302f">  </span><span style="color:#1d2021;background:#fe8019;font-weight:700"> GOAL </span><span style="background:#32302f">                                    </span><span style="color:#b8aa96;background:#32302f">claude/sonnet</span><span style="background:#32302f">
   </span><span style="color:#fe8019;background:#32302f;font-weight:700"><b class="v">┃</b></span><span style="background:#32302f">   </span><span style="background:#32302f;font-weight:700">Fixes a batch of review findings: symbol risk labels</span><span style="background:#32302f">
@@ -570,7 +570,7 @@
 <b class="v">│</b></span>     <span style="color:#b8aa96">command. `r3 doctor` also runs `claude auth status`</span>   <span style="color:#3c3836"><b class="v">│</b></span><span style="color:#fabd2f"><b class="v">│</b>
 ╰────────────────────────────────────────────────────────────╯
 </span><span style="color:#1d2021;background:#fe8019;font-weight:700"> enter </span><span style="background:#1d2021;font-weight:700"> Open </span><span style="color:#8ec07c;background:#3c3836;font-weight:700"> P </span><span style="color:#b8aa96;background:#1d2021"> Review(0) </span><span style="color:#8ec07c;background:#3c3836;font-weight:700"> ? </span><span style="color:#b8aa96;background:#1d2021"> Help </span><span style="color:#8ec07c;background:#3c3836;font-weight:700"> q </span><span style="color:#b8aa96;background:#1d2021"> Quit </span><!-- /frame:hero-narrow-gruvbox --></template>
-      <template data-set="narrow" data-frame="github-light" data-fg="#0f172a" data-bg="#ffffff"><!-- frame:hero-narrow-github-light --><span style="color:#ffffff;background:#4f46e5;font-weight:700"> Map </span><span style="background:#e2e8f0"> </span><span style="color:#475569;background:#e2e8f0"> Diff </span><span style="background:#e2e8f0"> </span><span style="background:#e2e8f0;font-weight:700">commit 0fff41f Fix review findi<i>…</i> </span><span style="color:#57677b;background:#e2e8f0"> <i>·</i> 0/47 reviewed
+      <template data-set="narrow" data-frame="github-light"><!-- frame:hero-narrow-github-light --><span style="color:#ffffff;background:#4f46e5;font-weight:700"> Map </span><span style="background:#e2e8f0"> </span><span style="color:#475569;background:#e2e8f0"> Diff </span><span style="background:#e2e8f0"> </span><span style="background:#e2e8f0;font-weight:700">commit 0fff41f Fix review findi<i>…</i> </span><span style="color:#57677b;background:#e2e8f0"> <i>·</i> 0/47 reviewed
 
 </span><span style="background:#f3f6fb">  </span><span style="color:#4f46e5;background:#f3f6fb;font-weight:700"><b class="v">┃</b></span><span style="background:#f3f6fb">  </span><span style="color:#ffffff;background:#4f46e5;font-weight:700"> GOAL </span><span style="background:#f3f6fb">                                    </span><span style="color:#57677b;background:#f3f6fb">claude/sonnet</span><span style="background:#f3f6fb">
   </span><span style="color:#4f46e5;background:#f3f6fb;font-weight:700"><b class="v">┃</b></span><span style="background:#f3f6fb">   </span><span style="background:#f3f6fb;font-weight:700">Fixes a batch of review findings: symbol risk labels</span><span style="background:#f3f6fb">
@@ -608,7 +608,7 @@
   </div>
 </section>
 
-<section class="section" id="problem" aria-labelledby="problem-title">
+<section class="section" aria-labelledby="problem-title">
   <div class="wrap">
     <div class="head reveal">
       <p class="eyebrow"><span>01</span> the problem</p>
@@ -617,7 +617,7 @@
     </div>
 
     <div class="versus reveal">
-      <div class="panel files" aria-labelledby="files-title">
+      <div class="panel" role="group" aria-labelledby="files-title">
         <div class="panel-head"><h3 id="files-title">file by file, A → Z</h3><span>24 files · +470 −57</span></div>
         <ol class="file-list">
           <li data-area="6"><span class="path">GLOSSARY.md</span><span class="num"><b class="add">+6</b> <b class="del">−1</b></span></li>
@@ -647,7 +647,7 @@
         </ol>
       </div>
 
-      <div class="panel intent" aria-labelledby="intent-title">
+      <div class="panel" role="group" aria-labelledby="intent-title">
         <div class="panel-head"><h3 id="intent-title">r3, by intent</h3><span>6 Code Areas · 47 Changes</span></div>
         <div class="goal"><span class="tag">GOAL</span><p>Fixes a batch of review findings: symbol <strong>risk labels</strong> stop misfiring, <code>r3 serve</code> navigation and Refresh behave like the TUI, unusable Agent Session keys are hidden, a logged-out claude gives an actionable error, and <code>--version</code> is added.</p></div>
         <ol class="areas" aria-label="Code Areas, ranked by how much attention they need">
@@ -679,7 +679,7 @@
       <li class="step"><span class="step-n">04</span><h3>Noise</h3><p>Lockfiles, generated or vendored code, pure renames and whitespace. Always listed last.</p></li>
     </ol>
 
-    <div class="showcase reveal" data-tabs>
+    <div class="reveal" data-tabs>
       <div class="tabs" role="tablist" aria-label="r3 views">
         <button type="button" role="tab" id="tab-area" aria-controls="panel-area" aria-selected="true">Code Area</button>
         <button type="button" role="tab" id="tab-change" aria-controls="panel-change" aria-selected="false">Change</button>
@@ -784,7 +784,7 @@
 <b class="v">│</b></span><span style="color:#8394ff;background:#191f2e;font-weight:700">cogn 26<i>→</i>27<i>▲</i>15</span><span style="color:#909dbb;background:#191f2e">  gocognit (SonarSource model) <i>·</i> threshold 15</span><span style="background:#191f2e">                                                                                </span><span style="color:#8394ff"><b class="v">│</b>
 <b class="v">│</b></span><span style="background:#191f2e">  if, switch, select, for add 1 plus the nesting level. else if and else add 1. A run of &amp;&amp; or || adds 1 per change of operator. Labeled  </span><span style="color:#8394ff"><b class="v">│</b>
 <b class="v">│</b></span><span style="background:#191f2e">  break/continue/goto add 1. Recursion adds 1. Function literals add nesting only.                                                        </span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e">  SonarSource's recommended 15 (gocognit and golangci-lint default to 30). gocognit is off by default in golangci-lint.                        </span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e">  SonarSource's recommended 15 (gocognit and golangci-lint default to 30). gocognit is off by default in golangci-lint.                   </span><span style="color:#8394ff"><b class="v">│</b>
 <b class="v">│</b></span><span style="background:#191f2e">                                                                                                                                          </span><span style="color:#8394ff"><b class="v">│</b>
 <b class="v">│</b></span><span style="color:#8394ff;background:#191f2e;font-weight:700">len 70<i>→</i>74<i>▲</i>60</span><span style="color:#909dbb;background:#191f2e">  funlen <i>·</i> threshold 60</span><span style="background:#191f2e">                                                                                                       </span><span style="color:#8394ff"><b class="v">│</b>
 <b class="v">│</b></span><span style="background:#191f2e">  Lines strictly between the signature line and the closing brace, minus comments. Blank lines count.                                     </span><span style="color:#8394ff"><b class="v">│</b>
@@ -888,7 +888,7 @@
           <li><mark class="warn">cursor offset logic</mark><span>yellow: look carefully</span></li>
           <li><mark class="bad">red</mark><span>a bug, a breaking change or a security problem</span></li>
         </ul>
-        <div class="levels" aria-label="The three levels of the Overview of 0fff41f, one branch shown">
+        <div class="levels" role="group" aria-label="The three levels of the Overview of 0fff41f, one branch shown">
           <div><span class="lv">1 Goal</span><span>Fixes a batch of review findings…</span></div>
           <div class="l2"><span class="lv">2 Code Area</span><span>Claude login errors and doctor</span></div>
           <div class="l3"><span class="lv">3 Change</span><span><b>Run</b>: Routes claude failures through login detection.</span></div>
@@ -913,7 +913,7 @@
       <article class="card ai-card">
         <div class="card-head"><h3>Edits</h3><span class="keys"><kbd>e</kbd> <kbd>D</kbd></span></div>
         <p>Ask an agent for an Edit and it works in a temporary worktree of its own. You review its diff, then send it as a GitHub Suggestion for the author to accept, or as one Commit pushed to the PR branch when you can push there. r3 never force-pushes.</p>
-        <div class="flow" aria-label="Edit flow"><span>Finding</span><i aria-hidden="true">→</i><span>Edit</span><i aria-hidden="true">→</i><span>your review</span><i aria-hidden="true">→</i><span>Suggestion or Commit</span></div>
+        <div class="flow" role="group" aria-label="Edit flow"><span>Finding</span><i aria-hidden="true">→</i><span>Edit</span><i aria-hidden="true">→</i><span>your review</span><i aria-hidden="true">→</i><span>Suggestion or Commit</span></div>
         <p class="note"><code>claude</code> and <code>codex</code> make Edits. codex works in its workspace-write sandbox, which allows writes only in the worktree and turns the network off.</p>
       </article>
 
@@ -1098,7 +1098,7 @@
       <p class="lede">No account, no hosted service, no config file. r3 reads the PR from git, talks to GitHub through <code>gh</code>, and runs the agent CLI you're already logged in to.</p>
     </div>
     <ul class="local-grid reveal">
-      <li><h3>Git first</h3><p>r3 fetches <code>pull/N/head</code> into a cached worktree and reads diffs and files from git. It calls the GitHub API only for PR details, threads, and submitting the Review.</p></li>
+      <li><h3>Git first</h3><p>r3 fetches <code>pull/N/head</code> into a cached worktree and reads diffs and files from git. It calls the GitHub API for the rest: your inbox, PR details, threads, submitting the Review and merging.</p></li>
       <li><h3>Your gh account</h3><p>Every GitHub call goes through <code>gh</code>, so r3 acts as you, with the same account. If <code>git</code> or <code>gh</code> is missing or logged out, r3 prints the command that fixes it.</p></li>
       <li><h3>The agent, fenced in</h3><p>The PR's code is untrusted, so <code>claude -p</code> runs with your user settings only: no project hooks or MCP servers. Analysis gets <code>Read</code>, <code>Grep</code> and <code>Glob</code>; Edits add <code>Edit</code> and <code>Write</code>, never <code>Bash</code>. Every job has a turn and budget cap.</p></li>
       <li><h3>Consent before PR code</h3><p>r3 asks once for each head commit before it runs the PR's tests, benchmarks or linters.</p></li>
@@ -1117,7 +1117,7 @@
     </div>
 
     <div class="install reveal">
-      <div class="install-main" data-tabs>
+      <div data-tabs>
         <div class="tabs" role="tablist" aria-label="Install methods">
           <button type="button" role="tab" id="tab-brew" aria-controls="panel-brew" aria-selected="true">Homebrew</button>
           <button type="button" role="tab" id="tab-script" aria-controls="panel-script" aria-selected="false">script</button>
@@ -1187,7 +1187,7 @@
       </details>
       <details>
         <summary>Which languages get symbol-level Changes?</summary>
-        <p>Go, Python, JavaScript, TypeScript and TSX, parsed with tree-sitter. Other files fall back to diff hunks. Signals follow each language's standard linter: gocyclo, funlen and revive for Go, ruff and pylint for Python, eslint for JavaScript and TypeScript.</p>
+        <p>Go, Python, JavaScript, TypeScript and TSX, parsed with tree-sitter. Other files fall back to diff hunks. Signals follow each language's standard linter: gocyclo, gocognit, funlen and revive for Go; ruff, complexipy and pylint for Python; eslint with sonarjs for JavaScript and TypeScript.</p>
       </details>
       <details>
         <summary>What happens after the author force-pushes?</summary>
@@ -1199,11 +1199,11 @@
       </details>
       <details>
         <summary>Can I approve and merge from r3?</summary>
-        <p>Yes. <kbd>Y</kbd> twice approves with your pending Review's Draft Comments. <kbd>M</kbd> twice approves, then merges with your default merge method for the repository, only if the PR's head is still the one you see.</p>
+        <p>Yes. <kbd>Y</kbd> twice approves with your pending Review's Draft Comments. <kbd>M</kbd> twice approves (except on your own PR, which GitHub doesn't let you approve), then merges with your default merge method for the repository, only if the PR's head is still the one you see.</p>
       </details>
       <details>
         <summary>Where does r3 keep its data?</summary>
-        <p>Two folders. The Cache (clones, worktrees, cached Reviews and Overviews) can be deleted at any time. The State (Reviewed marks, unsent Draft Comments, settings, your Presets) is never deleted by r3. There's no config file: flags, environment variables, and the settings you save with <kbd>G</kbd>.</p>
+        <p>Two folders of its own. The Cache (clones, worktrees, cached Reviews and Overviews) can be deleted at any time. The State (Reviewed marks, unsent Draft Comments, settings, your Presets) is never deleted by r3. Agent Session worktrees live in your clone, under <code>.claude/worktrees</code>. There's no config file: flags, environment variables, and the settings you save with <kbd>G</kbd>.</p>
       </details>
     </div>
   </div>

@@ -2,7 +2,7 @@
 """Turn a `tmux capture-pane -e -p` capture into HTML spans for a <pre>.
 
     python3 site/tools/ansi2html.py CAPTURE.ansi                  # print the spans
-    python3 site/tools/ansi2html.py CAPTURE.ansi --into site/index.html --name hero-done
+    python3 site/tools/ansi2html.py CAPTURE.ansi --into site/index.html --name hero-wide-done
     python3 site/tools/ansi2html.py --test                         # self-check
 
 --into replaces whatever sits between <!-- frame:NAME --> and <!-- /frame:NAME -->.

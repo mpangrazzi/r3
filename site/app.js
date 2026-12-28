@@ -3,7 +3,6 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const typing = el => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
   // Size frames by the real monospace advance, so 120 columns fill the window exactly.
   const probe = document.createElement('span');
@@ -16,10 +15,12 @@
 
   // Copy buttons.
   for (const b of $$('[data-copy]')) {
+    const label = b.ariaLabel;
     b.addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'copied'; b.classList.add('done'); }
-      catch { b.textContent = 'press ⌘C'; }
-      setTimeout(() => { b.textContent = 'copy'; b.classList.remove('done'); }, 1600);
+      catch { b.textContent = 'copy failed'; }
+      b.ariaLabel = b.textContent;
+      setTimeout(() => { b.textContent = 'copy'; b.ariaLabel = label; b.classList.remove('done'); }, 1600);
     });
   }
 
@@ -42,25 +43,22 @@
         if (d) { e.preventDefault(); pick(tabs[(i + d + tabs.length) % tabs.length], true); }
       });
     });
-    pick(tabs.find(t => t.getAttribute('aria-selected') === 'true') || tabs[0]);
+    pick(tabs.find(t => t.getAttribute('aria-selected') === 'true'));
   }
 
   // Problem: pick a Code Area, light up its files in the A-Z list.
   const versus = $('.versus');
-  if (versus) {
-    const files = $$('.file-list li', versus);
-    const pick = btn => {
-      versus.classList.add('has-pick');
-      for (const b of $$('.areas button', versus)) b.setAttribute('aria-pressed', b === btn);
-      for (const f of files) f.classList.toggle('on', f.dataset.area === btn.dataset.area);
-    };
-    for (const b of $$('.areas button', versus)) {
-      b.addEventListener('click', () => pick(b));
-      b.addEventListener('mouseenter', () => pick(b));
-      b.addEventListener('focus', () => pick(b));
-    }
-    pick($('.areas button[aria-pressed="true"]', versus));
+  const files = $$('.file-list li', versus);
+  const light = btn => {
+    for (const b of $$('.areas button', versus)) b.setAttribute('aria-pressed', b === btn);
+    for (const f of files) f.classList.toggle('on', f.dataset.area === btn.dataset.area);
+  };
+  for (const b of $$('.areas button', versus)) {
+    b.addEventListener('click', () => light(b));
+    b.addEventListener('mouseenter', () => light(b));
+    b.addEventListener('focus', () => light(b));
   }
+  light($('.areas button[aria-pressed="true"]', versus));
 
   // Reveal sections as they scroll in.
   const io = new IntersectionObserver(es => es.forEach(e => {
@@ -103,6 +101,7 @@
     for (const b of $$('.palettes button')) b.setAttribute('aria-pressed', b.dataset.palette === name);
     term.classList.toggle('light', name === 'github-light');
   };
+  const nextPalette = () => setPalette(PALETTES[(PALETTES.indexOf(palette) + 1) % PALETTES.length]);
   const press = k => {
     chip.innerHTML = '';
     const kb = document.createElement('kbd');
@@ -114,9 +113,7 @@
     const id = ++run;
     const live = () => id === run;
     const sleep = ms => new Promise(r => setTimeout(r, ms));
-    colors(); palette = 'textual-dark'; term.classList.remove('light');
-    for (const b of $$('.palettes button')) b.setAttribute('aria-pressed', b.dataset.palette === 'textual-dark');
-    clearInterval(spinTimer);
+    setPalette('textual-dark');
     chip.innerHTML = '';
     const lines = [];
     const PS = '<span class="sh-ps">~/r3</span> <span class="sh-dim">$</span> ';
@@ -147,7 +144,7 @@
     press('g'); show('running'); await sleep(900); chip.innerHTML = ''; await sleep(2000); if (!live()) return;
     show('done');
     await sleep(1200); if (!live()) return;
-    press('T'); chip.firstChild.title = 'T cycles the colors';
+    press('T');
     await sleep(900); if (live()) chip.innerHTML = '';
   }
 
@@ -180,14 +177,14 @@
     cap.classList.remove('hit'); void cap.offsetWidth; cap.classList.add('hit');
     setTimeout(() => cap.classList.remove('hit'), 160);
   };
-  for (const c of caps) c.addEventListener('click', () => say(c, c.dataset.k.split(' ')[0].replace(/^ $/, 'space').replace('Enter', 'enter').replace('Escape', 'esc')));
+  for (const c of caps) c.addEventListener('click', () => say(c, c.dataset.k.split(' ')[0] || 'space'));
 
   document.addEventListener('keydown', e => {
-    if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('button, a, summary')) return; // let the focused control act
     if (e.key === 'T' && !boardVisible) { // T anywhere cycles the hero's colors, like in r3
       run++; chip.innerHTML = '';
-      setPalette(PALETTES[(PALETTES.indexOf(palette) + 1) % PALETTES.length]);
+      nextPalette();
       return;
     }
     if (!boardVisible) return;
@@ -196,6 +193,6 @@
     if (e.key === ' ' && e.target === document.body) e.preventDefault(); // space shows the key instead of scrolling
     const label = { ' ': 'space', Enter: 'enter', Escape: 'esc' }[e.key] || e.key;
     say(cap, label);
-    if (e.key === 'T') setPalette(PALETTES[(PALETTES.indexOf(palette) + 1) % PALETTES.length]);
+    if (e.key === 'T') nextPalette();
   });
 })();
