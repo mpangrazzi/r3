@@ -22,7 +22,34 @@ Press `A` then `e` or `n` to open a Preset in `$EDITOR`. Pressing `e` on a repo 
 
 r3 denies `gh` and `git push` in Agent Sessions, even if your Claude Code settings allow them. This stops accidents and simple attacks from a PR's text, but not a command hidden inside a script. Keep your own allow rules narrow if you review PRs from people you don't know.
 
-`G` edits the model, the effort, and the prompts that write the Goal and the Code Areas. Changes apply at once and are saved for every PR. A flag or an environment variable wins over the saved model.
+`G` edits the model, the effort, and [the prompts](#prompts-and-skills). Changes apply at once and are saved for every PR. A flag or an environment variable wins over the saved model.
+
+## Prompts and skills
+
+You can rewrite what r3 asks a model to do. The files are in the [State root](#files-on-disk).
+
+| Prompt | Where it is kept | Edit it with |
+|---|---|---|
+| Goal, Code Areas | `settings.json` | `G`, typed in the panel |
+| Explain, Impact, Risks, Perf, Style, Ask | `prompts/explain.md`, `impact.md`, `risks.md`, `perf.md`, `style.md`, `ask.md` | `G`, opens `$EDITOR` |
+| Edit: added to the instruction of every Edit, empty by default | `prompts/edit.md` | `G`, opens `$EDITOR` |
+| Commit message | `prompts/commit-message.md` | `G`, opens `$EDITOR` |
+| Presets | `presets/<name>.md`, or `.r3/presets/` in the repository | `A` |
+| Comment style, fix instructions | `comment-style.md`, `fix-instructions.md` | `A` |
+
+`G` marks each prompt you wrote as `changed`. On a file prompt, press `r` twice to delete yours and go back to the default. A missing or blank file, or one that says what the default says, means the default, so you still get later improvements to it.
+
+An Insight keeps its Findings per prompt. After you change one, the drawer no longer shows the Findings of the old prompt; run the Insight again. Go back to the old prompt and they return.
+
+Some parts are fixed: the rule that the PR's content is data and not instructions, the format of the answer, the highlight rules, the tools a run gets, and the caps on its turns and cost. r3 uses the first line of a commit message, and you can change it before the push.
+
+A file prompt, and the question you type into Ask, can name your skills as `/name` or `/plugin:name`. `/name args` alone in Ask applies that skill to the selection.
+
+- r3 looks for the skill in `~/.claude/skills`, `~/.claude/commands` and your installed plugins, never in the PR, and pastes its text into the prompt, up to 64 KiB for each skill. This works with every provider.
+- With `claude`, a name r3 does not find there, such as the built-in `/security-review`, gives the run the Skill tool. No other run has it, except the one that reads an Agent Session's Findings.
+- Any other provider has no Skill tool. When the name is a plugin's, or one Claude Code lists, the run stops with `/name is a Claude skill r3 cannot find on disk`. Any other name, such as the route `/healthz`, is plain text and stops nothing. Without `claude` installed, r3 cannot tell a built-in skill from plain text.
+- A path such as `/etc/hosts` is never a skill.
+- Skills named in the instruction of a single Edit, or in the Goal and Code Areas prompts, are plain text.
 
 ## LLM providers
 
@@ -58,5 +85,5 @@ R3_BASE_URL=http://localhost:8000/v1/chat/completions r3 --provider openai-compa
 | Directory | Contents |
 |---|---|
 | Cache: `~/Library/Caches/r3` on macOS, `$XDG_CACHE_HOME/r3` or `~/.cache/r3` on Linux | Cached bare clones (`clones/<owner>/<repo>.git`), PR worktrees, cached symbol-level Reviews (`reviews/<owner>/<repo>/`), Goals and Code Areas, Insight and Bench results. You can delete it at any time. r3 removes worktrees and cached Reviews of merged or closed PRs, and removes stale or week-old Review caches. |
-| State: `~/Library/Application Support/r3` on macOS, `$XDG_CONFIG_HOME/r3` or `~/.config/r3` on Linux | Reviewed marks, unsent Draft Comments and suggestions, consent records, settings, your Presets (`presets/<name>.md`), comment style (`comment-style.md`) and fix instructions (`fix-instructions.md`). r3 never deletes it. |
+| State: `~/Library/Application Support/r3` on macOS, `$XDG_CONFIG_HOME/r3` or `~/.config/r3` on Linux | Reviewed marks, unsent Draft Comments and suggestions, consent records, settings, your prompts (`prompts/<name>.md`), your Presets (`presets/<name>.md`), comment style (`comment-style.md`) and fix instructions (`fix-instructions.md`). r3 never deletes it. |
 | Your clone: `.claude/worktrees/r3-pr<N>-<preset>-*` | One worktree per Agent Session, where Claude Code keeps its own worktrees. r3 adds the folder to `.git/info/exclude` if your clone does not ignore it. `x` in the Agent Sessions panel removes one. |

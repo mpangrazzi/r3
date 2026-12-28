@@ -22,7 +22,7 @@ In the Goal, Code Areas, Change roles and Findings, the model highlights a few w
 
 From any selection you can:
 
-- Run an **Insight**: Explain, Impact, Risks, Perf, Style, Tests, Bench, or Ask.
+- Run an **Insight**: Explain, Impact, Risks, Perf, Style, Tests, Bench, or Ask. You can [rewrite the prompts](configuration.md#prompts-and-skills) of the ones a model runs, and name your own skills in them.
 - Turn a **Finding** into a Draft Comment.
 - Ask an agent for an **Edit**. The agent works in its own worktree. You review its diff, then send it as a GitHub suggestion or as a pushed commit.
 - Start a **Preset**, your saved review instructions, as a background **Agent Session**, read its Findings in r3, then turn them into Draft Comments or have the session fix them.
@@ -146,7 +146,7 @@ The main keys:
 | `A` | Presets and Agent Sessions (`ctrl+a` in the inbox) |
 | `{` `}` | Previous or next PR in a stack |
 | `o`, `O` | Open the current diff file and line in `$EDITOR` (or `$VISUAL`), open the PR on GitHub |
-| `g` twice, `G`, `T` | Have the model write the Overview (Goal, Code Areas, Change roles), analysis settings, next colors |
+| `g` twice, `G`, `T` | Have the model write the Overview (Goal, Code Areas, Change roles), analysis settings and prompts, next colors |
 | `q` | Quit, or go back to the inbox |
 
 ## Mouse
