@@ -215,10 +215,6 @@ func expect(t *testing.T, frame string, want, notWant []string) {
 	}
 }
 
-func calledWith(calls []apptest.Call, args ...string) bool {
-	return slices.ContainsFunc(calls, func(c apptest.Call) bool { return slices.Equal(c.Args, args) })
-}
-
 func calledPrefix(calls []apptest.Call, prefix ...string) bool {
 	return slices.ContainsFunc(calls, func(c apptest.Call) bool {
 		return len(c.Args) >= len(prefix) && slices.Equal(c.Args[:len(prefix)], prefix)

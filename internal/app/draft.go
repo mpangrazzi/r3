@@ -126,19 +126,6 @@ func SuggestionTarget(c *analysis.Change, lo, hi int) (DraftComment, string, str
 	return d, strings.Join(code, "\n"), ""
 }
 
-// DraftsAt lists the indices into d.Comments anchored to line i of c.
-func DraftsAt(d Draft, c *analysis.Change, i int) (idx []int) {
-	if c == nil || i < 0 || i >= len(c.Lines) {
-		return nil
-	}
-	for k, dc := range d.Comments {
-		if dc.Path == c.File && NumOn(c.Lines[i], dc.Side) == dc.Line {
-			idx = append(idx, k)
-		}
-	}
-	return idx
-}
-
 // ToReview converts a Draft into GitHub ReviewComments.
 func (d Draft) ToReview() []github.ReviewComment {
 	cs := make([]github.ReviewComment, 0, len(d.Comments))

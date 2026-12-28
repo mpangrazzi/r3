@@ -2,8 +2,6 @@ package app
 
 import (
 	"cmp"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
@@ -13,23 +11,9 @@ import (
 // when it has no enclosing symbol (no grammar or outside every symbol).
 const ExpandFallbackLines = 25
 
-// ContextSpans returns the unchanged head-side file lines an expanded Change
-// shows around and between c's own lines: fill[i] goes before c.Lines[i], and
-// fill[len(c.Lines)] after the last of them.
-func ContextSpans(wtPath string, c *analysis.Change, level int) (fill [][]analysis.Line) {
-	if c == nil || level == 0 || wtPath == "" {
-		return nil
-	}
-	b, err := os.ReadFile(filepath.Join(wtPath, c.File))
-	if err != nil {
-		return nil
-	}
-	text := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-	return ContextSpansFromLines(text, c, level)
-}
-
-// ContextSpansFromLines computes the same spans as ContextSpans using pre-read
-// head-side file lines, avoiding repeated disk reads while scrolling.
+// ContextSpansFromLines returns the unchanged lines of text, the head-side file,
+// that an expanded Change shows around and between c's own lines: fill[i] goes
+// before c.Lines[i], and fill[len(c.Lines)] after the last of them.
 func ContextSpansFromLines(text []string, c *analysis.Change, level int) (fill [][]analysis.Line) {
 	if c == nil || level == 0 || len(text) == 0 {
 		return nil

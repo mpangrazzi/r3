@@ -118,17 +118,6 @@ func PresetFor(r *repo.Repo, wt repo.Worktree, name string) (PresetInfo, bool) {
 	return PresetInfo{}, false
 }
 
-// Presets lists the Preset names: the shipped ones and the Reviewer's files,
-// sorted.
-func Presets() []string {
-	ps := PresetsFor(nil, repo.Worktree{})
-	names := make([]string, len(ps))
-	for i, p := range ps {
-		names[i] = p.Name
-	}
-	return names
-}
-
 // PresetFileFor returns the user State file for Preset name, seeding it from
 // the active repo or built-in Preset when missing so editing never mutates the
 // repository working tree.
@@ -149,13 +138,6 @@ func PresetFileFor(r *repo.Repo, wt repo.Worktree, name string) (string, error) 
 		def = p.Text + "\n"
 	}
 	return seed(path, def)
-}
-
-// PresetFile is the file that holds Preset name, written from the shipped
-// text first if it does not exist yet, so that it can be opened in an editor.
-// A new name starts from a short template.
-func PresetFile(name string) (string, error) {
-	return PresetFileFor(nil, repo.Worktree{}, name)
 }
 
 // CommentStyleFile is the file that holds the comment style, seeded from
@@ -187,12 +169,6 @@ func loadText(def string, parts ...string) string {
 		}
 	}
 	return def
-}
-
-// Preset is the text of Preset name.
-func Preset(name string) string {
-	p, _ := PresetFor(nil, repo.Worktree{}, name)
-	return p.Text
 }
 
 // AgentSession is an Agent Session r3 started, with the PR and Preset its

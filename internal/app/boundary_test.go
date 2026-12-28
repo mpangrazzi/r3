@@ -4,7 +4,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -89,16 +88,13 @@ func TestPlaceThreadsAndFindHits(t *testing.T) {
 	}
 }
 
-func TestContextSpansReadsWorktree(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\nthree\nfour\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+func TestContextSpansFromLines(t *testing.T) {
+	text := []string{"one", "two", "three", "four"}
 	c := &analysis.Change{
 		File:  "a.txt",
 		Lines: []analysis.Line{{Kind: '+', New: 3, Text: "three"}},
 	}
-	fill := app.ContextSpans(dir, c, 2)
+	fill := app.ContextSpansFromLines(text, c, 2)
 	if len(fill) != 2 || len(fill[0]) != 2 || len(fill[1]) != 1 {
 		t.Fatalf("unexpected context spans: %+v", fill)
 	}
