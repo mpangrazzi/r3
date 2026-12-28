@@ -1634,7 +1634,7 @@
       class: 'btn btn-primary btn-sm',
       onclick: () => {
         if (hasUnreviewed && !st.parsing) {
-          stepUnreviewed(1);
+          stepUnreviewed(1, true);
         } else {
           const first = firstVisibleChangeId(st);
           if (first) jumpToChange(areaOfChange(first), first, 'tree');
@@ -3482,7 +3482,7 @@
     }
   }
 
-  function stepUnreviewed(delta) {
+  function stepUnreviewed(delta, fromTop = false) {
     const st = ui.state;
     if (!st || st.screen !== 'pr' || st.parsing) return false;
     const all = [];
@@ -3494,14 +3494,19 @@
       }
     }
     if (all.length === 0) return false;
-    let curIdx = all.findIndex((x) => x.id === ui.activeChangeId);
-    if (ui.treeCursor && ui.treeCursor.kind === 'area') {
-      // On a Code Area header the cursor sits before its first Change, as in the TUI.
-      curIdx = all.findIndex((x) => x.areaIdx === ui.treeCursor.areaIdx);
-      if (curIdx >= 0 && delta > 0) curIdx--;
-    } else if (ui.prTab === 'map' && curIdx >= 0) {
-      // On the Map no Change is open yet, so the selected one counts, as in the TUI.
-      curIdx -= delta;
+    let curIdx = -1;
+    if (!fromTop) {
+      // On the Map's selected Code Area, or on a Code Area header, the cursor
+      // sits before that Code Area's first Change, as in the TUI.
+      const headerArea = ui.prTab === 'map'
+        ? ((st.areas || []).filter((a) => !a.noise)[ui.mapSelectedIdx] || {}).index
+        : (ui.treeCursor && ui.treeCursor.kind === 'area' ? ui.treeCursor.areaIdx : undefined);
+      if (headerArea !== undefined) {
+        curIdx = all.findIndex((x) => x.areaIdx === headerArea);
+        if (curIdx >= 0 && delta > 0) curIdx--;
+      } else {
+        curIdx = all.findIndex((x) => x.id === ui.activeChangeId);
+      }
     }
     for (let step = 1; step <= all.length; step++) {
       const idx = curIdx < 0

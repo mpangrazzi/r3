@@ -53,8 +53,10 @@ type Change struct {
 	// Role is a one-line explanation of what this Change contributes to its
 	// Theme, filled by the Overview LLM when available.
 	Role string
-	// Unnamed is set when Symbol is a stand-in (the file name, or a hunk's
-	// position and header) rather than a symbol, so symbol risk rules skip it.
+	// Unnamed is set when Symbol names no code: the file name, or a hunk
+	// outside the symbols a grammar found, where git's header is the code
+	// above the edit rather than around it. Symbol risk rules skip it. A hunk
+	// with no grammar is not Unnamed: its header is the best name there is.
 	Unnamed bool
 }
 

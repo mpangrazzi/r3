@@ -302,9 +302,9 @@ func checkClaudeLogin(c *DoctorCheck, label, also string) {
 		c.Status = CheckWarn
 		c.Detail = label + " (found; could not check login with claude auth status: " + why + also + ")"
 	case !*st.LoggedIn:
-		c.Status = CheckFail
+		c.Status = CheckWarn
 		c.Detail = label + " (not logged in" + also + ")"
-		c.Fix = "claude auth login"
+		c.Fix = "claude auth login (or run with --no-llm)"
 	default:
 		c.Detail = label + " (logged in" + also + ")"
 	}

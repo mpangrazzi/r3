@@ -363,7 +363,7 @@ func anyPartMatches(parts, patterns []string) bool {
 func riskOf(c *Change, globHit int) string {
 	var parts []string
 	if !c.Unnamed {
-		parts = identParts(c.Symbol)
+		parts = identParts(strings.TrimPrefix(c.Symbol, path.Base(c.File)+":"))
 	}
 	for i := range firstContentRule {
 		r := riskRules[i]

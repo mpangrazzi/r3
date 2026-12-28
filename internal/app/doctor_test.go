@@ -132,7 +132,7 @@ func TestRunDoctorClaudeLogin(t *testing.T) {
 		detail, fix  string
 	}{
 		{"logged in", `[ "$*" = "auth status --json" ] && echo '{"loggedIn":true}'`, CheckOK, "claude/sonnet (logged in)", ""},
-		{"logged out", `[ "$*" = "auth status --json" ] && echo '{"loggedIn":false}'; exit 1`, CheckFail, "claude/sonnet (not logged in)", "claude auth login"},
+		{"logged out", `[ "$*" = "auth status --json" ] && echo '{"loggedIn":false}'; exit 1`, CheckWarn, "claude/sonnet (not logged in)", "claude auth login (or run with --no-llm)"},
 		{"unknown", "exit 3", CheckWarn, "claude/sonnet (found; could not check login", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

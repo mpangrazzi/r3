@@ -364,9 +364,11 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 		return []*Change{c}
 	}
 	var base, head symbols
+	parsed := false
 	if blob != nil {
 		needHead := !f.IsDelete && grammars[path.Ext(f.NewName)] != nil
 		needBase := !f.IsNew && grammars[path.Ext(f.OldName)] != nil
+		parsed = needHead || needBase
 		var headSpans, baseSpans []lineSpan
 		if needHead {
 			headSpans = make([]lineSpan, len(f.TextFragments))
@@ -463,7 +465,7 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 			c = &Change{Symbol: l.key, File: file, Kind: kind}
 			switch {
 			case hunkName[l.key] != "":
-				c.Symbol, c.Unnamed = hunkName[l.key], true
+				c.Symbol, c.Unnamed = hunkName[l.key], parsed
 			case !base.has(l.key):
 				c.Kind = "added"
 			case !head.has(l.key):

@@ -151,6 +151,37 @@ func TestRiskByAddedContent(t *testing.T) {
 	}
 }
 
+func TestRiskSymbolRulesMatchTheHunkHeaderWhereNoGrammarPlacesTheEdit(t *testing.T) {
+	body := func(head, ok string) string {
+		return head + "\n    a = 1\n    b = 2\n    c = 3\n    ok = " + ok + "\n    ok\n"
+	}
+	want := map[string]string{
+		"src/lib.rs":         "secrets",
+		"src/main.c":         "secrets",
+		"app/user.rb":        "auth",
+		"src/token_store.rs": "",
+	}
+	header := map[string]string{
+		"src/lib.rs":         "fn check_password(p: &str) -> bool {",
+		"src/main.c":         "int verify_token(char *t) {",
+		"app/user.rb":        "def authenticate(user)",
+		"src/token_store.rs": "fn load() -> u8 {",
+	}
+	base, head := map[string]string{}, map[string]string{}
+	for f, h := range header {
+		base[f], head[f] = body(h, "true"), body(h, "false")
+	}
+	got := map[string]string{}
+	for _, c := range analyze(t, base, head).Changes {
+		got[c.File] = c.Risk
+	}
+	for f, w := range want {
+		if g, ok := got[f]; !ok || g != w {
+			t.Errorf("%s: risk %q (present %v), want %q", f, g, ok, w)
+		}
+	}
+}
+
 func TestRiskSymbolRulesMatchIdentifierPartsOfRealSymbols(t *testing.T) {
 	want := map[string]string{
 		"api_token": "secrets", "access_token": "secrets", "get_token": "secrets",
