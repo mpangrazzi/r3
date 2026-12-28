@@ -122,6 +122,22 @@ func TestAgentSessionRunsThePresetIsolatedInItsOwnWorktree(t *testing.T) {
 	}
 }
 
+func TestALoggedOutClaudeStartsNoAgentSessionAndSaysHowToLogIn(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1}) // no Overview
+	h.Reply("claude", apptest.Reply{Args: []string{"agents"}, Stdout: "[]"})
+	h.Reply("claude", apptest.Reply{Args: []string{"auth", "status", "--json"}, Code: 1, Stdout: `{"loggedIn":false,"authMethod":"none"}`})
+	h.Reply("claude", apptest.Reply{Args: []string{"--bg"}, Stdout: "backgrounded · abc12345 · r3 acme/widgets#7 deep\n"})
+	s := h.Open("7", 140, 40)
+
+	s.Keys("A", "enter", "enter", "y")
+
+	expect(t, s.Frame(), []string{"Agent Session not started: claude is not logged in. Fix: claude auth login"}, nil)
+	if cs := bgCalls(h); len(cs) != 0 {
+		t.Errorf("a logged-out claude must not start a session that can only wait for a login: %q", cs[0].Args)
+	}
+}
+
 // sessionFindings is a finished deep session on widgets whose fork reports
 // two Findings, one on a diff line and one off it, with the panel's session
 // row selected.

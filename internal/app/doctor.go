@@ -3,7 +3,6 @@ package app
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -286,22 +285,12 @@ func checkLLM(o Options) DoctorCheck {
 func checkClaudeLogin(c *DoctorCheck, label, also string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "claude", "auth", "status", "--json")
-	// A shell shim's child can hold stdout open after the kill.
-	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
-	var st struct {
-		LoggedIn *bool `json:"loggedIn"`
-	}
+	in, err := agent.LoggedIn(ctx)
 	switch {
-	case json.Unmarshal(out, &st) != nil || st.LoggedIn == nil:
-		why := "no loggedIn in its output"
-		if err != nil {
-			why = err.Error()
-		}
+	case err != nil:
 		c.Status = CheckWarn
-		c.Detail = label + " (found; could not check login with claude auth status: " + why + also + ")"
-	case !*st.LoggedIn:
+		c.Detail = label + " (found; could not check login with claude auth status: " + err.Error() + also + ")"
+	case !in:
 		c.Status = CheckWarn
 		c.Detail = label + " (not logged in" + also + ")"
 		c.Fix = "claude auth login (or run with --no-llm)"

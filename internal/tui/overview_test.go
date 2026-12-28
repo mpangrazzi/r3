@@ -205,6 +205,9 @@ func TestDeterministicViewStaysWhenTheOverviewCannotRun(t *testing.T) {
 		{"no structured output", func(h *apptest.Harness) {
 			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Stdout: `{"type":"result","subtype":"success","is_error":false,"result":"I could not group these."}`})
 		}, []string{"g", "g"}, "Goal and Code Areas failed: claude: no_structured_output: I could not group these."},
+		{"a reply that only reads like a login error", func(h *apptest.Harness) {
+			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Stdout: `{"type":"result","subtype":"success","is_error":false,"result":"Not logged in users get a 401 here."}`})
+		}, []string{"g", "g"}, "Goal and Code Areas failed: claude: no_structured_output: Not logged in users get a 401 here."},
 		{"a failed run", func(h *apptest.Harness) {
 			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1, Stdout: `{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["too many turns"]}`})
 		}, []string{"g", "g"}, "Goal and Code Areas failed: claude: error_max_turns: too many turns"},
@@ -214,6 +217,19 @@ func TestDeterministicViewStaysWhenTheOverviewCannotRun(t *testing.T) {
 		{"claude has no credential, worded otherwise", func(h *apptest.Harness) {
 			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1, Stdout: `{"type":"result","subtype":"success","is_error":true,"api_error":"no_credential","result":"Nicht angemeldet"}`})
 		}, []string{"g", "g"}, "Goal and Code Areas failed: claude is not logged in. Fix: claude auth login"},
+		// codex 0.165 and agy 1.6 with no login, as captured.
+		{"codex logged out", func(h *apptest.Harness) {
+			h.Options.Provider = "codex"
+			h.Fake("codex")
+			h.Reply("codex", apptest.Reply{Args: []string{"exec"}, Code: 1, Stderr: "ERROR: Reconnecting... 5/5\n" +
+				"ERROR: unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a71149a4ab627a9b-MXP, request id: req_6c25ca022db84fca9480aa38dae3101d\n"})
+		}, []string{"g", "g"}, "Goal and Code Areas failed: codex is not logged in. Fix: codex login"},
+		{"agy logged out", func(h *apptest.Harness) {
+			h.Options.Provider = "agy"
+			h.Fake("agy")
+			h.Reply("agy", apptest.Reply{Args: []string{"-p"}, Code: 1, Stderr: "Error: authentication timed out.\nerror: authentication failed or timed out\n",
+				Stdout: `{"conversation_id":"","status":"ERROR","response":"","error":"authentication failed or timed out","duration_seconds":0,"num_turns":0,"finished_reason":"error"}`})
+		}, []string{"g", "g"}, "Goal and Code Areas failed: agy is not logged in. Fix: agy login"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := apptest.New(t, sizes)

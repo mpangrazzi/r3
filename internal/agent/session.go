@@ -57,10 +57,14 @@ func ResumeSession(s Session, prompt string) error {
 }
 
 // background runs claude with args in dir and returns the short id of the
-// background session it reports.
+// background session it reports. A logged-out claude still starts one, which
+// can only wait for a login, so that is refused first.
 func background(dir string, args ...string) (string, error) {
 	if _, err := exec.LookPath("claude"); err != nil {
 		return "", ErrNoClaude
+	}
+	if in, err := LoggedIn(context.Background()); err == nil && !in {
+		return "", ErrNotLoggedIn
 	}
 	cmd := exec.Command("claude", args...)
 	cmd.Dir = dir

@@ -48,6 +48,7 @@ func runAgy(ctx context.Context, model string, j Job, out any) error {
 	var res struct {
 		Status           string          `json:"status"`
 		Response         string          `json:"response"`
+		Error            string          `json:"error"`
 		StructuredOutput json.RawMessage `json:"structured_output"`
 	}
 	if err := json.Unmarshal(stdout, &res); err != nil || res.Status == "" {
@@ -63,6 +64,9 @@ func runAgy(ctx context.Context, model string, j Job, out any) error {
 		}
 		detail = cmp.Or(detail, "empty or non-JSON output")
 		return &Error{Subtype: "no_result", Detail: detail, Err: runErr}
+	}
+	if res.Error == "authentication failed or timed out" { // with no login, after agy waits for a browser sign-in
+		return errAgyNotLoggedIn
 	}
 	if res.Status != "SUCCESS" {
 		return &Error{Subtype: res.Status, Detail: firstLine(res.Response)}

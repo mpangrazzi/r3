@@ -1,11 +1,45 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
+
+func TestLoggedInStopsClaudeAndWhatItStartedWhenItRunsTooLong(t *testing.T) {
+	bin := t.TempDir()
+	pidFile := filepath.Join(bin, "sleep.pid")
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nsleep 30 &\necho $! > "+pidFile+"\nwait\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	if _, err := LoggedIn(ctx); err == nil {
+		t.Fatal("want an error when claude does not answer in time")
+	}
+
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
+	for deadline := time.Now().Add(2 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("claude's child %d still runs after LoggedIn gave up", pid)
+		}
+	}
+}
 
 func TestExpandSkillsInlinesOnlyUserOnlySkills(t *testing.T) {
 	home := t.TempDir()

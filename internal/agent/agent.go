@@ -69,8 +69,28 @@ type Job struct {
 // ErrNoClaude means the claude CLI is not on PATH.
 var ErrNoClaude = errors.New("claude is not installed")
 
-// ErrNotLoggedIn means claude ran but has no account to run on.
-var ErrNotLoggedIn = errors.New("claude is not logged in. Fix: claude auth login")
+// ErrNotLoggedIn and its codex and agy kin mean the CLI ran but has no
+// account to run on.
+var (
+	ErrNotLoggedIn      = errors.New("claude is not logged in. Fix: claude auth login")
+	errCodexNotLoggedIn = errors.New("codex is not logged in. Fix: codex login")
+	errAgyNotLoggedIn   = errors.New("agy is not logged in. Fix: agy login")
+)
+
+// LoggedIn asks claude, without a model call, whether it has an account to
+// run on. An error means claude could not say.
+func LoggedIn(ctx context.Context) (bool, error) {
+	cmd := exec.CommandContext(ctx, "claude", "auth", "status", "--json")
+	setProcessGroup(cmd)
+	out, err := cmd.Output()
+	var st struct {
+		LoggedIn *bool `json:"loggedIn"`
+	}
+	if json.Unmarshal(out, &st) != nil || st.LoggedIn == nil {
+		return false, cmp.Or(err, errors.New("no loggedIn in its output"))
+	}
+	return *st.LoggedIn, nil
+}
 
 // Error is a run that ended without valid structured output.
 type Error struct {
@@ -143,6 +163,7 @@ func Run(ctx context.Context, j Job, out any) error {
 	}
 	var res struct {
 		Subtype          string          `json:"subtype"`
+		IsError          bool            `json:"is_error"`
 		Result           string          `json:"result"`
 		APIError         string          `json:"api_error"`
 		Errors           []string        `json:"errors"`
@@ -168,6 +189,9 @@ func Run(ctx context.Context, j Job, out any) error {
 		return claudeErr(res.Subtype, firstLine(strings.Join(res.Errors, "; ")), nil)
 	}
 	if len(res.StructuredOutput) == 0 || string(res.StructuredOutput) == "null" {
+		if !res.IsError { // result is the model's reply, which may say anything
+			return &Error{Subtype: "no_structured_output", Detail: firstLine(res.Result)}
+		}
 		return claudeErr("no_structured_output", firstLine(res.Result), nil)
 	}
 	if err := json.Unmarshal(res.StructuredOutput, out); err != nil {
@@ -176,8 +200,9 @@ func Run(ctx context.Context, j Job, out any) error {
 	return nil
 }
 
-// claudeErr is a failed claude run. Claude reports a missing login as an
-// ordinary result ("Not logged in · Please run /login"), so it is matched by text.
+// claudeErr is a failed claude run, with detail in claude's own words. Claude
+// reports a missing login as an ordinary result ("Not logged in · Please run
+// /login"), so it is matched by text.
 func claudeErr(subtype, detail string, err error) error {
 	if strings.Contains(detail, "Not logged in") {
 		return ErrNotLoggedIn

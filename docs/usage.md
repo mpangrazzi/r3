@@ -111,7 +111,7 @@ Each Finding takes one Decision: comment, fix or skip. r3 keeps what you did wit
 
 Agent Sessions need the `claude` CLI and a local clone, and use your own Claude Code permission settings. A PR opened through the cached bare clone, with `--no-llm`, or without `claude` does not offer `A`; pressing it says what to do instead, for example to run r3 from inside a clone of the PR's repository.
 
-If `claude` is not logged in, the Overview, Insights and Edits fail with `claude is not logged in. Fix: claude auth login`, and `r3 doctor` shows the same fix.
+If `claude` is not logged in, the Overview, Insights and Edits fail with `claude is not logged in. Fix: claude auth login`, an Agent Session does not start and says the same, and `r3 doctor` shows the same fix. A logged-out `codex` or `agy` fails the same way, with `codex login` or `agy login` as the fix. `agy` first waits about a minute for a browser sign-in.
 
 ## Keys
 

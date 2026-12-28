@@ -67,6 +67,10 @@ func runCodex(ctx context.Context, model string, j Job, out any) error {
 		if stderr.Len() > 0 {
 			detail = codexError(stderr.String())
 		}
+		// What the API answers a codex with no login, after codex's retries.
+		if strings.Contains(detail, "401 Unauthorized: Missing bearer or basic authentication") {
+			return errCodexNotLoggedIn
+		}
 		return &Error{Subtype: "no_result", Detail: detail, Err: firstErr(runErr, readErr)}
 	}
 	if err := json.Unmarshal(data, out); err != nil {
