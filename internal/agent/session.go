@@ -63,7 +63,10 @@ func background(dir string, args ...string) (string, error) {
 	if _, err := exec.LookPath("claude"); err != nil {
 		return "", ErrNoClaude
 	}
-	if in, err := LoggedIn(context.Background()); err == nil && !in {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	in, err := LoggedIn(ctx)
+	cancel()
+	if err == nil && !in {
 		return "", ErrNotLoggedIn
 	}
 	cmd := exec.Command("claude", args...)
