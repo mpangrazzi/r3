@@ -93,6 +93,14 @@ _Avoid_: Log, memory, past findings
 **Fix Instructions**:
 The Reviewer's instructions for how an Agent Session fixes the Findings they pick: by default test-first for bugs, a prototype when the fix is unclear, one commit per fix.
 
+**Review Skill**:
+The Reviewer's own way of reviewing, as a skill file r3 drafts from their past comments and they approve. Until they have one, the standard Review Skill r3 ships stands in.
+_Avoid_: Profile, model, persona
+
+**Lesson**:
+One proposed change to the Review Skill, shown with the Reviewer's comments behind it. It changes nothing until they accept it.
+_Avoid_: Suggestion (that is a GitHub suggestion), tip, insight
+
 **Review**:
 The batch of Draft Comments and Suggestions submitted to GitHub at once, with a verdict (approve, request changes, comment).
 _Avoid_: Feedback
