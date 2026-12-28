@@ -36,8 +36,9 @@ func EditOrigin(c DraftComment) *Origin {
 
 // What became of a Finding.
 const (
-	Unseen    = "not looked at" // the Reviewer never selected, opened or decided on it
-	Skipped   = "skipped"       // looked at, and not sent
+	Unseen    = "not looked at"    // the Reviewer never selected, opened or decided on it
+	Skipped   = "skipped"          // looked at, and neither marked nor sent
+	Marked    = "marked, not sent" // chosen for a comment or a fix that is not made or sent on yet
 	Commented = "commented"
 	Edited    = "edited" // sent with a changed text
 	Fixed     = "fixed"  // the Reviewer had it fixed, by an Edit or by its Agent Session
@@ -45,7 +46,7 @@ const (
 
 // outcomeRank orders what can become of a Finding: a later one replaces an
 // earlier one.
-var outcomeRank = []string{Unseen, Skipped, Commented, Edited, Fixed}
+var outcomeRank = []string{Unseen, Skipped, Marked, Commented, Edited, Fixed}
 
 // FindingOutcome is a Finding the Reviewer had, and what became of it.
 type FindingOutcome struct {
@@ -66,21 +67,23 @@ type ReviewRecord struct {
 	Findings    []FindingOutcome `json:"findings,omitempty"`
 }
 
-// prRecord is a PR's record file. Pending are the Insights' Findings, and
-// those of removed Agent Sessions, that await the next Review.
+// prRecord is a PR's record file.
 type prRecord struct {
-	Pending []FindingOutcome `json:"pending,omitempty"`
-	Reviews []ReviewRecord   `json:"reviews"`
+	Reviews []ReviewRecord `json:"reviews"`
 }
 
-// Submit sends d to GitHub as one Review, with body as its summary, then
-// records it. had is what the caller knows of the PR's Findings; Submit adds
-// what is on disk. When err is nil the Review is on GitHub, and note is "" or
+// Submit sends d to GitHub as one Review, with body as its summary, removes
+// the PR's draft file so that nothing posts it twice, then records the Review.
+// had is what the caller knows of the PR's Findings; Submit adds its Agent
+// Sessions'. When err is nil the Review is on GitHub, and note is "" or
 // why it could not be recorded, to add to a status line.
 func Submit(r *repo.Repo, pr github.PR, event, body string, d Draft, had []FindingOutcome) (note string, err error) {
 	id, err := github.SubmitReview(r.Owner, r.Name, pr.Number, pr.HeadSHA, event, body, d.ToReview())
 	if err != nil {
 		return "", err
+	}
+	if path, err := DraftPath(r.Owner, r.Name, pr.Number); err == nil {
+		_ = SaveDraft(path, Draft{})
 	}
 	for _, rv := range CachedReviews(r, pr.Number) {
 		had = append(had, rv.outcomes()...)
@@ -95,20 +98,8 @@ func Submit(r *repo.Repo, pr github.PR, event, body string, d Draft, had []Findi
 	return "", nil
 }
 
-// SavePending keeps what became of PR n's Findings so far for its next
-// Review, which another r3 may submit.
-func SavePending(r *repo.Repo, n int, had []FindingOutcome) error {
-	if len(had) == 0 {
-		return nil
-	}
-	return updateRecord(r, n, func(p *prRecord) {
-		p.Pending = slices.DeleteFunc(mergeOutcomes(p.Pending, had), func(o FindingOutcome) bool { return !p.news(o) })
-	})
-}
-
-// add appends rr, with what became of the Findings in p.Pending and had.
+// add appends rr, with what became of the Findings in had.
 func (p *prRecord) add(rr ReviewRecord, body string, had []FindingOutcome) {
-	all := mergeOutcomes(p.Pending, had)
 	var sent []FindingOutcome
 	for _, c := range rr.Comments {
 		if c.Origin == nil || c.Origin.Insight == editInsight {
@@ -124,21 +115,20 @@ func (p *prRecord) add(rr ReviewRecord, body string, had []FindingOutcome) {
 		sent = append(sent, FindingOutcome{*c.Origin, did})
 	}
 	for _, o := range rr.SummaryFrom {
-		isFinding := slices.ContainsFunc(all, func(f FindingOutcome) bool { return f.Origin == o })
 		switch {
-		case !isFinding: // a session's own summary
+		case o.File == "" && !slices.ContainsFunc(had, func(f FindingOutcome) bool { return f.Origin == o }): // a session's own summary
 		case strings.Contains(plainText(body), plainText(o.Text)):
 			sent = append(sent, FindingOutcome{o, Commented})
 		case strings.Contains(body, summaryAnchor(o.Finding)):
 			sent = append(sent, FindingOutcome{o, Edited})
 		}
 	}
-	for _, o := range mergeOutcomes(all, sent) {
+	for _, o := range mergeOutcomes(had, sent) {
 		if p.news(o) || slices.ContainsFunc(sent, func(s FindingOutcome) bool { return s.Origin == o.Origin }) {
 			rr.Findings = append(rr.Findings, o)
 		}
 	}
-	p.Pending, p.Reviews = nil, append(p.Reviews, rr)
+	p.Reviews = append(p.Reviews, rr)
 }
 
 // news reports whether no Review of p says as much of o's Finding already.
@@ -225,8 +215,8 @@ func plainText(s string) string {
 }
 
 // updateRecord changes PR n's record file with f. It holds a lock on the
-// folder, so that two r3 processes do not lose each other's Reviews, and
-// leaves a file it cannot read alone.
+// folder, so that two r3 processes do not lose each other's Reviews, but gives
+// up on one that keeps it for a second. It leaves a file it cannot read alone.
 func updateRecord(r *repo.Repo, n int, f func(*prRecord)) error {
 	path, err := store.State("record", r.Owner, r.Name, strconv.Itoa(n)+".json")
 	if err != nil {
@@ -240,8 +230,13 @@ func updateRecord(r *repo.Repo, n int, f func(*prRecord)) error {
 		return err
 	}
 	defer dir.Close() // unlocks
-	// Some network file systems have no locks: write without one there.
-	_ = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX)
+	// Any other error means the file system has no locks: write without one.
+	for try := 0; syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == syscall.EWOULDBLOCK; try++ {
+		if try == 50 {
+			return errors.New("another r3 is writing the record")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	var p prRecord
 	if err := store.ReadJSON(path, &p); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

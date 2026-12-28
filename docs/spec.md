@@ -229,8 +229,11 @@ Plus:
 
 ### Known limits (v1)
 
-- The record of submitted Reviews keeps what became of an Insight's Findings in memory until r3 leaves the PR or submits. A crash loses it, and `r3 serve` running beside an open TUI does not see it.
-- The record counts an Agent Session's Finding decided fix as fixed even if its Edit is discarded later, as the Review History does.
+- The record of submitted Reviews (ADR 0011) holds an Insight's Findings only if they were on show in the r3 run that submits. What an earlier run showed is forgotten, except in a Draft Comment, which keeps its origin; `r3 serve` never sees the TUI's.
+- An Edit accepted before a restart no longer knows its Finding, so the record does not say whether it was then delivered or discarded.
+- The record counts an Agent Session's Fix sent to the Deliver pane as fixed even if its Edit is discarded there, as the Review History does.
+- The record knows a Finding by its file, line and text. After a push that moves its line, a cached Finding counts as new: one skipped before can come back as not looked at, and one with a Draft Comment from before the push can be listed twice.
+- A comment edited on GitHub after it was posted no longer matches the record, so it passes for the Reviewer's own words.
 - The Review History records a Finding as commented once its Draft Comment is in the pending Review, and as fixed once its Fix is an accepted Edit. It does not follow the Draft Comment to submission or the Edit to delivery, so a comment deleted in `P` or an Edit discarded still counts. A later session re-checks commented and fixed Findings against the code, which bounds the harm.
 - No test discovery for TypeScript or JavaScript: the Tests Insight finds Go and Python tests only.
 - On a cold open, symbols arrive in one pass. The hunk-level tree shows first, then the whole symbol-level Review replaces it; parsing does not stream per file. A warm reopen for the same base and head commits loads the cached symbol-level Review directly.

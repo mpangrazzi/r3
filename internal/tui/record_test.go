@@ -3,6 +3,7 @@ package tui_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mpangrazzi/r3/internal/app"
@@ -74,20 +75,23 @@ func TestTheRecordSaysWhatBecameOfEachInsightFinding(t *testing.T) {
 	}
 }
 
-// Findings outlive r3: what was selected before a restart still counts, and
-// so does the origin of a Draft Comment.
-func TestTheRecordSurvivesARestartAndYApproves(t *testing.T) {
+// Nothing is on record before a Review is submitted. After a restart, a Draft
+// Comment still has its origin; the Findings not sent are forgotten.
+func TestOnlyASubmitRecordsAndADraftKeepsItsOriginOverARestart(t *testing.T) {
 	h := apptest.New(t, sizes)
 	canSubmit(h)
 	s := onLarge(t, h)
 	h.Reply("claude", findings(finding(sizeGo, 8, "Unseen"), finding(sizeGo, 8, "Kept"), finding(sizeGo, 8, "Seen")))
 	s.Keys(" ", "w", "1", "]", "C", "enter", "]") // a Code Area's Findings are not cached
 	s.Close()
+	if _, err := os.Stat(stateFile("record")); !os.IsNotExist(err) {
+		t.Errorf("a record without a submitted Review: %v", err)
+	}
 
 	s = h.Open("7", 120, 40)
 	s.Keys("Y", "Y")
 	expect(t, s.Frame(), []string{"Approved #7"}, []string{"could not record"})
-	became(t, lastRecord(t, 1), map[string]string{"Unseen": app.Unseen, "Kept": app.Commented, "Seen": app.Skipped})
+	became(t, lastRecord(t, 1), map[string]string{"Kept": app.Commented})
 }
 
 func TestTheRecordSaysWhatBecameOfAgentSessionFindings(t *testing.T) {
@@ -111,19 +115,37 @@ func TestTheRecordSaysWhatBecameOfAgentSessionFindings(t *testing.T) {
 }
 
 // Opening a session's page shows its first Finding without the Reviewer
-// choosing it, and removing the session does not lose the rest.
-func TestARemovedSessionsFindingsAreRecordedAndNotLookedAtIsNotSkipped(t *testing.T) {
+// choosing it, and skipping that one moves on to the second.
+func TestAFindingThePageMovedOnToIsNotLookedAt(t *testing.T) {
 	h := apptest.New(t, widgets)
 	canSubmit(h)
 	s, _ := sessionFindings(t, h)
-	s.Keys("enter", "s", "esc") // skips the first, on to the second
-	h.Reply("claude", apptest.Reply{Args: []string{"stop"}})
-	h.Reply("claude", apptest.Reply{Args: []string{"rm"}})
-	s.Keys("x")
-	h.Reply("claude", apptest.Reply{Args: []string{"agents"}, Stdout: "[]"})
-	s.Keys("x", "esc")
+	s.Keys("enter", "s", "esc", "esc")
 	submit(s, "ok")
 	became(t, lastRecord(t, 1), map[string]string{"This matters: 99 is a magic number. Name it.": app.Skipped, "Package doc is missing.": app.Unseen})
+}
+
+// Marking a Finding is not sending it: it is neither fixed nor skipped.
+func TestASessionFindingOnlyMarkedIsNotFixed(t *testing.T) {
+	h := apptest.New(t, widgets)
+	canSubmit(h)
+	s, _ := sessionFindings(t, h)
+	s.Keys("enter", "f", "c", "esc", "esc")
+	submit(s, "ok")
+	became(t, lastRecord(t, 1), map[string]string{"This matters: 99 is a magic number. Name it.": app.Marked, "Package doc is missing.": app.Marked})
+}
+
+func TestReadingOnInALongFindingIsLookingAtIt(t *testing.T) {
+	h := apptest.New(t, sizes)
+	canSubmit(h)
+	s := onLarge(t, h)
+	long := strings.TrimSpace(strings.Repeat("long text ", 300))
+	h.Reply("claude", findings(finding(sizeGo, 8, long), finding(sizeGo, 8, "Below it")))
+	s.Keys(" ", "1")
+	expect(t, s.Frame(), []string{"PgUp/PgDn"}, nil)
+	s.Keys("pgdown")
+	submit(s, "ok")
+	became(t, lastRecord(t, 1), map[string]string{long: app.Skipped, "Below it": app.Unseen})
 }
 
 func TestASessionsFixSentAsASuggestionIsFixed(t *testing.T) {
@@ -156,6 +178,8 @@ func TestAnEditFromAFindingIsFixedUnlessItIsDiscarded(t *testing.T) {
 		{"Suggestion deleted before submitting", []string{"D", "enter", "P", "x", "esc", "esc"}, app.Skipped},
 		{"Commit", []string{"D", "tab", "enter", "enter", "esc"}, app.Fixed},
 		{"discarded", []string{"D", "X", "X", "esc"}, app.Skipped},
+		{"not accepted yet", nil, app.Marked},
+		{"discarded before accepting", []string{"X", "X"}, app.Skipped},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := apptest.New(t, widgets)
@@ -164,9 +188,13 @@ func TestAnEditFromAFindingIsFixedUnlessItIsDiscarded(t *testing.T) {
 			h.Reply("claude", findings(finding(sizeGo, 8, "Use 100")))
 			s.Keys(" ", "1", "f")
 			h.Reply("claude", editReply(largeReturns("100")))
-			s.Keys("enter", "E", "a")
+			s.Keys("enter", "E")
+			if len(tc.keys) > 0 && tc.keys[0] == "D" {
+				s.Keys("a")
+			}
 			h.Reply("claude", messageReply("Use 100"))
 			s.Keys(tc.keys...)
+			s.Keys("esc") // off the Edit on show
 			submit(s, "ok")
 			became(t, lastRecord(t, 1), map[string]string{"Use 100": tc.did})
 		})

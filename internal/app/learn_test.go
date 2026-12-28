@@ -269,6 +269,21 @@ func TestLearnSendsNothingWithoutAYes(t *testing.T) {
 	nothingWritten(t, h)
 }
 
+func TestLearnSendsTheNewestCommentsThatFit(t *testing.T) {
+	rs := manyReviews(200)
+	for i := range rs {
+		rs[i].comments[0].body += strings.Repeat(" long", 1000)
+	}
+	h := learnHarness(t, rs)
+	proposes(h)
+	out, _ := learn(h, "y\n")
+	p := learnRuns(h)[0].Args[1]
+	sent := strings.Count(p, "\ncomment:\n")
+	if len(p) > 120_000 || sent < 40 || !strings.Contains(p, "Comment 1:") || !strings.Contains(out, fmt.Sprintf("The %d oldest do not fit", 200-sent)) {
+		t.Errorf("sent %d comments in %d bytes:\n%s", sent, len(p), out)
+	}
+}
+
 func TestLearnReadsEveryRepositoryNamedAndKeepsNamesOutOfTheSkill(t *testing.T) {
 	h := learnHarness(t, manyReviews(20))
 	h.Reply("gh", apptest.Reply{Args: search("gadgets"), Stdout: ghReviews("acme/gadgets", func() (rs []pastReview) {

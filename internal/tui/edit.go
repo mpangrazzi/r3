@@ -231,9 +231,6 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		default:
 			e.step, m.ed.show = accepted, nil
-			if e.origin != nil {
-				m.setOutcome(*e.origin, app.Fixed)
-			}
 			clear(m.fileLines)
 			e.sug, e.noSug = msg.sug, msg.noSug
 			e.via = byCommit

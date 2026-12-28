@@ -497,8 +497,8 @@ func Learn(ctx context.Context, in io.Reader, out io.Writer, dir string, repos [
 	}
 	job, sent := agent.LearnJob(model, o.Effort, os.TempDir(), skill.text, repoRules.String(), minEvidence, comments)
 	what := "They go"
-	if sent < len(comments) {
-		what = fmt.Sprintf("The newest %d go", sent)
+	if left := len(comments) - sent; left > 0 {
+		what = fmt.Sprintf("The %d oldest do not fit in one run, so r3 leaves them out. The others go", left)
 	}
 	fmt.Fprintf(out, "\n%s to claude (%s), under your own login, with the lines of code they are on.\n", what, agent.ProviderLabel(model))
 	if ok, err := con.yes("Send them?"); err != nil || !ok {

@@ -1755,7 +1755,7 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 		writeErr(w, http.StatusConflict, "Review submission is in progress")
 		return
 	}
-	screen, gen, rp, pr, d, dPath := s.screen, s.gen, s.repo, s.pr, s.draft, s.draftPath
+	screen, gen, rp, pr, d := s.screen, s.gen, s.repo, s.pr, s.draft
 	if screen != screenPR || rp == nil || app.IsCommit(pr) {
 		s.mu.Unlock()
 		writeErr(w, http.StatusBadRequest, "no active pull request to review")
@@ -1791,9 +1791,6 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 		}()
 		if note, err = app.Submit(rp, pr, event, reviewBody, d, nil); err != nil {
 			return err
-		}
-		if dPath != "" {
-			_ = app.SaveDraft(dPath, app.Draft{})
 		}
 		s.mu.Lock()
 		if s.gen == gen {

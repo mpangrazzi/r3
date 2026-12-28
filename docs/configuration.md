@@ -45,9 +45,11 @@ Some parts are fixed: the rule that the PR's content is data and not instruction
 
 A file prompt, and the question you type into Ask, can name your skills as `/name` or `/plugin:name`. `/name args` alone in Ask applies that skill to the selection.
 
-- r3 looks for the skill in `~/.claude/skills`, `~/.claude/commands` and your installed plugins, never in the PR, and pastes its text into the prompt, up to 64 KiB for each skill. This works with every provider.
+- r3 looks for the skill in `~/.claude/skills`, `~/.claude/commands` and your installed plugins, never in the PR, and pastes its text into the prompt. This works with every provider. The name may stand in backticks, quotes or bold.
+- The run may also read the skill's folder, except an Edit, which could change it: an Edit gets the skill's text alone.
+- A prompt and the text of its skills may take 64 KiB together. Over that, or when no Change fits next to them, the run stops and says so.
 - With `claude`, a name r3 does not find there, such as the built-in `/security-review`, gives the run the Skill tool. No other run has it, except the one that reads an Agent Session's Findings.
-- Any other provider has no Skill tool. When the name is a plugin's, or one Claude Code lists, the run stops with `/name is a Claude skill r3 cannot find on disk`. Any other name, such as the route `/healthz`, is plain text and stops nothing. Without `claude` installed, r3 cannot tell a built-in skill from plain text.
+- Any other provider has no Skill tool. When Claude Code lists the name as a skill, the run stops with `/name is a Claude skill r3 cannot find on disk`. Any other name, such as the route `/healthz`, is plain text and stops nothing. When `claude` cannot be asked, only a name from a plugin you have installed stops the run.
 - A path such as `/etc/hosts` is never a skill.
 - Skills named in the instruction of a single Edit, or in the Goal and Code Areas prompts, are plain text.
 
@@ -57,7 +59,7 @@ By default r3 runs every LLM job with `claude -p`, kept apart from the PR's own 
 
 Two other agent CLIs can do the same work with your own login ([ADR 0009](adr/0009-codex-and-agy-cli-backends.md)). Neither runs inside the PR's worktree, because both would start the PR's own MCP servers there.
 
-- `codex` reads the worktree inside codex's read-only sandbox, so it runs every Insight. It makes Edits in the workspace-write sandbox, which allows writes only in the worktree and turns the network off. The sandbox does not stop codex from reading files elsewhere on your machine. r3 does not use your `~/.codex/config.toml`, so set the model with `--model codex:NAME` and the effort with `--effort`; a custom codex provider does not work here.
+- `codex` reads the worktree inside codex's read-only sandbox, so it runs every Insight. It makes Edits in the workspace-write sandbox, which allows writes only in the worktree and turns the network off. The sandbox does not stop codex from reading files elsewhere on your machine. r3 does not use your `~/.codex/config.toml`, so set the model with `--model codex:NAME` and the effort with `--effort` (`high` suits the small models, which otherwise sometimes answer without reading the code); a custom codex provider does not work here.
 - `agy` sees only the prompt, like an HTTP provider. It can't run commands or read files.
 
 An HTTP provider can write the Goal, the Code Areas, and most Insights ([ADR 0008](adr/0008-http-providers-for-analysis-only.md)). It sees only the prompt and can't read the repository.
@@ -85,5 +87,5 @@ R3_BASE_URL=http://localhost:8000/v1/chat/completions r3 --provider openai-compa
 | Directory | Contents |
 |---|---|
 | Cache: `~/Library/Caches/r3` on macOS, `$XDG_CACHE_HOME/r3` or `~/.cache/r3` on Linux | Cached bare clones (`clones/<owner>/<repo>.git`), PR worktrees, cached symbol-level Reviews (`reviews/<owner>/<repo>/`), Goals and Code Areas, Insight and Bench results. You can delete it at any time. r3 removes worktrees and cached Reviews of merged or closed PRs, and removes stale or week-old Review caches. |
-| State: `~/Library/Application Support/r3` on macOS, `$XDG_CONFIG_HOME/r3` or `~/.config/r3` on Linux | Reviewed marks, unsent Draft Comments and suggestions, a record of each Review you submit (`record/<owner>/<repo>/<pr>.json`: its comments, and what became of each Finding; it never leaves your machine), consent records, settings, your prompts (`prompts/<name>.md`), your Presets (`presets/<name>.md`), comment style (`comment-style.md`) and fix instructions (`fix-instructions.md`). r3 never deletes it. |
+| State: `~/Library/Application Support/r3` on macOS, `$XDG_CONFIG_HOME/r3` or `~/.config/r3` on Linux | Reviewed marks, unsent Draft Comments and suggestions, a record of each Review you submit (`record/<owner>/<repo>/<pr>.json`, [what it holds](how-it-works.md#the-record-of-your-reviews)), consent records, settings, your prompts (`prompts/<name>.md`), your Presets (`presets/<name>.md`), comment style (`comment-style.md`) and fix instructions (`fix-instructions.md`). r3 never deletes it. |
 | Your clone: `.claude/worktrees/r3-pr<N>-<preset>-*` | One worktree per Agent Session, where Claude Code keeps its own worktrees. r3 adds the folder to `.git/info/exclude` if your clone does not ignore it. `x` in the Agent Sessions panel removes one. |

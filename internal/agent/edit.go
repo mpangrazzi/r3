@@ -1,6 +1,9 @@
 package agent
 
-import "strings"
+import (
+	"cmp"
+	"strings"
+)
 
 const editInstructions = `You are making a code change a reviewer asked for, in r3, a terminal review tool for GitHub pull requests.
 The Changes below are the part of the PR the reviewer selected. Each diff line starts with its line number in the PR head (blank for removed lines), then + added, - removed or a space for context.
@@ -27,9 +30,9 @@ func EditJob(standing, instruction string, s Scope, c Context) Job {
 	b.WriteString(editInstructions)
 	if standing != "" {
 		b.WriteString("\nThe reviewer's standing instructions for every change:\n" + standing + "\n")
-		j.giveSkills(&b, standing)
+		j.giveSkills(&b, "Edit prompt", standing)
 	}
-	writeSelection(&b, s, c, "The reviewer's instruction: "+instruction)
+	j.err = cmp.Or(j.err, writeSelection(&b, s, c, "The reviewer's instruction: "+instruction))
 	j.Prompt = b.String()
 	return j
 }

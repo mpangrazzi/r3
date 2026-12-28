@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -140,10 +141,10 @@ const (
 	changeLines     = 400 // diff lines shown when one Change is selected
 )
 
-// TaskKey identifies d's Task as a run sends it, the text of the skills it
-// names included.
-func (d InsightDef) TaskKey() string {
-	pasted, _, _ := PasteSkills(d.Task)
+// TaskKey identifies d's Task as a run sends it with q, the Ask question, the
+// text of the skills they name included.
+func (d InsightDef) TaskKey(q string) string {
+	pasted, _, _ := PasteSkills(d.Task+"\n"+q, true)
 	return fmt.Sprintf("%.8x", sha256.Sum256([]byte(d.Task+"\x00"+pasted)))
 }
 
@@ -158,14 +159,14 @@ func InsightJob(d InsightDef, s Scope, c Context, q string) Job {
 	} else {
 		b.WriteString("You see only the diff below, not the repository: say so rather than guess about code you cannot see.\n")
 	}
-	j.giveSkills(&b, d.Task+"\n"+q)
+	j.giveSkills(&b, d.Name+" prompt", d.Task+"\n"+q)
 	if d.Backend == Ask || len(SkillRefs(d.Task)) > 0 {
 		j.Kind = Question
 	}
 	if d.Backend == Ask {
 		d.Task += "\n\n" + askTask(q, j)
 	}
-	writeSelection(&b, s, c, d.Task)
+	j.err = cmp.Or(j.err, writeSelection(&b, s, c, d.Task))
 	j.Prompt = b.String()
 	return j
 }
@@ -189,8 +190,8 @@ func askTask(q string, j Job) string {
 }
 
 // writeSelection writes the PR's title and description, the task and the
-// Changes of s, cut to fit the prompt.
-func writeSelection(b *strings.Builder, s Scope, c Context, task string) {
+// Changes of s, cut to fit the prompt. It is an error when none fits.
+func writeSelection(b *strings.Builder, s Scope, c Context, task string) error {
 	body := c.Body
 	if len(body) > maxBody {
 		body = truncateRunes(body, maxBody) + "\n[description cut]"
@@ -207,10 +208,16 @@ func writeSelection(b *strings.Builder, s Scope, c Context, task string) {
 		b.WriteString(e)
 		kept++
 	}
+	if kept == 0 && len(s.Changes) > 0 {
+		return errNoRoom
+	}
 	if kept < len(s.Changes) {
 		fmt.Fprintf(b, "\n[truncated: %d of %d Changes did not fit and are not shown]\n", len(s.Changes)-kept, len(s.Changes))
 	}
+	return nil
 }
+
+var errNoRoom = errors.New("no Change fits next to what this run is asked to do: shorten it")
 
 func changeText(c *analysis.Change, max int) string {
 	var b strings.Builder
