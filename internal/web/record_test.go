@@ -54,7 +54,7 @@ func TestServeKeepsOriginsAndRecordsReviews(t *testing.T) {
 	if out := post("/api/pr/review/submit", `{"head_sha":"`+head+`","event":"COMMENT","summary":"ok"}`); out.Note != "" {
 		t.Errorf("note = %q", out.Note)
 	}
-	rs, err := app.ReviewRecords(apptest.Owner, apptest.Repo)
+	rs, err := app.ReviewRecords()
 	if err != nil || len(rs) != 1 {
 		t.Fatalf("records: %+v, %v", rs, err)
 	}

@@ -169,7 +169,7 @@ func TestRunLearnCommand(t *testing.T) {
 		{[]string{"--help"}, 0, "-forget"},
 	} {
 		var out, errBuf bytes.Buffer
-		if code := runLearn(tc.args, in, &out, &errBuf); code != tc.code || !strings.Contains(errBuf.String(), tc.want) || out.Len() > 0 {
+		if code := runLearn(tc.args, in, true, &out, &errBuf); code != tc.code || !strings.Contains(errBuf.String(), tc.want) || out.Len() > 0 {
 			t.Errorf("r3 learn %q: exit %d, want %d\n%s%s", tc.args, code, tc.code, out.String(), errBuf.String())
 		}
 	}

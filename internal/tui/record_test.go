@@ -25,7 +25,7 @@ func submit(s *apptest.Screen, summary string) {
 // lastRecord is the newest of the n Reviews on record.
 func lastRecord(t *testing.T, n int) app.ReviewRecord {
 	t.Helper()
-	rs, err := app.ReviewRecords("acme", "widgets")
+	rs, err := app.ReviewRecords()
 	if err != nil || len(rs) != n {
 		t.Fatalf("want %d Reviews on record, got %d, %v", n, len(rs), err)
 	}

@@ -35,7 +35,8 @@ type pastReview struct {
 	comments []inline
 }
 
-func ghReviews(full string, rs ...pastReview) string {
+// next is the cursor of the page after this one, or "".
+func ghReviews(next string, rs ...pastReview) string {
 	var prs []any
 	for _, r := range rs {
 		cs := []any{}
@@ -54,8 +55,7 @@ func ghReviews(full string, rs ...pastReview) string {
 			map[string]any{"databaseId": r.id, "submittedAt": at, "body": r.summary, "comments": map[string]any{"nodes": cs}}}}})
 	}
 	b, _ := json.Marshal(map[string]any{"data": map[string]any{
-		"repository": map[string]any{"nameWithOwner": full},
-		"search":     map[string]any{"pageInfo": map[string]any{"hasNextPage": false}, "nodes": prs}}})
+		"search": map[string]any{"pageInfo": map[string]any{"hasNextPage": next != "", "endCursor": next}, "nodes": prs}}})
 	return string(b)
 }
 
@@ -69,9 +69,25 @@ func manyReviews(n int) (rs []pastReview) {
 	return rs
 }
 
-func search(name string) []string {
-	return []string{"api", "graphql", "-f", "search=repo:acme/" + name + " is:pr reviewed-by:rita -author:rita updated:>=" +
+// search are the arguments of the search for the Reviewer's comments in the
+// repository full, after the page that ends at after.
+func search(full string, after ...string) []string {
+	args := []string{"api", "graphql", "-f", "search=repo:" + full + " is:pr reviewed-by:rita -author:rita updated:>=" +
 		time.Now().AddDate(-1, 0, 0).Format(time.DateOnly) + " sort:updated-desc"}
+	if len(after) > 0 {
+		args = append(args, "-f", "me=rita", "-f", "after="+after[0])
+	}
+	return args
+}
+
+// ghRepo has the fake GitHub know the repository called name by full, its name
+// of today, and find rs in it, by that name only.
+func ghRepo(h *apptest.Harness, name string, id int, full string, rs ...pastReview) {
+	owner, repo, _ := strings.Cut(name, "/")
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "graphql", "-f", "owner=" + owner, "-f", "repo=" + repo},
+		Stdout: fmt.Sprintf(`{"data":{"repository":{"databaseId":%d,"nameWithOwner":%q,"isPrivate":%t}}}`, id, full, id == 2)})
+	h.Reply("gh", apptest.Reply{Args: search(name), Stdout: ghReviews("")})
+	h.Reply("gh", apptest.Reply{Args: search(full), Stdout: ghReviews("", rs...)})
 }
 
 func learnHarness(t *testing.T, rs []pastReview) *apptest.Harness {
@@ -79,8 +95,7 @@ func learnHarness(t *testing.T, rs []pastReview) *apptest.Harness {
 	h := apptest.New(t, apptest.PR{Number: 7, Base: map[string]string{"a.go": "package a\n"}, Head: map[string]string{"a.go": "package a\n\nfunc A() {}\n"}})
 	h.Reply("claude", apptest.Reply{Args: []string{"auth", "status"}, Stdout: `{"loggedIn":true}`})
 	h.Reply("gh", apptest.Reply{Args: []string{"api", "user"}, Stdout: "rita\n"})
-	// GitHub has given the repository another name since the clone was made.
-	h.Reply("gh", apptest.Reply{Args: search("widgets"), Stdout: ghReviews("New-Owner/widgets", rs...)})
+	ghRepo(h, "acme/widgets", 1, "acme/widgets", rs...)
 	return h
 }
 
@@ -98,10 +113,42 @@ func learnRuns(h *apptest.Harness) (cs []apptest.Call) {
 	return cs
 }
 
+// reviewer is a terminal: it shows out, and types the next of answers at each
+// question. When there are none left, the input ends.
+type reviewer struct {
+	strings.Builder
+	in      io.Reader
+	keys    *io.PipeWriter
+	answers []string
+	sees    func(shown string) // called with each text r3 shows, if set
+}
+
+func newReviewer(answers string) *reviewer {
+	in, keys := io.Pipe()
+	lines := strings.SplitAfter(answers, "\n")
+	return &reviewer{in: in, keys: keys, answers: lines[:len(lines)-1]}
+}
+
+func (r *reviewer) Write(p []byte) (int, error) {
+	r.Builder.Write(p)
+	if r.sees != nil {
+		r.sees(string(p))
+	}
+	if strings.HasSuffix(string(p), "[y/N] ") || strings.HasSuffix(string(p), "> ") {
+		if len(r.answers) == 0 {
+			r.keys.Close()
+		} else {
+			io.WriteString(r.keys, r.answers[0])
+			r.answers = r.answers[1:]
+		}
+	}
+	return len(p), nil
+}
+
 func learn(h *apptest.Harness, answers string, repos ...string) (string, error) {
-	var out strings.Builder
-	err := app.Learn(context.Background(), strings.NewReader(answers), &out, h.Clone, repos, app.Options{})
-	return out.String(), err
+	r := newReviewer(answers)
+	err := app.Learn(context.Background(), r.in, r, h.Clone, repos, app.Options{})
+	return r.String(), err
 }
 
 func skillPath(h *apptest.Harness) string {
@@ -168,7 +215,8 @@ func TestLearnDraftsTheSkillFromTheReviewersOwnComments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{"acme/widgets: 30 comments on 30 PRs", "to claude (claude/sonnet), under your own login", failRule,
+	for _, want := range []string{"acme/widgets: 30 comments on 30 PRs", "These comments go to claude (claude/sonnet), under your own login", "repository names, file paths, PR numbers, and your Review Skill and rules",
+		"Reading your review comments", "press A and start the Preset mine", failRule,
 		"acme/widgets#1 a.go: Comment 1: what if this fails?", "r3 dropped 2 proposed rules", "fewer than 3 comments from 3 PRs", "names a command", "Wrote " + skillPath(h)} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
@@ -287,13 +335,15 @@ func TestLearnSendsTheNewestCommentsThatFit(t *testing.T) {
 
 func TestLearnReadsEveryRepositoryNamedAndKeepsNamesOutOfTheSkill(t *testing.T) {
 	h := learnHarness(t, manyReviews(20))
-	h.Reply("gh", apptest.Reply{Args: search("gadgets"), Stdout: ghReviews("acme/gadgets", func() (rs []pastReview) {
+	ghRepo(h, "ACME/widgets", 1, "acme/widgets")
+	ghRepo(h, "acme/widgets", 1, "acme/widgets", manyReviews(20)...)
+	ghRepo(h, "acme/gadgets", 2, "acme/gadgets", func() (rs []pastReview) {
 		for _, r := range manyReviews(10) {
 			r.id, r.author, r.at = r.id+500, "lena", r.at.Add(-100*time.Hour)
 			rs = append(rs, r)
 		}
 		return rs
-	}()...)})
+	}()...)
 	proposes(h, failHabit,
 		agent.ProposedRule{Rule: "In Gadgets, ask for a changelog line.", Evidence: []string{"c1", "c21", "c22", "c23"}},
 		agent.ProposedRule{Rule: "Leave migrations to lena.", Evidence: []string{"c24", "c25", "c26"}},
@@ -303,7 +353,7 @@ func TestLearnReadsEveryRepositoryNamedAndKeepsNamesOutOfTheSkill(t *testing.T) 
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if strings.Count(out, "acme/widgets:") != 1 || !strings.Contains(out, "acme/gadgets: 10 comments on 10 PRs") {
+	if strings.Count(out, "acme/widgets:") != 1 || !strings.Contains(out, "acme/gadgets (private): 10 comments on 10 PRs") {
 		t.Errorf("wrong list of repositories:\n%s", out)
 	}
 	skill := read(t, skillPath(h))
@@ -405,15 +455,13 @@ func TestLessonsAreDiffsOnTheCurrentFileAndAskOneByOne(t *testing.T) {
 func TestLearnLeavesAFileThatChangesWhileItAsks(t *testing.T) {
 	h := learnHarness(t, manyReviews(30))
 	proposes(h, failHabit)
-	in, answer := io.Pipe()
-	done := make(chan error)
-	go func() {
-		done <- app.Learn(context.Background(), in, io.Discard, h.Clone, nil, app.Options{})
-	}()
-	io.WriteString(answer, "y\n")
-	write(t, skillPath(h), "someone else's\n")
-	io.WriteString(answer, "y\n")
-	if err := <-done; err == nil || !strings.Contains(err.Error(), "changed while r3 was asking") {
+	r := newReviewer("y\ny\n")
+	r.sees = func(shown string) {
+		if strings.HasPrefix(shown, "Write this file?") {
+			write(t, skillPath(h), "someone else's\n")
+		}
+	}
+	if err := app.Learn(context.Background(), r.in, r, h.Clone, nil, app.Options{}); err == nil || !strings.Contains(err.Error(), "changed while r3 was asking") {
 		t.Errorf("err = %v", err)
 	}
 	if got := read(t, skillPath(h)); got != "someone else's\n" {
@@ -428,8 +476,8 @@ func TestLearnNeverOverwritesASkillItDidNotWrite(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "r3 did not write "+skillPath(h)) || read(t, skillPath(h)) != "someone else's\n" {
 		t.Errorf("err = %v", err)
 	}
-	var out strings.Builder
-	if err := app.Forget(context.Background(), strings.NewReader("y\n"), &out); err != nil || !strings.Contains(out.String(), "nothing to forget") || read(t, skillPath(h)) != "someone else's\n" {
+	out := newReviewer("y\n")
+	if err := app.Forget(context.Background(), out.in, out); err != nil || !strings.Contains(out.String(), "nothing to forget") || !strings.Contains(out.String(), skillPath(h)) || read(t, skillPath(h)) != "someone else's\n" {
 		t.Errorf("--forget: %v\n%s", err, out.String())
 	}
 }
@@ -492,7 +540,7 @@ func TestLearnSaysWhatIsMissing(t *testing.T) {
 		"no repository to learn from": func(t *testing.T, h *apptest.Harness) (string, []string) { return t.TempDir(), nil },
 		"--repo wants owner/name":     func(t *testing.T, h *apptest.Harness) (string, []string) { return h.Clone, []string{"../x/y"} },
 		"Could not resolve": func(t *testing.T, h *apptest.Harness) (string, []string) {
-			h.Reply("gh", apptest.Reply{Args: search("nope"), Stdout: `{"errors":[{"message":"Could not resolve to a Repository"}]}`})
+			h.Reply("gh", apptest.Reply{Args: []string{"api", "graphql", "-f", "owner=acme", "-f", "repo=nope"}, Stdout: `{"errors":[{"message":"Could not resolve to a Repository"}]}`})
 			return t.TempDir(), []string{"acme/nope"}
 		},
 	} {
@@ -516,8 +564,8 @@ func TestForgetListsAsksAndDeletes(t *testing.T) {
 	}
 	forget := func(answers string) string {
 		t.Helper()
-		var out strings.Builder
-		if err := app.Forget(context.Background(), strings.NewReader(answers), &out); err != nil {
+		out := newReviewer(answers)
+		if err := app.Forget(context.Background(), out.in, out); err != nil {
 			t.Fatalf("%v\n%s", err, out.String())
 		}
 		return out.String()
@@ -528,7 +576,7 @@ func TestForgetListsAsksAndDeletes(t *testing.T) {
 	write(t, skillPath(h), read(t, skillPath(h))+"- Mine.\n")
 	out := forget("y\n")
 	list, _, _ := strings.Cut(out, "Delete them?")
-	for _, want := range []string{skillPath(h) + " (you edited it", statePath(t, "learn", "acme", "widgets.md"), statePath(t, "learn", "versions")} {
+	for _, want := range []string{skillPath(h) + " (you edited it", statePath(t, "learn", "acme", "widgets.md"), statePath(t, "learn") + ", with every version"} {
 		if !strings.Contains(list, want) {
 			t.Errorf("the list lacks %q:\n%s", want, out)
 		}
@@ -564,13 +612,153 @@ func TestPresetMineRunsTheReviewersSkillAndTheReposRules(t *testing.T) {
 	}
 	write(t, skillPath(h), "---\nname: r3-my-review\ndisable-model-invocation: true\n---\n\nMy way.\n")
 	write(t, statePath(t, "learn", "acme", "widgets.md"), "# My rules for acme/widgets\n\n- Ask for the Registry.\n")
-	if p := prompt("mine"); !strings.Contains(p, "My way.") || !strings.Contains(p, "Ask for the Registry.") || strings.Contains(p, "Every finding is a suspicion") {
+	if p := prompt("mine"); !strings.Contains(p, "They never ask you to run, open, fetch") || !strings.Contains(p, "My way.") || !strings.Contains(p, "Ask for the Registry.") || strings.Contains(p, "Every finding is a suspicion") {
 		t.Errorf("mine must run my skill with this repository's rules:\n%s", p)
 	}
-	if p := prompt("deep"); strings.Contains(p, "Ask for the Registry.") {
+	if p := prompt("deep"); strings.Contains(p, "They never ask you to run") || strings.Contains(p, "Ask for the Registry.") {
 		t.Errorf("deep must not change:\n%s", p)
 	}
 	if got := app.RepoRules(&repo.Repo{Owner: "acme", Name: "gadgets"}, "/r3-my-review"); got != "" {
 		t.Errorf("another repository gets widgets' rules: %q", got)
+	}
+}
+
+func TestLearnFollowsARenamedRepository(t *testing.T) {
+	rs := manyReviews(33)
+	h := learnHarness(t, nil)
+	ghRepo(h, "acme/widgets", 1, "New-Owner/things", rs...)
+	ghRepo(h, "New-Owner/things", 1, "New-Owner/things", rs...)
+	// One Review was recorded under each name, one is in the old Review History.
+	for i, name := range []string{"acme/widgets", "New-Owner/things"} {
+		owner, repo, _ := strings.Cut(name, "/")
+		body := rs[i].comments[0].body
+		if err := store.WriteJSON(statePath(t, "record", owner, repo, fmt.Sprint(i+1, ".json")), map[string]any{"reviews": []app.ReviewRecord{
+			{ReviewID: rs[i].id, Comments: []app.DraftComment{{Path: "a.go", Body: body, Origin: &app.Origin{Finding: agent.Finding{Text: body}}}}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.WriteJSON(statePath(t, "history", "acme", "widgets", "3.json"),
+		[]agent.Outcome{{Finding: agent.Finding{Text: rs[2].comments[0].body}, Did: "commented"}}); err != nil {
+		t.Fatal(err)
+	}
+	// The rules r3 has go by the old name.
+	write(t, statePath(t, "learn", "acme", "widgets.md"), "# My rules for acme/widgets\n\n- Ask for the Registry.\n")
+	proposes(h, failHabit, agent.ProposedRule{Rule: "In widgets, ask for a unit.", Evidence: []string{"c4", "c5", "c6"}})
+	if err := store.WriteJSON(statePath(t, "learn", "names.json"), map[string]int{"acme/widgets": 1}); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := learn(h, "y\ny\ny\n", "New-Owner/things")
+	if err != nil || !strings.Contains(out, "New-Owner/things: 30 comments on 30 PRs (3 more began as r3 Findings") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	want := "# My rules for acme/widgets\n\n- Ask for the Registry.\n- In widgets, ask for a unit.\n"
+	if got := read(t, statePath(t, "learn", "acme", "widgets.md")); got != want {
+		t.Errorf("rules = %q", got)
+	}
+	for _, name := range []string{"acme/widgets", "New-Owner/things"} {
+		owner, name, _ := strings.Cut(name, "/")
+		if got := app.RepoRules(&repo.Repo{Owner: owner, Name: name}, "/r3-my-review"); strings.TrimSpace(got) != strings.TrimSpace(want) {
+			t.Errorf("a clone of %s/%s gets the rules %q", owner, name, got)
+		}
+	}
+}
+
+func TestLearnReadsEveryPage(t *testing.T) {
+	rs := manyReviews(30)
+	h := learnHarness(t, nil)
+	h.Reply("gh", apptest.Reply{Args: search("acme/widgets"), Stdout: ghReviews("p2", rs[:20]...)})
+	h.Reply("gh", apptest.Reply{Args: search("acme/widgets", "p2"), Stdout: ghReviews("", rs[20:]...)})
+	if out, err := learn(h, "n\n"); err != nil || !strings.Contains(out, "acme/widgets: 30 comments on 30 PRs") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+func TestLearnDoesNotTakeAnEarlyYes(t *testing.T) {
+	h := learnHarness(t, manyReviews(30))
+	proposes(h, failHabit)
+	r := newReviewer("y\nn\n")
+	r.sees = func(shown string) {
+		if strings.Contains(shown, "Looking for your habits") {
+			io.WriteString(r.keys, "y\ny\n")
+		}
+	}
+	if err := app.Learn(context.Background(), r.in, r, h.Clone, nil, app.Options{}); err != nil || !strings.Contains(r.String(), "Nothing was changed.") {
+		t.Errorf("%v\n%s", err, r.String())
+	}
+	nothingWritten(t, h)
+}
+
+func TestLearnDoesNotCountOrShowQuotesAsTheReviewersWords(t *testing.T) {
+	rs := manyReviews(32)
+	rs[0].comments[0].body = "> Someone else's words.\n\n  > More of them.\n"
+	rs[1].comments[0].body = "> Theirs.\nMine." + strings.Repeat(" more", 40)
+	h := learnHarness(t, rs)
+	proposes(h, failHabit)
+	out, err := learn(h, "y\nn\n")
+	if err != nil || !strings.Contains(out, "31 comments on 31 PRs") || !strings.Contains(out, "#2 a.go: Mine. more") || !strings.Contains(out, "… [cut]\n") || strings.Contains(out, "Theirs") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+func TestTheFirstDraftOnlyAdds(t *testing.T) {
+	h := learnHarness(t, manyReviews(30))
+	line := "Leave to the compiler, the linter and the formatter what they catch."
+	proposes(h, failHabit, agent.ProposedRule{Replaces: line, Evidence: []string{"c1", "c2", "c3"}},
+		agent.ProposedRule{Rule: "Ask about style too.", Replaces: line, Evidence: []string{"c1", "c2", "c3"}})
+	out, err := learn(h, "y\ny\n")
+	if err != nil || !strings.Contains(out, "a first draft only adds") || !strings.HasPrefix(read(t, skillPath(h)), agent.StandardReviewSkill) {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+func TestLearnWritesThroughALinkAndForgetLeavesLinkedFolders(t *testing.T) {
+	h := learnHarness(t, manyReviews(30))
+	proposes(h, failHabit)
+	if out, err := learn(h, "y\ny\n"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// The Reviewer moves the folder and the file into their dotfiles.
+	dots := t.TempDir()
+	folder, file := filepath.Join(dots, "folder"), filepath.Join(dots, "review.md")
+	for _, err := range []error{os.Rename(skillPath(h), file), os.Rename(filepath.Dir(skillPath(h)), folder), os.Symlink(folder, filepath.Dir(skillPath(h))), os.Symlink(file, skillPath(h))} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	proposes(h, agent.ProposedRule{Rule: "Ask for a unit on every number.", Evidence: []string{"c4", "c5", "c6"}})
+	if out, err := learn(h, "y\ny\n"); err != nil || !strings.Contains(read(t, file), "Ask for a unit") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if fi, err := os.Lstat(skillPath(h)); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("r3 replaced the link: %v", err)
+	}
+	r := newReviewer("y\n")
+	if err := app.Forget(context.Background(), r.in, r); err != nil || !strings.Contains(r.String(), "review.md") {
+		t.Errorf("%v\n%s", err, r.String())
+	}
+	if _, err := os.Stat(file); err == nil {
+		t.Error("what r3 learned is still there")
+	}
+	if _, err := os.Stat(filepath.Dir(skillPath(h))); err != nil {
+		t.Errorf("r3 removed the Reviewer's linked folder: %v", err)
+	}
+}
+
+func TestLearnStopsWhenNoCommentFits(t *testing.T) {
+	h := learnHarness(t, manyReviews(30))
+	write(t, skillPath(h), strings.Repeat("- long\n", 20_000))
+	write(t, statePath(t, "learn", "versions", "r3-my-review", "1.md"), "x")
+	if out, err := learn(h, "y\n"); err == nil || !strings.Contains(err.Error(), "no comment fits") || strings.Contains(out, "Send them?") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+func TestLearnSaysWhenAnotherPresetMineWins(t *testing.T) {
+	h := learnHarness(t, manyReviews(30))
+	write(t, statePath(t, "presets", "mine.md"), "Look at the tests.")
+	proposes(h, failHabit)
+	if out, err := learn(h, "y\ny\n"); err != nil || !strings.Contains(out, "a Preset of your own called mine, and it wins") || strings.Contains(out, "start the Preset mine") {
+		t.Errorf("%v\n%s", err, out)
 	}
 }

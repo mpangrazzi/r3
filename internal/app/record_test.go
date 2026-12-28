@@ -70,7 +70,7 @@ func TestTheRecordKeepsEveryWriterAndLeavesAFileItCannotReadAlone(t *testing.T) 
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	r := &repo.Repo{Owner: "acme", Name: "widgets"}
-	if rs, err := ReviewRecords("acme", "widgets"); err != nil || len(rs) != 0 {
+	if rs, err := ReviewRecords(); err != nil || len(rs) != 0 {
 		t.Fatalf("no record yet: %v, %v", rs, err)
 	}
 	var wg sync.WaitGroup
@@ -82,7 +82,7 @@ func TestTheRecordKeepsEveryWriterAndLeavesAFileItCannotReadAlone(t *testing.T) 
 		})
 	}
 	wg.Wait()
-	if rs, err := ReviewRecords("acme", "widgets"); err != nil || len(rs) != 6 {
+	if rs, err := ReviewRecords(); err != nil || len(rs) != 6 {
 		t.Fatalf("want all 6 Reviews over both PRs, got %d, %v", len(rs), err)
 	}
 
@@ -99,7 +99,7 @@ func TestTheRecordKeepsEveryWriterAndLeavesAFileItCannotReadAlone(t *testing.T) 
 	if b, _ := os.ReadFile(path); string(b) != "{broken" {
 		t.Errorf("record changed: %s", b)
 	}
-	if _, err := ReviewRecords("acme", "widgets"); err == nil || !strings.Contains(err.Error(), filepath.Base(path)) {
+	if _, err := ReviewRecords(); err == nil || !strings.Contains(err.Error(), filepath.Base(path)) {
 		t.Errorf("an unreadable record must be reported, got %v", err)
 	}
 }

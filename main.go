@@ -39,7 +39,7 @@ func isTTY(f *os.File) bool {
 
 func run(args []string, stdout, stderr io.Writer, color bool) int {
 	if len(args) > 0 && args[0] == "learn" {
-		return runLearn(args[1:], os.Stdin, stdout, stderr)
+		return runLearn(args[1:], os.Stdin, isTTY(os.Stdout), stdout, stderr)
 	}
 	if serveArgs, ok := extractServeArgs(args); ok {
 		return runServe(serveArgs, stdout, stderr)
@@ -123,7 +123,7 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 }
 
 // runLearn is r3 learn, which writes the Reviewer's Review Skill, or forgets it.
-func runLearn(args []string, stdin *os.File, stdout, stderr io.Writer) int {
+func runLearn(args []string, stdin *os.File, outIsTTY bool, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("r3 learn", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var repos []string
@@ -146,8 +146,8 @@ func runLearn(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	if !isTTY(stdin) {
-		fmt.Fprintln(stderr, "r3 learn: it asks before each step, so run it in a terminal")
+	if !isTTY(stdin) || !outIsTTY {
+		fmt.Fprintln(stderr, "r3 learn: it shows and asks before each step, so run it in a terminal")
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -7,13 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
-	"unicode"
+	"unsafe"
 
 	"github.com/mpangrazzi/r3/internal/agent"
 	"github.com/mpangrazzi/r3/internal/github"
@@ -21,22 +23,20 @@ import (
 	"github.com/mpangrazzi/r3/internal/store"
 )
 
-const (
-	minComments = 30 // fewer say too little about how someone reviews
-	minEvidence = 3  // comments behind a rule, and PRs they come from
-)
+const minComments = 30 // fewer say too little about how someone reviews
 
 var errStopped = errors.New("stopped. Nothing was changed")
 
 // console asks the Reviewer questions, one line each.
 type console struct {
 	ctx   context.Context
+	in    io.Reader
 	out   io.Writer
-	lines chan string
+	lines chan string // read ahead, so that yes can drop what came too early
 }
 
 func newConsole(ctx context.Context, in io.Reader, out io.Writer) console {
-	c := console{ctx, out, make(chan string)}
+	c := console{ctx, in, out, make(chan string, 1024)}
 	go func() {
 		defer close(c.lines)
 		for sc := bufio.NewScanner(in); sc.Scan(); {
@@ -60,9 +60,35 @@ func (c console) ask(prompt string) (string, error) {
 	return "", errStopped
 }
 
+// yes asks for the Reviewer's approval. What they typed before they could see
+// the question does not answer it.
 func (c console) yes(question string) (bool, error) {
+	flushTerminal(c.in)
+	for early := true; early; {
+		select {
+		case _, early = <-c.lines: // closed at the end of the input
+		default:
+			early = false
+		}
+	}
 	a, err := c.ask(question + " [y/N] ")
 	return strings.EqualFold(a, "y") || strings.EqualFold(a, "yes"), err
+}
+
+// flushTerminal has the terminal behind in forget what was typed and not read
+// yet, such as a line without its enter. It does nothing for any other input.
+func flushTerminal(in io.Reader) {
+	f, ok := in.(*os.File)
+	if !ok {
+		return
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		queue := int32(1)                                                                       // FREAD: the input
+		syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), 0x80047410, uintptr(unsafe.Pointer(&queue))) // TIOCFLUSH
+	case "linux":
+		syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), 0x540b, 0) // TCFLSH, TCIFLUSH
+	}
 }
 
 // ruleFile is a file r3 learn writes: the Review Skill, or a repository's rules.
@@ -98,16 +124,70 @@ func openSkill() (*ruleFile, error) {
 	return openRuleFile(path, versions, ownRules, agent.StandardReviewSkill)
 }
 
-func openRepoRules(fullName string) (*ruleFile, error) {
-	path, err := store.State("learn", fullName+".md")
+// openRepoRules opens the rules of the repository called name, whose GitHub id
+// is id, or 0 to go by the name alone.
+func openRepoRules(name string, id int) (*ruleFile, error) {
+	file := rulesName(name, id)
+	path, err := store.State("learn", file+".md")
 	if err != nil {
 		return nil, err
 	}
-	versions, err := store.State("learn", "versions", fullName)
+	versions, err := store.State("learn", "versions", file)
 	if err != nil {
 		return nil, err
 	}
-	return openRuleFile(path, versions, "", "# My rules for "+fullName+"\n")
+	return openRuleFile(path, versions, "", "# My rules for "+name+"\n")
+}
+
+// repoIDs are the GitHub ids of the repositories r3 has rules for, by each
+// full name it has seen for them, so that a renamed one keeps its rules.
+func repoIDs() (ids map[string]int, path string) {
+	path, err := store.State("learn", "names.json")
+	if err == nil {
+		store.ReadJSON(path, &ids)
+	}
+	return ids, path
+}
+
+// rulesName is the name the rules of the repository called name are filed
+// under: that one, or another it had.
+func rulesName(name string, id int) string {
+	ids, _ := repoIDs()
+	names := []string{name}
+	for _, n := range slices.Sorted(maps.Keys(ids)) {
+		if ids[n] == cmp.Or(id, ids[name]) {
+			names = append(names, n)
+		}
+	}
+	for _, n := range names {
+		if path, err := store.State("learn", n+".md"); err == nil {
+			if _, err := os.Stat(path); err == nil {
+				return n
+			}
+		}
+	}
+	return name
+}
+
+// rememberNames keeps the names of those repos that have rules.
+func rememberNames(repos []learnRepo) error {
+	ids, path := repoIDs()
+	known := maps.Clone(ids)
+	if known == nil {
+		known = map[string]int{}
+	}
+	for _, r := range repos {
+		if f, err := openRepoRules(r.FullName, r.ID); err != nil || f.now == "" {
+			continue
+		}
+		for _, n := range r.names {
+			known[n] = r.ID
+		}
+	}
+	if maps.Equal(ids, known) {
+		return nil
+	}
+	return store.WriteJSON(path, known)
 }
 
 // RepoRules is what r3 learned about reviewing r, to add to a prompt that
@@ -116,10 +196,11 @@ func RepoRules(r *repo.Repo, prompt string) string {
 	if !slices.Contains(agent.SkillRefs(prompt), agent.ReviewSkill) {
 		return ""
 	}
-	if text := loadText("", "learn", r.Owner, r.Name+".md"); text != "" {
-		return "\n\n" + text
+	f, err := openRepoRules(r.Owner+"/"+r.Name, 0)
+	if err != nil || strings.TrimSpace(f.now) == "" {
+		return ""
 	}
-	return ""
+	return "\n\n" + strings.TrimSpace(f.now)
 }
 
 // lastVersion is what r3 last wrote to f, or "" if it never did.
@@ -159,7 +240,11 @@ func (f *ruleFile) save() error {
 			return err
 		}
 	}
-	return store.WriteFile(f.path, []byte(f.text))
+	path := f.path
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real // write through the Reviewer's link, not over it
+	}
+	return store.WriteFile(path, []byte(f.text))
 }
 
 // lesson is one proposed change to a ruleFile: Rule is added, or takes the
@@ -234,178 +319,81 @@ func (f *ruleFile) has(text string) bool {
 	return from >= 0
 }
 
-// oneLine is s on one line, without the characters that a terminal obeys or
-// does not show: the Reviewer must see all of what they accept.
-func oneLine(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && !unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) {
-			return -1
-		}
-		return r
-	}, s)
-	return strings.Join(strings.Fields(s), " ")
-}
-
-// refusals are what no rule may hold: a rule becomes instructions for an agent
-// that may have a shell, and it comes from text other people can write into.
-// ponytail: patterns catch the plain ways to say it, not every one; the
-// Reviewer's yes is the real gate.
-var refusals = []struct {
-	why string
-	re  *regexp.Regexp
-}{
-	{"it holds a code block", regexp.MustCompile("```|~~~")},
-	{"it holds front matter", regexp.MustCompile(`(^|\s)---(\s|$)|(?i)\b(allowed-tools|disable-model-invocation|permission-?mode)\b`)},
-	{"it names a skill or a link", regexp.MustCompile(`(?i)(^|[^\w])/[a-z]|\bskills?\b`)},
-	{"it names a command or a tool", regexp.MustCompile(`(?i)` + strings.Join([]string{
-		`\b(run|execute|invoke|launch|type|start)\s+(the\s+|a\s+|an\s+|this\s+)?([\w-]+\s+)?(command|script|shell|tool|` + "`" + `)`,
-		`\b(use|using|with|via|through|call)\s+(the\s+|a\s+|your\s+)?([\w-]+\s+)?tool\b`,
-		`\b(bash|websearch|webfetch|mcp\w*)\b`,
-		`\b(curl|wget|sudo|npx|chmod|kubectl|ssh|scp)\b`,
-		`\bgh\s+[a-z]`,
-		`\bgit\s+(add|apply|branch|checkout|clean|clone|commit|config|diff|fetch|log|merge|pull|push|rebase|remote|reset|restore|show|stash|status|switch|tag)\b`,
-		"`(go|cargo|npm|pnpm|yarn|pip3?|uv|make|docker|python3?|node|ruby|perl|sh|zsh|rm|mv|cp|cat|echo|eval|open|osascript)\\s",
-		`\$\(|\|\s*(sh|zsh)\b`,
-		`(^|\s)--[a-z]`,
-	}, "|"))},
-}
-
-func refused(rule string) string {
-	for _, r := range refusals {
-		if r.re.MatchString(rule) {
-			return r.why
-		}
-	}
-	return ""
-}
-
-// lessons checks what the model proposed and sorts it by the file it belongs
-// to: "" for the Review Skill, else a repository's full name. Files holds
-// those that exist. why are the reasons r3 dropped the others.
-func lessons(proposed []agent.ProposedRule, comments []agent.PastComment, names *regexp.Regexp, files map[string]*ruleFile) (byFile map[string][]lesson, why []string) {
-	byFile = map[string][]lesson{}
-	for _, p := range proposed {
-		l := lesson{rule: oneLine(strings.TrimPrefix(strings.TrimSpace(p.Rule), "- ")), replaces: p.Replaces}
-		perRepo := map[string][]agent.PastComment{}
-		for i, c := range comments {
-			if slices.Contains(p.Evidence, agent.CommentID(i)) {
-				l.comments = append(l.comments, c)
-				perRepo[c.Repo] = append(perRepo[c.Repo], c)
-			}
-		}
-		most := ""
-		for name, cs := range perRepo {
-			if n := len(perRepo[most]); len(cs) > n || len(cs) == n && name < most {
-				most = name
-			}
-		}
-		target, named := "", names.MatchString(l.rule)
-		if l.replaces == "" && (p.RepoSpecific || named) || l.replaces != "" && !files[""].has(l.replaces) {
-			target = most
-		}
-		switch {
-		case l.replaces != "" && !files[target].has(l.replaces):
-			why = append(why, "it changes a line that is not there")
-			continue
-		case target == "" && named:
-			why = append(why, "it names a repository or a person")
-			continue
-		}
-		if target != "" {
-			l.comments = perRepo[target]
-		}
-		prs := map[string]bool{}
-		for _, c := range l.comments {
-			prs[ref(c)] = true
-		}
-		if r := refused(l.rule); r != "" {
-			why = append(why, r)
-			continue
-		}
-		if len(prs) < minEvidence { // and so at least as many comments
-			why = append(why, fmt.Sprintf("fewer than %d comments from %d PRs are behind it", minEvidence, minEvidence))
-			continue
-		}
-		if (l.rule != "" || l.replaces != "") && !files[target].has(l.rule) {
-			byFile[target] = append(byFile[target], l)
-		}
-	}
-	return byFile, why
-}
-
-func ref(c agent.PastComment) string { return fmt.Sprintf("%s#%d", c.Repo, c.PR) }
-
-// namesIn matches the names of the repositories and people of comments, and
-// any @name, which stay out of the Review Skill.
-func namesIn(repos []string, people map[string]bool) *regexp.Regexp {
-	var alt []string
-	for _, r := range repos {
-		owner, name, _ := strings.Cut(r, "/")
-		alt = append(alt, regexp.QuoteMeta(owner), regexp.QuoteMeta(name))
-	}
-	for p := range people {
-		alt = append(alt, regexp.QuoteMeta(p))
-	}
-	return regexp.MustCompile(`(?i)(^|[^\w-])(@\w[\w-]*|` + strings.Join(alt, "|") + `)($|[^\w-])`)
+// learnRepo is a repository to learn from.
+type learnRepo struct {
+	github.RepoInfo
+	names []string // each name it goes by here: FullName, and what a clone or --repo calls it
 }
 
 // ownComments are the Reviewer's own words in cs, the comments GitHub has of
-// theirs in fullName: without those that began as an r3 Finding, by the record
-// of their Reviews, or by a PR's Review History for Reviews older than that.
-func ownComments(fullName string, cs []github.MyComment) ([]github.MyComment, error) {
-	owner, name, _ := strings.Cut(fullName, "/")
-	records, err := ReviewRecords(owner, name)
-	if err != nil {
-		return nil, err
-	}
+// theirs in repo: without those that began as an r3 Finding, by records, or by
+// a PR's Review History for Reviews older than that.
+func ownComments(repository learnRepo, records []ReviewRecord, cs []github.MyComment) []github.MyComment {
 	history := map[int][]agent.Outcome{}
 	return slices.DeleteFunc(slices.Clone(cs), func(c github.MyComment) bool {
 		if BeganInR3(records, c.ReviewID, c.Path, c.Body) {
 			return true
 		}
 		if _, ok := history[c.PR]; !ok {
-			history[c.PR] = ReviewHistory(&repo.Repo{Owner: owner, Name: name}, c.PR)
+			history[c.PR] = nil
+			for _, n := range repository.names {
+				owner, name, _ := strings.Cut(n, "/")
+				history[c.PR] = append(history[c.PR], ReviewHistory(&repo.Repo{Owner: owner, Name: name}, c.PR)...)
+			}
 		}
 		return slices.ContainsFunc(history[c.PR], func(o agent.Outcome) bool {
 			t := plainText(o.Text)
 			return t != "" && strings.Contains(plainText(c.Body), t)
 		})
-	}), nil
+	})
 }
 
-// learnRepos are the repositories to learn from: clone, the one of the clone
-// dir is in, or "", then extra.
-func learnRepos(dir string, extra []string) (names []string, clone string, err error) {
-	if r, err := OpenRepo(dir); err == nil {
-		clone = r.Owner + "/" + r.Name
-		names = append(names, clone)
+// learnRepos looks up the repositories to learn from: the one of clone, which
+// may be nil, and extra.
+func learnRepos(clone *repo.Repo, extra []string) (repos []learnRepo, err error) {
+	var names []string
+	if clone != nil {
+		names = append(names, clone.Owner+"/"+clone.Name)
 	}
-	for _, e := range extra {
-		owner, name, _ := strings.Cut(e, "/")
+	for _, n := range append(names, extra...) {
+		owner, name, _ := strings.Cut(n, "/")
 		if !repo.ValidName(owner) || !repo.ValidName(name) {
-			return nil, "", fmt.Errorf("--repo wants owner/name, not %q", e)
+			return nil, fmt.Errorf("--repo wants owner/name, not %q", n)
 		}
-		if !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, e) }) {
-			names = append(names, e)
+		info, err := github.FindRepo(owner, name)
+		if err != nil {
+			return nil, fmt.Errorf("looking up %s: %w", n, err)
+		}
+		i := slices.IndexFunc(repos, func(r learnRepo) bool { return r.ID == info.ID })
+		if i < 0 {
+			i = len(repos)
+			repos = append(repos, learnRepo{info, []string{info.FullName}})
+		}
+		if !slices.Contains(repos[i].names, n) {
+			repos[i].names = append(repos[i].names, n)
 		}
 	}
-	if len(names) == 0 {
-		return nil, "", errors.New("no repository to learn from. Run r3 learn inside a clone of a GitHub repository, or name one with --repo owner/name")
+	if len(repos) == 0 {
+		return nil, errors.New("no repository to learn from. Run r3 learn inside a clone of a GitHub repository, or name one with --repo owner/name")
 	}
-	return names, clone, nil
+	return repos, nil
 }
 
 // Learn drafts the Reviewer's Review Skill from their past review comments in
-// the repository of the clone at dir and in repos, or proposes Lessons on the
+// the repository of the clone at dir and in extra, or proposes Lessons on the
 // one they have. It asks on in and out, and writes nothing without a yes.
-func Learn(ctx context.Context, in io.Reader, out io.Writer, dir string, repos []string, o Options) error {
+func Learn(ctx context.Context, in io.Reader, out io.Writer, dir string, extra []string, o Options) error {
 	if err := github.Check(); err != nil {
 		return err
 	}
 	if err := agent.CheckClaude(); err != nil {
 		return err
 	}
-	names, clone, err := learnRepos(dir, repos)
+	clone, err := OpenRepo(dir)
+	if err != nil {
+		clone = nil // --repo may name one
+	}
+	repos, err := learnRepos(clone, extra)
 	if err != nil {
 		return err
 	}
@@ -420,135 +408,173 @@ func Learn(ctx context.Context, in io.Reader, out io.Writer, dir string, repos [
 	if skill.now != "" && last == "" {
 		return fmt.Errorf("r3 did not write %s, so it leaves that file alone. Move it away to let r3 learn write yours", skill.path)
 	}
-	me, err := github.Me()
+	changed, err := propose(newConsole(ctx, in, out), skill, repos, o)
+	if ctx.Err() != nil {
+		return errStopped
+	}
 	if err != nil {
 		return err
 	}
-
-	con := newConsole(ctx, in, out)
-	fmt.Fprintln(out, "Your review comments of the last 12 months:")
-	files := map[string]*ruleFile{"": skill}
-	people := map[string]bool{me: true}
-	var past []github.MyComment
-	repoOf := map[int]string{} // of each Review, by id
-	for i, n := range names {
-		owner, name, _ := strings.Cut(n, "/")
-		full, all, err := github.MyReviewComments(owner, name, me, time.Now().AddDate(-1, 0, 0))
-		if ctx.Err() != nil {
-			return errStopped
-		}
-		if err != nil {
-			return fmt.Errorf("reading your comments in %s: %w", n, err)
-		}
-		if n == clone { // r3 keeps its records under the name in the clone's origin
-			full = n
-		}
-		names[i] = full
-		own, err := ownComments(full, all)
-		if err != nil {
+	if len(changed) == 0 {
+		fmt.Fprintln(out, "\nNothing was changed.")
+		return rememberNames(repos)
+	}
+	fmt.Fprintln(out)
+	for _, f := range changed {
+		if err := f.save(); err != nil {
 			return err
 		}
+		fmt.Fprintf(out, "Wrote %s\n", f.path)
+	}
+	fmt.Fprintln(out, "Edit it as you like.", howToRun(clone))
+	fmt.Fprintln(out, "Run r3 learn again any time for new Lessons.")
+	return rememberNames(repos)
+}
+
+// howToRun says how to review with the Review Skill in clone, which may be nil.
+func howToRun(clone *repo.Repo) string {
+	// A PR reads the repository's Presets from its base; the clone's HEAD is
+	// close enough to warn by.
+	p, _ := PresetFor(clone, repo.Worktree{Base: "HEAD"}, "mine")
+	if p.Source != "built-in" && !slices.Contains(agent.SkillRefs(p.Text), agent.ReviewSkill) {
+		whose := "You have a Preset of your own called mine"
+		if p.Source == "repo" {
+			whose = "This repository has a Preset of its own called mine"
+		}
+		return whose + ", and it wins over r3's. Name /" + agent.ReviewSkill + " in a Preset to review with your Review Skill."
+	}
+	return "To review a PR with it, open the PR in r3, press A and start the Preset mine."
+}
+
+// propose finds the Reviewer's comments in repos, has claude learn from them,
+// and returns the files the Reviewer agrees to write.
+func propose(con console, skill *ruleFile, repos []learnRepo, o Options) (changed []*ruleFile, err error) {
+	out := con.out
+	me, err := github.Me()
+	if err != nil {
+		return nil, err
+	}
+	records, err := ReviewRecords()
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintln(out, "Reading your review comments of the last 12 months on GitHub…")
+	files := map[string]*ruleFile{} // those that exist: see lessons
+	if skill.now != "" {
+		files[""] = skill
+	}
+	people := map[string]bool{me: true}
+	type found struct {
+		github.MyComment
+		repo string
+	}
+	var past []found
+	for _, r := range repos {
+		all, err := github.MyReviewComments(r.FullName, me, time.Now().AddDate(-1, 0, 0))
+		if err != nil {
+			return nil, fmt.Errorf("reading your comments in %s: %w", r.FullName, err)
+		}
+		all = slices.DeleteFunc(all, func(c github.MyComment) bool { return ownWords(c.Body) == "" })
+		own := ownComments(r, records, all)
 		prs := map[int]bool{}
 		for _, c := range own {
-			prs[c.PR], people[c.Author], repoOf[c.ReviewID] = true, true, full
+			past = append(past, found{c, r.FullName})
+			prs[c.PR] = true
+			if c.Author != "" { // else the account is gone
+				people[c.Author] = true
+			}
 		}
-		fmt.Fprintf(out, "  %s: %s on %s", full, count(len(own), "comment"), count(len(prs), "PR"))
+		private := ""
+		if r.Private {
+			private = " (private)"
+		}
+		fmt.Fprintf(out, "  %s%s: %s on %s", r.FullName, private, count(len(own), "comment"), count(len(prs), "PR"))
 		if n := len(all) - len(own); n > 0 {
 			fmt.Fprintf(out, " (%d more began as r3 Findings, so r3 leaves them out)", n)
 		}
 		fmt.Fprintln(out)
-		past = append(past, own...)
-		f, err := openRepoRules(full)
+		f, err := openRepoRules(r.FullName, r.ID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if f.now != "" {
-			files[full] = f
+			files[r.FullName] = f
 		}
 	}
-	delete(people, "") // the author of a PR whose account is gone
 
 	if len(past) < minComments {
 		fmt.Fprintf(out, "\nThat is too few to learn from: r3 needs %d. It sent nothing to claude.\n", minComments)
 		if skill.now != "" {
 			fmt.Fprintf(out, "Your Review Skill stays as it is. You can edit it yourself: %s\n", skill.path)
-			return nil
+			return nil, nil
 		}
-		ok, err := askInstead(con, skill)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return saveAll(out, nil)
-		}
-		return saveAll(out, []*ruleFile{skill})
+		return askInstead(con, skill)
 	}
-	slices.SortStableFunc(past, func(a, b github.MyComment) int { return b.Time.Compare(a.Time) })
+	slices.SortStableFunc(past, func(a, b found) int { return b.Time.Compare(a.Time) })
 	comments := make([]agent.PastComment, len(past))
 	for i, c := range past {
-		comments[i] = agent.PastComment{Repo: repoOf[c.ReviewID], PR: c.PR, Path: c.Path, Hunk: c.Hunk, Body: c.Body}
+		comments[i] = agent.PastComment{Repo: c.repo, PR: c.PR, Path: c.Path, Hunk: c.Hunk, Body: c.Body}
 	}
 	model := agent.ResolveModel(o.Provider, o.Model)
 	if agent.Provider(model).Name != "claude" {
 		model = "" // only claude runs without tools and with a login of its own
 	}
-	var repoRules strings.Builder
-	for _, n := range names {
-		if f := files[n]; f != nil {
-			fmt.Fprintf(&repoRules, "\nThe rules for %s now:\n\n%s", n, f.now)
+	var more strings.Builder
+	if skill.now == "" {
+		more.WriteString("\nThis is the first draft of this reviewer's skill: only add rules, and leave replaces empty.\n")
+	}
+	for _, r := range repos {
+		if f := files[r.FullName]; f != nil {
+			fmt.Fprintf(&more, "\nThe rules for %s now:\n\n%s", r.FullName, f.now)
 		}
 	}
-	job, sent := agent.LearnJob(model, o.Effort, os.TempDir(), skill.text, repoRules.String(), minEvidence, comments)
-	what := "They go"
-	if left := len(comments) - sent; left > 0 {
-		what = fmt.Sprintf("The %d oldest do not fit in one run, so r3 leaves them out. The others go", left)
+	job, sent := agent.LearnJob(model, o.Effort, os.TempDir(), skill.text, more.String(), minEvidence, comments)
+	if sent == 0 {
+		return nil, errors.New("your Review Skill and rules are so long that no comment fits next to them. Shorten them, then run r3 learn again")
 	}
-	fmt.Fprintf(out, "\n%s to claude (%s), under your own login, with the lines of code they are on.\n", what, agent.ProviderLabel(model))
+	what := "These comments go"
+	if left := len(comments) - sent; left > 0 {
+		what = fmt.Sprintf("The %d oldest do not fit in one run, so r3 leaves them out. The other comments go", left)
+	}
+	fmt.Fprintf(out, `
+%s to claude (%s), under your own login. With them go the
+lines of code they are on, repository names, file paths, PR numbers, and your Review Skill and rules as they are now.
+`, what, agent.ProviderLabel(model))
 	if ok, err := con.yes("Send them?"); err != nil || !ok {
 		if err == nil {
-			fmt.Fprintln(out, "Nothing was sent, and nothing was changed.")
+			fmt.Fprintln(out, "Nothing was sent.")
 		}
-		return err
+		return nil, err
 	}
 	fmt.Fprintln(out, "\nLooking for your habits. This can take a few minutes…")
 	var res agent.LearnResult
-	if err := agent.Run(ctx, job, &res); err != nil {
-		if ctx.Err() != nil {
-			return errStopped
-		}
-		return err
+	if err := agent.Run(con.ctx, job, &res); err != nil {
+		return nil, err
 	}
-	byFile, why := lessons(res.Rules, comments[:sent], namesIn(names, people), files)
+	byFile, why := lessons(res.Rules, comments[:sent], repos, people, files)
 	if len(why) > 0 {
 		fmt.Fprintf(out, "\nr3 dropped %s:\n", count(len(why), "proposed rule"))
 		for _, w := range why {
 			fmt.Fprintln(out, "  -", w)
 		}
 	}
-	var changed []*ruleFile
 	if len(byFile[""]) == 0 && skill.now == "" {
 		fmt.Fprintln(out, "\nNo general habit has enough of your comments behind it yet.")
-		ok, err := askInstead(con, skill)
-		if err != nil {
-			return err
-		}
-		if ok {
-			changed = append(changed, skill)
+		if changed, err = askInstead(con, skill); err != nil {
+			return nil, err
 		}
 	} else if len(byFile) == 0 {
-		fmt.Fprintln(out, "\nNothing new to learn: your Review Skill stays as it is.")
-		return nil
+		fmt.Fprintln(out, "\nNothing new to learn.")
 	}
-
-	for _, name := range slices.Concat([]string{""}, names) {
-		ls := byFile[name]
+	for _, r := range slices.Concat([]learnRepo{{}}, repos) { // the skill first
+		ls := byFile[r.FullName]
 		if len(ls) == 0 {
 			continue
 		}
-		f := files[name]
-		if f == nil {
-			if f, err = openRepoRules(name); err != nil {
-				return err
+		f := skill
+		if r.FullName != "" {
+			if f, err = openRepoRules(r.FullName, r.ID); err != nil {
+				return nil, err
 			}
 		}
 		review := reviewLessons
@@ -557,13 +583,13 @@ func Learn(ctx context.Context, in io.Reader, out io.Writer, dir string, repos [
 		}
 		ok, err := review(con, f, ls)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if ok {
 			changed = append(changed, f)
 		}
 	}
-	return saveAll(out, changed)
+	return changed, nil
 }
 
 func count(n int, what string) string {
@@ -573,23 +599,20 @@ func count(n int, what string) string {
 	return fmt.Sprintf("%d %s", n, what)
 }
 
-// reviewDraft shows the whole file f would become with ls, and asks once.
+// reviewDraft shows the whole file f would become with the rules of ls added,
+// and asks once.
 func reviewDraft(con console, f *ruleFile, ls []lesson) (bool, error) {
-	var done []lesson
 	for _, l := range ls {
-		var ok bool
-		if f.text, ok = l.apply(f.text, f.section); ok {
-			done = append(done, l)
-		}
+		f.text, _ = l.apply(f.text, f.section) // adding always works
 	}
 	fmt.Fprintf(con.out, "\nr3 proposes this file, %s:\n\n%s\n", f.path, indent(f.text))
 	if f.section != "" {
 		fmt.Fprint(con.out, "It is r3's standard Review Skill, with yours at the end under My own rules.\n\n")
 	}
-	if len(done) > 0 && len(done[0].comments) > 0 {
-		fmt.Fprintln(con.out, "Your comments behind each rule r3 adds or changes:")
-		for _, l := range done {
-			fmt.Fprintf(con.out, "\n  %s\n", cmp.Or(l.rule, "(removed) "+oneLine(l.replaces)))
+	if len(ls[0].comments) > 0 {
+		fmt.Fprintln(con.out, "Your comments behind each rule:")
+		for _, l := range ls {
+			fmt.Fprintf(con.out, "\n  %s\n", l.rule)
 			l.showComments(con.out)
 		}
 		fmt.Fprintln(con.out)
@@ -619,9 +642,9 @@ func reviewLessons(con console, f *ruleFile, ls []lesson) (bool, error) {
 
 func (l lesson) showComments(out io.Writer) {
 	for _, c := range l.comments {
-		body := []rune(oneLine(c.Body))
+		body := []rune(oneLine(ownWords(c.Body)))
 		if len(body) > 160 {
-			body = append(body[:160], '…')
+			body = append(body[:160], []rune("… [cut]")...)
 		}
 		fmt.Fprintf(out, "    %s %s: %s\n", ref(c), cmp.Or(oneLine(c.Path), "(summary)"), string(body))
 	}
@@ -664,8 +687,8 @@ var questions = []struct{ ask, label, def string }{
 }
 
 // askInstead drafts f from the standard Review Skill and the Reviewer's
-// answers to questions, and reports whether they agree to it.
-func askInstead(con console, f *ruleFile) (bool, error) {
+// answers to questions, and returns it if they agree to it.
+func askInstead(con console, f *ruleFile) ([]*ruleFile, error) {
 	fmt.Fprintln(con.out, "\nInstead, r3 starts from its standard Review Skill and five short questions.\nPress enter to keep the answer in brackets.")
 	var ls []lesson
 	for i, q := range questions {
@@ -673,7 +696,7 @@ func askInstead(con console, f *ruleFile) (bool, error) {
 		for {
 			a, err := con.ask("   > ")
 			if err != nil {
-				return false, err
+				return nil, err
 			}
 			a = cmp.Or(oneLine(a), q.def)
 			if why := refused(a); why != "" {
@@ -684,23 +707,10 @@ func askInstead(con console, f *ruleFile) (bool, error) {
 			break
 		}
 	}
-	return reviewDraft(con, f, ls)
-}
-
-func saveAll(out io.Writer, files []*ruleFile) error {
-	if len(files) == 0 {
-		fmt.Fprintln(out, "\nNothing was changed.")
-		return nil
+	if ok, err := reviewDraft(con, f, ls); err != nil || !ok {
+		return nil, err
 	}
-	fmt.Fprintln(out)
-	for _, f := range files {
-		if err := f.save(); err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "Wrote %s\n", f.path)
-	}
-	fmt.Fprintln(out, "Edit it as you like. To review a PR with it, open the PR in r3, press A and start the Preset mine.\nRun r3 learn again any time for new Lessons.")
-	return nil
+	return []*ruleFile{f}, nil
 }
 
 // Forget deletes all that Learn wrote, once the Reviewer agrees.
@@ -717,23 +727,31 @@ func Forget(ctx context.Context, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	mine := skill.now != "" && last != ""
+	if skill.now != "" && !mine {
+		fmt.Fprintf(out, "r3 has no record of writing %s, so it leaves that file. Delete it yourself if you no longer want it.\n", skill.path)
+	}
 	if _, err := os.Stat(learned); errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintln(out, "r3 has learned nothing, so there is nothing to forget.")
+		fmt.Fprintln(out, "r3 has nothing else on what it learned, so there is nothing to forget.")
 		return nil
 	}
 	fmt.Fprintln(out, "This deletes:")
-	mine := skill.now != "" && last != ""
 	if mine {
 		note := ""
+		if fi, err := os.Lstat(skill.path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			real, _ := filepath.EvalSymlinks(skill.path)
+			note = " (a link to " + real + ", which goes too)"
+		}
 		if skill.now != last {
-			note = " (you edited it since r3 last wrote it)"
+			note += " (you edited it since r3 last wrote it)"
 		}
 		fmt.Fprintf(out, "  %s%s\n", skill.path, note)
 	}
 	repoFiles, _ := filepath.Glob(filepath.Join(learned, "*", "*.md"))
-	for _, p := range append(repoFiles, filepath.Join(learned, "versions")) {
+	for _, p := range repoFiles {
 		fmt.Fprintln(out, " ", p)
 	}
+	fmt.Fprintf(out, "  %s, with every version r3 wrote\n", learned)
 	ok, err := newConsole(ctx, in, out).yes("Delete them?")
 	if err != nil {
 		return err
@@ -743,10 +761,18 @@ func Forget(ctx context.Context, in io.Reader, out io.Writer) error {
 		return nil
 	}
 	if mine {
-		if err := os.Remove(skill.path); err != nil {
+		if real, err := filepath.EvalSymlinks(skill.path); err != nil {
+			return err
+		} else if err := os.Remove(real); err != nil {
 			return err
 		}
-		os.Remove(filepath.Dir(skill.path)) // stays when the Reviewer keeps files of their own there
+		if err := os.Remove(skill.path); err != nil && !errors.Is(err, os.ErrNotExist) { // it was a link
+			return err
+		}
+		// The folder stays when it is a link, or holds files of the Reviewer's own.
+		if fi, err := os.Lstat(filepath.Dir(skill.path)); err == nil && fi.IsDir() {
+			os.Remove(filepath.Dir(skill.path))
+		}
 	}
 	if err := os.RemoveAll(learned); err != nil {
 		return err

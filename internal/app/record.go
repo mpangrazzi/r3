@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -158,30 +159,34 @@ func mergeOutcomes(a, b []FindingOutcome) []FindingOutcome {
 	return out
 }
 
-// ReviewRecords are the Reviews r3 submitted in owner/name, over all its PRs.
-// It fails when any record cannot be read: without it, comments that began in
-// r3 would pass for the Reviewer's own.
-func ReviewRecords(owner, name string) ([]ReviewRecord, error) {
-	dir, err := store.State("record", owner, name)
+// ReviewRecords are the Reviews r3 submitted, in every repository: GitHub's
+// Review ids are unique, and a repository may have had another name. It fails
+// when any record cannot be read: without it, comments that began in r3 would
+// pass for the Reviewer's own.
+func ReviewRecords() ([]ReviewRecord, error) {
+	dir, err := store.State("record")
 	if err != nil {
 		return nil, err
 	}
-	es, err := os.ReadDir(dir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
 	var out []ReviewRecord
-	for _, e := range es {
-		if filepath.Ext(e.Name()) != ".json" { // a write in progress
-			continue
+	err = filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			if path == dir && errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if e.IsDir() || filepath.Ext(path) != ".json" { // else a write in progress
+			return nil
 		}
 		var p prRecord
-		if err := store.ReadJSON(filepath.Join(dir, e.Name()), &p); err != nil {
-			return nil, fmt.Errorf("reading the record %s: %w", e.Name(), err)
+		if err := store.ReadJSON(path, &p); err != nil {
+			return fmt.Errorf("reading the record %s: %w", path, err)
 		}
 		out = append(out, p.Reviews...)
-	}
-	return out, nil
+		return nil
+	})
+	return out, err
 }
 
 // BeganInR3 reports whether a comment on GitHub began as text r3 proposed,
