@@ -16,7 +16,7 @@ r3 has no config file. It reads flags, environment variables, and the settings y
 
 A Preset is a Markdown file named `<name>.md`, where `<name>` uses lowercase letters, digits, `-`, and `_` (up to 40 characters). Personal Presets live in the State root's `presets` folder. Team Presets live directly in `.r3/presets/` in the repository.
 
-r3 reads repo Presets strictly from the PR's base commit, never from local `HEAD` or the PR head commit. It reads only regular files directly under `.r3/presets/` (up to 64 files, 64 KiB each) and ignores subdirectories and symlinks. Precedence runs from user State, to repo `.r3/presets/`, to the built-in Preset (`deep`).
+r3 reads repo Presets strictly from the PR's base commit, never from local `HEAD` or the PR head commit. It reads only regular files directly under `.r3/presets/` (up to 64 files, 64 KiB each) and ignores subdirectories and symlinks. Precedence runs from user State, to repo `.r3/presets/`, to the built-in Presets (`deep` and `mine`).
 
 Press `A` then `e` or `n` to open a Preset in `$EDITOR`. Pressing `e` on a repo Preset copies it into your user State folder and opens that copy, so editing never changes the repository. The same panel edits `comment-style.md` (how Findings are worded as comments) and `fix-instructions.md` (how a session fixes the Findings you pick). Agent Sessions run on `claude` with your Claude Code defaults for model, effort, and permissions, whatever `--provider` and `--model` say.
 
@@ -35,6 +35,8 @@ You can rewrite what r3 asks a model to do. The files are in the [State root](#f
 | Edit: added to the instruction of every Edit, empty by default | `prompts/edit.md` | `G`, opens `$EDITOR` |
 | Commit message | `prompts/commit-message.md` | `G`, opens `$EDITOR` |
 | Presets | `presets/<name>.md`, or `.r3/presets/` in the repository | `A` |
+| Your Review Skill, which the Preset `mine` runs | `~/.claude/skills/r3-my-review/SKILL.md` | Any editor, or [`r3 learn`](usage.md#teach-r3-how-you-review) |
+| Your rules for one repository, which `mine` adds | `learn/<owner>/<repo>.md` | Any editor, or `r3 learn` |
 | Comment style, fix instructions | `comment-style.md`, `fix-instructions.md` | `A` |
 
 `G` marks each prompt you wrote as `changed`. On a file prompt, press `r` twice to delete yours and go back to the default. A missing or blank file, or one that says what the default says, means the default, so you still get later improvements to it.
@@ -50,6 +52,7 @@ A file prompt, and the question you type into Ask, can name your skills as `/nam
 - A prompt and the text of its skills may take 64 KiB together. Over that, or when no Change fits next to them, the run stops and says so.
 - With `claude`, a name r3 does not find there, such as the built-in `/security-review`, gives the run the Skill tool. No other run has it, except the one that reads an Agent Session's Findings.
 - Any other provider has no Skill tool. When Claude Code lists the name as a skill, the run stops with `/name is a Claude skill r3 cannot find on disk`. Any other name, such as the route `/healthz`, is plain text and stops nothing. When `claude` cannot be asked, only a name from a plugin you have installed stops the run.
+- `/r3-my-review` is your Review Skill, or r3's standard one until you have your own.
 - A path such as `/etc/hosts` is never a skill.
 - Skills named in the instruction of a single Edit, or in the Goal and Code Areas prompts, are plain text.
 
@@ -87,5 +90,6 @@ R3_BASE_URL=http://localhost:8000/v1/chat/completions r3 --provider openai-compa
 | Directory | Contents |
 |---|---|
 | Cache: `~/Library/Caches/r3` on macOS, `$XDG_CACHE_HOME/r3` or `~/.cache/r3` on Linux | Cached bare clones (`clones/<owner>/<repo>.git`), PR worktrees, cached symbol-level Reviews (`reviews/<owner>/<repo>/`), Goals and Code Areas, Insight and Bench results. You can delete it at any time. r3 removes worktrees and cached Reviews of merged or closed PRs, and removes stale or week-old Review caches. |
-| State: `~/Library/Application Support/r3` on macOS, `$XDG_CONFIG_HOME/r3` or `~/.config/r3` on Linux | Reviewed marks, unsent Draft Comments and suggestions, a record of each Review you submit (`record/<owner>/<repo>/<pr>.json`, [what it holds](how-it-works.md#the-record-of-your-reviews)), consent records, settings, your prompts (`prompts/<name>.md`), your Presets (`presets/<name>.md`), comment style (`comment-style.md`) and fix instructions (`fix-instructions.md`). r3 never deletes it. |
+| State: `~/Library/Application Support/r3` on macOS, `$XDG_CONFIG_HOME/r3` or `~/.config/r3` on Linux | Reviewed marks, unsent Draft Comments and suggestions, a record of each Review you submit (`record/<owner>/<repo>/<pr>.json`, [what it holds](how-it-works.md#the-record-of-your-reviews)), consent records, settings, your prompts (`prompts/<name>.md`), your Presets (`presets/<name>.md`), comment style (`comment-style.md`), fix instructions (`fix-instructions.md`), and what `r3 learn` learned (`learn/<owner>/<repo>.md` for each repository, and every version it wrote in `learn/versions/`). r3 never deletes it, except `learn/` when you run `r3 learn --forget`. |
+| Claude Code: `~/.claude/skills/r3-my-review/SKILL.md`, or under `$CLAUDE_CONFIG_DIR` | Your Review Skill, once you accept the one `r3 learn` drafts. `r3 learn --forget` deletes it. |
 | Your clone: `.claude/worktrees/r3-pr<N>-<preset>-*` | One worktree per Agent Session, where Claude Code keeps its own worktrees. r3 adds the folder to `.git/info/exclude` if your clone does not ignore it. `x` in the Agent Sessions panel removes one. |

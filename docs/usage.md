@@ -54,6 +54,7 @@ r3 https://github.com/owner/repo/pull/123 # open any PR without a local clone
 r3 owner/repo#123                         # shorthand for the same PR
 r3 a1b2c3d                                # review a local commit or a commit range, read-only
 r3 serve [number|url|owner/repo#N|commit] # open the local web UI in your browser
+r3 learn [--repo owner/name] [--forget]   # draft your Review Skill from your past review comments, or delete it
 r3 doctor                                 # check git, gh, storage, LLM (and that claude is logged in), and optional insight tools
 r3 --version                              # print r3's version
 ```
@@ -82,9 +83,9 @@ Run `r3 serve` to review PRs in your browser with the same local engine, cache, 
 
 ## Run a Preset as an Agent Session
 
-A Preset is how you like to review, saved as a Markdown file that tells an agent how to review a whole PR, naming your skills as `/name`. r3 ships one, `deep`, that runs a code review, an over-engineering pass, a dead-code check, a test review and a security pass. A review only reports: you decide what gets fixed.
+A Preset is how you like to review, saved as a Markdown file that tells an agent how to review a whole PR, naming your skills as `/name`. r3 ships two. `mine` runs [your Review Skill](#teach-r3-how-you-review), or r3's standard one until you have your own, and needs no plugin. `deep` runs a code review, an over-engineering pass, a dead-code check, a test review and a security pass with skills from other plugins. A review only reports: you decide what gets fixed.
 
-Press `A` on an open PR to open the Agent Sessions panel. It lists this PR's sessions, your Presets (from user State, repo `.r3/presets/` on the trusted base commit, and the built-in `deep`), and two settings. Those settings are the comment style and the fix instructions.
+Press `A` on an open PR to open the Agent Sessions panel. It lists this PR's sessions, your Presets (from user State, repo `.r3/presets/` on the trusted base commit, and the built-in `deep` and `mine`), and two settings. Those settings are the comment style and the fix instructions.
 
 - `enter` on a Preset shows the prompt the session will start with. Repo Presets show a `repo` tag in the list, and their preview notes `.r3/presets/<name>.md on base`. There, `e` edits the Preset in `$EDITOR` (copying a repo Preset into your user State folder first so the clone stays untouched), `i` adds instructions for this PR only, and `enter` starts it as a Claude Code background session in a new worktree of the PR head, inside your clone. The first time for each head commit, r3 asks before the agent may run the PR's code.
 - r3 checks that every skill a Preset, the comment style or the fix instructions name is available to the session: installed, and its plugin turned on. A missing one shows as `✗ missing /name`, and starting a Preset with one takes a second `enter`.
@@ -112,6 +113,31 @@ Each Finding takes one Decision: comment, fix or skip. r3 keeps what you did wit
 Agent Sessions need the `claude` CLI and a local clone, and use your own Claude Code permission settings, except that r3 denies direct `gh` and `git push` commands. A PR opened through the cached bare clone, with `--no-llm`, or without `claude` does not offer `A`; pressing it says what to do instead, for example to run r3 from inside a clone of the PR's repository.
 
 If `claude` is not logged in, the Overview, Insights and Edits fail with `claude is not logged in. Fix: claude auth login`, an Agent Session does not start and says the same, and `r3 doctor` shows the same fix. A logged-out `codex` or `agy` fails the same way, with `codex login` or `agy login` as the fix. `agy` first waits about a minute for a browser sign-in.
+
+## Teach r3 how you review
+
+`r3 learn` writes your **Review Skill**: a Markdown file that tells an agent how to review the way you do. Run it in a clone, and add other repositories with `--repo owner/name`, as often as you like:
+
+```sh
+r3 learn
+r3 learn --repo acme/api --repo acme/web
+```
+
+1. It reads the review comments and summaries you wrote on other people's PRs in the last 12 months. It leaves out replies in a thread, and comments that began as an r3 Finding, because those are not your words.
+2. It lists the repositories and how many comments it found, says that they go to `claude` under your own login with the lines of code they are on, and asks. The run has no tools: it can only read that text and answer.
+3. It shows the whole file it proposes, with your comments behind each rule, and asks again. r3 checks the evidence itself: a rule needs at least 3 of your comments from 3 different PRs. It refuses a rule that names a skill, a link, a command or a tool.
+
+The file is r3's standard Review Skill with your rules at the end, in `~/.claude/skills/r3-my-review/SKILL.md`. It has no names of repositories or people in it. Rules about one repository go to a file of their own that r3 keeps, and you approve that one too.
+
+To review a PR with it, press `A` and start the Preset `mine`: it runs your Review Skill with that repository's rules. Outside r3, type `/r3-my-review` in Claude Code; there you get your general rules only. Agents never pick it up by themselves.
+
+With fewer than 30 comments, r3 says so and sends nothing. It starts from the standard skill and asks you five short questions instead.
+
+Edit the file as you like. Run `r3 learn` again at any time: it proposes **Lessons**, each a rule to add, change or remove, shown as a diff on the file as it is now with your comments behind it. You accept or refuse them one by one. r3 does not remember a refusal, so it may propose the same Lesson again. It writes nothing until you have answered them all, and Ctrl-C leaves everything as it was. It keeps every version, and never touches an `r3-my-review` skill it did not write.
+
+`r3 learn --forget` lists what it learned, tells you if you edited the skill since, and deletes it all once you say yes.
+
+It is not yet proven that a learned skill finds more than the standard one. Comments that began in r3 before it kept a [record of your Reviews](how-it-works.md#the-record-of-your-reviews) can still count as yours, unless they are in a PR's Review History, so look at the comments behind each rule.
 
 ## Keys
 

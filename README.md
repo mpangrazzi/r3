@@ -28,6 +28,8 @@ Work through the Code Areas top down, mark each Change as reviewed, and stop whe
 
 From any Change or Code Area you can also ask an LLM to explain it or look for risks, turn what it finds into review comments, or have an agent make an edit you send back as a suggestion. You submit the review without leaving the terminal.
 
+`r3 learn` reads your past review comments and drafts your own Review Skill from them, a plain file you approve, edit and [run on a PR](docs/usage.md#teach-r3-how-you-review).
+
 Save how you like to review as a personal Preset, or share team Presets checked into `.r3/presets/`. Start a Preset on several PRs at once as Claude Code background Agent Sessions. When one finishes, r3 turns what it found into Draft Comments for you to read and submit.
 
 ## Install
@@ -70,6 +72,7 @@ r3 1234                                   # open PR #1234 in the current clone
 r3 https://github.com/owner/repo/pull/123 # open any PR without a local clone
 r3 owner/repo#123                         # shorthand for the same PR
 r3 serve                                  # local web UI in your browser (shares Reviewed marks and Draft Comments)
+r3 learn                                  # draft your Review Skill from your past review comments
 r3 doctor                                 # check git, gh, storage, LLM, and optional insight tools
 ```
 
