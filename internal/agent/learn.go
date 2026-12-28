@@ -70,13 +70,13 @@ First sort the comments by the habit each one shows: the thing this reviewer loo
 A rule is
 - a habit, not a summary: it holds for the next pull request, in code you have not seen. "When a call can hang, ask for a timeout", never "Added timeouts to the payment client".
 - an instruction to the reviewing agent: when it applies, what to look for, and what to ask the author for.
-- sharper than the skill: it tells the agent something the skill does not say yet, such as the exact thing this reviewer checks where the skill is general. Leave out a habit the skill already covers as closely as the comments do.
-- one or two plain sentences, without a heading, a label or a list.
+- sharper than the skill. Where the skill is general and the comments show the exact thing this reviewer goes for, the exact thing is the rule: the kinds of test they do not accept, the kinds of extra code they ask to remove. Leave out only what the skill already says as exactly as the comments do.
+- one or two plain sentences, under 40 words in all, without a heading, a label or a list.
 
 Each rule needs evidence: the ids of the comments that show the habit, from at least %[1]d different pull requests. Read each one again before you list it, and list only comments that a reader would agree show this very habit; give the %[1]d to 8 clearest. r3 checks the ids and drops a rule with fewer. Three habits with solid evidence are worth more than ten stretched ones, and an empty list is a fine answer.
 
 - To add a rule, leave replaces empty.
-- To change a line that starts with "- ", in the skill or in a repository's rules, put that line in replaces, copied exactly, and the whole new line in rule. Do so when the comments contradict the line or make it more exact. The skill's own checklist lines cover much ground: add a rule beside one rather than narrow it.
+- To change a line that starts with "- ", in the skill or in a repository's rules, put that line in replaces, copied exactly, and the whole new line in rule. Do so when the comments contradict the line, or show a habit it misses: never add a rule that disagrees with a line already there. A line that already makes the agent raise what these comments raise stays as it is, however you would word it. The skill's own checklist lines cover much ground: add a rule beside one rather than narrow it.
 - To remove such a line, put it in replaces and leave rule empty. Do so only when comments contradict it.
 - repo_specific is true for a habit that makes sense in one repository only, because it is about that project's own modules, names or agreements. All its evidence comes from that repository. Any other rule leaves out names of people, companies, repositories, products and files, and says the general thing instead.
 

@@ -580,6 +580,9 @@ func reviewDraft(con console, f *ruleFile, ls []lesson) (bool, error) {
 		}
 	}
 	fmt.Fprintf(con.out, "\nr3 proposes this file, %s:\n\n%s\n", f.path, indent(f.text))
+	if f.section != "" {
+		fmt.Fprint(con.out, "It is r3's standard Review Skill, with yours at the end under My own rules.\n\n")
+	}
 	if len(done) > 0 && len(done[0].comments) > 0 {
 		fmt.Fprintln(con.out, "Your comments behind each rule r3 adds or changes:")
 		for _, l := range done {
