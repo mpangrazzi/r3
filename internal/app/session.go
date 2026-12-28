@@ -250,6 +250,10 @@ func RemoveAgentSession(r *repo.Repo, s AgentSession) error {
 		return err
 	}
 	if path, err := reviewPath(r, s.PR, s.ID); err == nil {
+		var rv SessionReview
+		if store.ReadJSON(path, &rv) == nil {
+			SavePending(r, s.PR, rv.outcomes()) // best effort: the session is already gone
+		}
 		os.Remove(path)
 	}
 	return r.RemoveScratch(s.Cwd)
@@ -264,6 +268,9 @@ type SessionReview struct {
 	Preset   string          `json:"preset"`
 	Summary  string          `json:"summary"`
 	Findings []agent.Finding `json:"findings"`
+	// Proposed are the Findings as the session worded them, before the
+	// Reviewer changed any; missing in a review cached by an older r3.
+	Proposed []agent.Finding `json:"proposed,omitempty"`
 	// What the Reviewer made of each Finding, by index: Decisions holds
 	// comment, fix or skip; Asked the ones the session was asked to fix;
 	// Sent the ones sent on as a Draft Comment or a fix to deliver.
@@ -389,6 +396,7 @@ func ReviewOf(ctx context.Context, r *repo.Repo, wt repo.Worktree, s AgentSessio
 		}
 	}
 	rv.Findings = agent.Anchor(wt.Path, rv.Findings)
+	rv.Proposed = slices.Clone(rv.Findings)
 	rv.Summary = strings.TrimSpace(res.Summary)
 	return rv, store.WriteJSON(path, rv)
 }
@@ -399,6 +407,33 @@ func diffLines(r *repo.Repo, wt repo.Worktree) (map[string]map[int]bool, error) 
 		return nil, err
 	}
 	return analysis.RightLines(diff)
+}
+
+// Origin is the Origin of rv's Finding i.
+func (rv SessionReview) Origin(i int) Origin {
+	f := rv.Findings[i]
+	if i < len(rv.Proposed) {
+		f = rv.Proposed[i]
+	}
+	return Origin{f, rv.Preset}
+}
+
+// outcomes are what the Decisions on rv's Findings say became of them. One
+// decided comment is skipped until a Review carries it; one decided fix is
+// fixed, as in the Review History, even if its Edit is discarded later.
+func (rv SessionReview) outcomes() []FindingOutcome {
+	var out []FindingOutcome
+	for i, f := range rv.Findings {
+		o := FindingOutcome{rv.Origin(i), Unseen}
+		switch {
+		case rv.Decisions[i] == "fix":
+			o.Did = Fixed
+		case rv.Decisions[i] != "" || f.Text != o.Text:
+			o.Did = Skipped
+		}
+		out = append(out, o)
+	}
+	return out
 }
 
 // Ready are rv's Findings decided and not sent yet, by index: those to
@@ -433,14 +468,16 @@ func (rv SessionReview) ToFix() []int {
 // Sent is what SendSession sent on: Draft Comments and the text for the
 // Review's summary, and the Fixes it applied to the PR worktree.
 type Sent struct {
-	Comments []DraftComment
-	Summary  string
-	Fixes    []SentFix
+	Comments    []DraftComment
+	Summary     string
+	SummaryFrom []Origin
+	Fixes       []SentFix
 }
 
 // SentFix is one Fix applied to the PR worktree, with the Finding it fixes.
 type SentFix struct {
 	Finding agent.Finding
+	Origin  Origin
 	Fix     repo.Fix
 }
 
@@ -458,23 +495,14 @@ func SendSession(r *repo.Repo, wt repo.Worktree, rv SessionReview, fixes []repo.
 	}
 	var sent Sent
 	if len(comment) > 0 {
-		fs := make([]agent.Finding, len(comment))
-		for k, i := range comment {
-			fs[k] = rv.Findings[i]
-		}
-		summary := ""
-		if !rv.SummarySent {
-			summary = rv.Summary
-		}
-		ds, sum, err := DraftComments(r, wt, fs, summary)
-		if err != nil {
+		var err error
+		if sent, err = draftComments(r, wt, rv, comment); err != nil {
 			return rv, sent, fmt.Errorf("drafting comments: %w", err)
 		}
-		sent.Comments, sent.Summary = ds, sum
 		for _, i := range comment {
 			rv.Sent[i] = true
 		}
-		rv.SummarySent = rv.SummarySent || sum != ""
+		rv.SummarySent = rv.SummarySent || sent.Summary != ""
 	}
 	var err error
 	for _, i := range fix {
@@ -484,32 +512,41 @@ func SendSession(r *repo.Repo, wt repo.Worktree, rv SessionReview, fixes []repo.
 			break
 		}
 		rv.Sent[i] = true
-		sent.Fixes = append(sent.Fixes, SentFix{rv.Findings[i], fx})
+		sent.Fixes = append(sent.Fixes, SentFix{rv.Findings[i], rv.Origin(i), fx})
 	}
 	return rv, sent, errors.Join(err, SaveReview(r, rv))
 }
 
-// DraftComments turns fs into Draft Comments: each Finding on a line
-// GitHub shows in wt's diff becomes one, and the others join summary, the
-// text returned for the Review's summary.
-func DraftComments(r *repo.Repo, wt repo.Worktree, fs []agent.Finding, summary string) ([]DraftComment, string, error) {
+// draftComments drafts rv's Findings at idx: each one on a line GitHub shows
+// in wt's diff becomes a Draft Comment, and the others join the text for the
+// Review's summary, after rv's own summary the first time.
+func draftComments(r *repo.Repo, wt repo.Worktree, rv SessionReview, idx []int) (Sent, error) {
 	right, err := diffLines(r, wt)
 	if err != nil {
-		return nil, "", err
+		return Sent{}, err
 	}
-	var ds []DraftComment
+	var s Sent
 	var rest []string
-	if summary != "" {
-		rest = append(rest, summary)
+	if rv.Summary != "" && !rv.SummarySent {
+		rest = append(rest, rv.Summary)
+		s.SummaryFrom = append(s.SummaryFrom, Origin{agent.Finding{Insight: findingsLabel + rv.ID, Text: rv.Summary}, rv.Preset})
 	}
-	for _, f := range fs {
+	for _, i := range idx {
+		f, o := rv.Findings[i], rv.Origin(i)
 		if right[f.File][f.Line] {
-			ds = append(ds, DraftComment{Path: f.File, Side: "RIGHT", Line: f.Line, Body: f.Text})
+			s.Comments = append(s.Comments, DraftComment{Path: f.File, Side: "RIGHT", Line: f.Line, Body: f.Text, Origin: &o})
 		} else {
-			rest = append(rest, fmt.Sprintf("%s:%d: %s", cmp.Or(f.File, "(no file)"), f.Line, f.Text))
+			rest = append(rest, summaryAnchor(f)+f.Text)
+			s.SummaryFrom = append(s.SummaryFrom, o)
 		}
 	}
-	return ds, strings.Join(rest, "\n\n"), nil
+	s.Summary = strings.Join(rest, "\n\n")
+	return s, nil
+}
+
+// summaryAnchor starts f's text in a Review's summary.
+func summaryAnchor(f agent.Finding) string {
+	return fmt.Sprintf("%s:%d: ", cmp.Or(f.File, "(no file)"), f.Line)
 }
 
 // FixInstructionsFile is the file that holds how sessions fix Findings,

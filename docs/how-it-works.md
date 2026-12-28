@@ -13,4 +13,8 @@ r3 builds the review from git first and adds LLM results on top.
 - A Preset runs as a Claude Code background session in a worktree of its own inside your clone. `claude agents` and `claude attach` manage it, and r3 drafts comments from a fork of it ([ADR 0010](adr/0010-agent-sessions-are-claude-background-sessions.md)).
 - r3 asks once for each head commit before it runs the PR's tests, benchmarks, or linters ([ADR 0007](adr/0007-consent-before-running-pr-code.md)).
 
+## The record of your Reviews
+
+When you submit a Review, r3 writes down on your machine what it sent, which comments began as r3 Findings, and what became of each Finding: commented, edited, fixed, skipped, or not looked at. A Finding you never selected or opened is "not looked at", not "skipped". This lets r3 tell your own words from its own ([ADR 0011](adr/0011-r3-learns-but-never-submits-alone.md)). The record stays on your machine.
+
 The [spec](spec.md) has the full design, the user stories, and the known limits. The [ADRs](adr) record every decision, and [research](research) holds the facts behind them.

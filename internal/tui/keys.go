@@ -158,6 +158,7 @@ func (m *Model) viewKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		step := max(1, m.drawerH()-3)
 		switch k {
 		case "pgdown":
+			m.look(p.finding)
 			p.offset = min(p.limit, p.offset+step)
 			return nil, true
 		case "pgup":

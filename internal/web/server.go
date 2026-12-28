@@ -1624,6 +1624,7 @@ func (s *Server) handleSaveDraftComment(w http.ResponseWriter, r *http.Request) 
 			writeErr(w, http.StatusBadRequest, "draft comment index out of range")
 			return
 		}
+		dc.Origin = s.draft.Comments[*body.Index].Origin
 		s.draft.Comments[*body.Index] = dc
 	} else {
 		s.draft.Comments = append(s.draft.Comments, dc)
@@ -1779,14 +1780,16 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 	if useExplicitSummary {
 		reviewBody = summary
 	}
+	pr.HeadSHA = curHead
 	var sameGen bool
-	err := func() error {
+	var note string
+	err := func() (err error) {
 		defer func() {
 			s.mu.Lock()
 			s.submitting = false
 			s.mu.Unlock()
 		}()
-		if err := github.SubmitReview(rp.Owner, rp.Name, pr.Number, curHead, event, reviewBody, d.ToReview()); err != nil {
+		if note, err = app.Submit(rp, pr, event, reviewBody, d, nil); err != nil {
 			return err
 		}
 		if dPath != "" {
@@ -1808,7 +1811,7 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 	if sameGen {
 		s.goBG(func() { s.fetchThreadsAsync(gen, rp.Owner, rp.Name, pr.Number) })
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": s.snapshotState()})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "note": note, "state": s.snapshotState()})
 }
 
 func (s *Server) validateThread(w http.ResponseWriter, threadID string) bool {

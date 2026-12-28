@@ -23,26 +23,26 @@ type ReviewComment struct {
 // SubmitReview sends one Review: a pending review carrying all comments,
 // then its submission with event (APPROVE, REQUEST_CHANGES or COMMENT). If
 // the submission fails the pending review is deleted, so a retry is not
-// refused for already having one.
-func SubmitReview(owner, repo string, number int, headSHA, event, body string, cs []ReviewComment) error {
+// refused for already having one. It returns the Review's id.
+func SubmitReview(owner, repo string, number int, headSHA, event, body string, cs []ReviewComment) (int, error) {
 	base := fmt.Sprintf("repos/%s/%s/pulls/%d/reviews", owner, repo, number)
 	if cs == nil {
 		cs = []ReviewComment{}
 	}
 	out, err := ghJSON(base, "POST", map[string]any{"commit_id": headSHA, "comments": cs})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var r struct{ ID int }
 	if err := json.Unmarshal(out, &r); err != nil || r.ID == 0 {
-		return errors.New("GitHub did not return the pending review's id")
+		return 0, errors.New("GitHub did not return the pending review's id")
 	}
 	id := fmt.Sprintf("%s/%d", base, r.ID)
 	if _, err := ghJSON(id+"/events", "POST", map[string]any{"event": event, "body": body}); err != nil {
 		ghJSON(id, "DELETE", nil)
-		return err
+		return 0, err
 	}
-	return nil
+	return r.ID, nil
 }
 
 // ghJSON calls the REST endpoint with a JSON body on stdin.

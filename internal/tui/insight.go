@@ -56,6 +56,7 @@ type insightState struct {
 	tried    map[string]bool             // cache entries already looked for
 	consent  *consentAsk                 // set while the drawer asks to run the PR's code
 	benches  map[string][]agent.BenchCmd // matching benchmarks by scope
+	outcomes []app.FindingOutcome        // of the Findings looked at so far
 	lookPath map[string]bool             // cached exec.LookPath hits keyed by name+"\x00"+PATH
 }
 
@@ -417,7 +418,47 @@ func (m *Model) stepFinding(d int) {
 		return
 	}
 	m.ins.sel = (clamp(m.ins.sel, 0, len(fs)-1) + d + len(fs)) % len(fs)
+	m.look(fs[m.ins.sel])
 	m.jumpFinding(sc, fs[m.ins.sel])
+}
+
+// originOf is the Origin of a Finding in the drawer: its text as it would be
+// posted, before the Reviewer changes it.
+func (m *Model) originOf(f agent.Finding) app.Origin {
+	if id, ok := app.SessionOfFinding(f); ok {
+		rv := m.ag.reviews[id]
+		if i := slices.Index(rv.Findings, f); i >= 0 {
+			return rv.Origin(i)
+		}
+	}
+	f.Text = plainMarkup(f.Text)
+	return app.Origin{Finding: f}
+}
+
+// look notes that the Reviewer selected or opened f.
+func (m *Model) look(f agent.Finding) {
+	o := m.originOf(f)
+	if !slices.ContainsFunc(m.ins.outcomes, func(x app.FindingOutcome) bool { return x.Origin == o }) {
+		m.setOutcome(o, app.Skipped)
+	}
+}
+
+// setOutcome notes what became of the Finding at o so far.
+func (m *Model) setOutcome(o app.Origin, did string) {
+	m.ins.outcomes = append(slices.DeleteFunc(m.ins.outcomes, func(x app.FindingOutcome) bool { return x.Origin == o }),
+		app.FindingOutcome{Origin: o, Did: did})
+}
+
+// outcomes are the Findings the Reviewer had from Insights, and what became
+// of those they looked at, an Agent Session's included.
+func (m *Model) outcomes() []app.FindingOutcome {
+	out := slices.Clone(m.ins.outcomes)
+	for _, r := range m.ins.runs {
+		for _, f := range r.fs {
+			out = append(out, app.FindingOutcome{Origin: m.originOf(f), Did: app.Unseen})
+		}
+	}
+	return out
 }
 
 // jumpFinding moves the cursor to the diff line f is about, in the Change of

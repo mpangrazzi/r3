@@ -174,7 +174,7 @@ func (m *Model) pageUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		var notes []string
 		var saveCmd tea.Cmd
 		if ds := msg.sent.Comments; len(ds) > 0 || msg.sent.Summary != "" {
-			m.rv.draft.Add(ds, msg.sent.Summary)
+			m.rv.draft.Add(msg.sent)
 			saveCmd = m.saveDraft()
 			how := "s submits it"
 			if len(msg.sent.Fixes) == 0 {
@@ -187,7 +187,7 @@ func (m *Model) pageUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		if fs := msg.sent.Fixes; len(fs) > 0 {
 			for i, f := range fs {
-				e := &edit{n: len(m.ed.list) + 1, instr: f.Fix.Subject, summary: f.Finding.Text, step: accepted, diff: f.Fix.Patch,
+				e := &edit{n: len(m.ed.list) + 1, instr: f.Fix.Subject, summary: f.Finding.Text, origin: &f.Origin, step: accepted, diff: f.Fix.Patch,
 					sc: agent.Scope{Kind: agent.PRScope, Label: "fix from Agent Session " + msg.id}}
 				if i < len(msg.fixSugs) {
 					e.sug, e.noSug = msg.fixSugs[i], msg.fixNoSug[i]
@@ -293,10 +293,16 @@ func (m *Model) pageKey(msg tea.KeyPressMsg) tea.Cmd {
 	p.fsel = clamp(p.fsel, 0, len(rv.Findings)-1)
 	i := p.fsel
 	switch k {
+	case "j", "down", "k", "up", "c", "f", "s", "e", "d", "enter":
+		m.look(rv.Findings[i]) // it was open on the page
+	}
+	switch k {
 	case "j", "down":
 		p.fsel, p.diff = min(i+1, len(rv.Findings)-1), false
+		m.look(rv.Findings[p.fsel])
 	case "k", "up":
 		p.fsel, p.diff = max(i-1, 0), false
+		m.look(rv.Findings[p.fsel])
 	case "c", "f", "s":
 		if m.ag.busy[s.ID] == "sending" {
 			m.note = "Sending is still running"
