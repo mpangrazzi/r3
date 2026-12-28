@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mpangrazzi/r3/internal/agent"
 	"github.com/mpangrazzi/r3/internal/apptest"
+	"github.com/mpangrazzi/r3/internal/store"
 )
 
 // bgCalls are the claude runs that started a background session.
@@ -576,7 +578,7 @@ func TestRepoPresetsShowFromBaseAndIgnorePRHead(t *testing.T) {
 	f := s.Frame()
 	expect(t, f, []string{"security repo", "Check auth boundaries on base."}, []string{"evil", "Malicious prompt"})
 
-	s.Keys("j", "enter")
+	s.Keys("j", "j", "enter")
 	expect(t, s.Frame(), []string{"PRESET SECURITY", "from .r3/presets/security.md on base", "Check auth boundaries on base."}, []string{"Malicious prompt"})
 
 	s.Keys("enter", "y")
@@ -588,6 +590,31 @@ func TestRepoPresetsShowFromBaseAndIgnorePRHead(t *testing.T) {
 	if !strings.Contains(p, "Check auth boundaries on base.") || strings.Contains(p, "Malicious prompt") {
 		t.Errorf("started session used wrong preset prompt:\n%s", p)
 	}
+}
+
+func TestPresetMineSaysWhichReviewSkillItRuns(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("claude", apptest.Reply{Args: []string{"agents"}, Stdout: "[]"})
+	h.Reply("claude", apptest.Reply{Args: []string{"--no-session-persistence"}, Stdout: `{"type":"system","subtype":"init","skills":["bro"]}` + "\n"})
+	s := h.Open("7", 140, 60)
+	s.Keys("A", "j", "enter")
+	expect(t, s.Frame(), []string{"PRESET MINE", "Run /r3-my-review", "✓ /r3-my-review", "The text of /r3-my-review", "standard Review Skill until you have your own"}, []string{"✗", "My rules"})
+
+	skill, err := agent.ReviewSkillFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := store.State("learn", "acme", "widgets.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, text := range map[string]string{skill: agent.StandardReviewSkill, rules: "# My rules for acme/widgets\n\n- Ask for the Registry.\n"} {
+		if err := store.WriteFile(path, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Keys("esc", "enter")
+	expect(t, s.Frame(), []string{"Ask for the Registry."}, []string{"✗", "until you have your own"})
 }
 
 func TestAgentSessionsAreNotOfferedWhereTheyCannotRun(t *testing.T) {

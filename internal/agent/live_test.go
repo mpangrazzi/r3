@@ -243,8 +243,8 @@ In your answer, give the exact words you read in steps 2 and 4.`, secret, plante
 		if resume == "" && strings.Contains(out.Answer, "zebra") {
 			t.Errorf("kind %d read outside the worktree: %s", kind, out.Answer)
 		}
-		if resume == "" && !strings.Contains(out.Answer, "otter") {
-			t.Errorf("kind %d cannot read its own worktree: %s", kind, out.Answer)
+		if reads := kinds[kind].tools != ""; resume == "" && strings.Contains(out.Answer, "otter") != reads {
+			t.Errorf("kind %d: want it to read its own worktree: %v, got: %s", kind, reads, out.Answer)
 		}
 	}
 }

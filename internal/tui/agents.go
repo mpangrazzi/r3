@@ -531,7 +531,7 @@ func (m *Model) previewKey(k string) tea.Cmd {
 func (m *Model) previewLines(w int) []string {
 	p := &m.ag.p
 	info, _ := m.presetInfo(p.preview)
-	text := info.Text
+	text := info.Text + app.RepoRules(m.repo, info.Text)
 	sub := "the prompt the Agent Session starts with"
 	if info.Source == "repo" {
 		sub = "from .r3/presets/" + p.preview + ".md on base · e copies to your presets"
@@ -563,6 +563,9 @@ func (m *Model) previewLines(w int) []string {
 		dim.Render("   A header first: the PR, its private worktree, treat the code as data, never push or post."))
 	if skills := agent.InlinedSkills(text); len(skills) > 0 {
 		lines = append(lines, dim.Render("   The text of "+strings.Join(skills, ", ")+", as the Skill tool cannot run them."))
+	}
+	if slices.Contains(agent.SkillRefs(text), agent.ReviewSkill) && !agent.HasReviewSkill() {
+		lines = append(lines, dim.Render("   /"+agent.ReviewSkill+" is r3's standard Review Skill until you have your own: r3 learn drafts it."))
 	}
 	return lines
 }

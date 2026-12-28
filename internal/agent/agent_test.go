@@ -53,6 +53,7 @@ func TestClaudeRunsAreConfined(t *testing.T) {
 		Message:         "Read,Grep,Glob",
 		Question:        "Read,Grep,Glob",
 		SessionFindings: "Read,Grep,Glob,Skill",
+		Learn:           "",
 		Edit:            "Read,Grep,Glob,Edit,Write",
 	}
 	if len(want) != len(kinds) {

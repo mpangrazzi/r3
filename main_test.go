@@ -148,6 +148,33 @@ func TestRunDoctorCommand(t *testing.T) {
 	})
 }
 
+func TestRunLearnCommand(t *testing.T) {
+	in, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	w.WriteString("y\ny\n")
+	w.Close()
+	for _, tc := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{nil, 1, "run it in a terminal"},
+		{[]string{"--forget"}, 1, "run it in a terminal"},
+		{[]string{"--forget", "--repo", "acme/widgets"}, 2, "usage: r3 learn"},
+		{[]string{"acme/widgets"}, 2, "usage: r3 learn"},
+		{[]string{"--yes"}, 2, "usage: r3 learn"},
+		{[]string{"--help"}, 0, "-forget"},
+	} {
+		var out, errBuf bytes.Buffer
+		if code := runLearn(tc.args, in, &out, &errBuf); code != tc.code || !strings.Contains(errBuf.String(), tc.want) || out.Len() > 0 {
+			t.Errorf("r3 learn %q: exit %d, want %d\n%s%s", tc.args, code, tc.code, out.String(), errBuf.String())
+		}
+	}
+}
+
 func TestRunServeCommand(t *testing.T) {
 	t.Run("help shows serve flags", func(t *testing.T) {
 		var out, errBuf bytes.Buffer

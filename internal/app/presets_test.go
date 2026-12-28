@@ -88,7 +88,7 @@ func TestRepoPresetsTrustBaseAndEnforcePrecedence(t *testing.T) {
 
 	ps := PresetsFor(r, wtLink)
 	byName := presetMap(ps)
-	wantNames := []string{"deep", "security"}
+	wantNames := []string{"deep", "mine", "security"}
 	gotNames := make([]string, len(ps))
 	for i, p := range ps {
 		gotNames[i] = p.Name

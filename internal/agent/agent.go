@@ -32,6 +32,7 @@ const (
 	Message                     // a commit message for Edits
 	Question                    // Findings for the Reviewer's own question, or by a skill they name
 	SessionFindings             // the Findings of an Agent Session, from a fork of it
+	Learn                       // changes to the Review Skill, from the Reviewer's past comments
 )
 
 // kinds is the only place tools, turn caps and cost caps are set. A run has no
@@ -53,7 +54,10 @@ var kinds = [...]struct {
 	Question: {tools: "Read,Grep,Glob", maxTurns: 20, maxBudget: "2.00"},
 	// SessionFindings resumes a whole Agent Session, so its context is large.
 	SessionFindings: {tools: "Read,Grep,Glob,Skill", maxTurns: 12, maxBudget: "5.00"},
-	Edit:            {tools: "Read,Grep,Glob,Edit,Write", maxTurns: 40, maxBudget: "3.00", flags: []string{"--permission-mode", "acceptEdits", "--disallowedTools", "Bash"}},
+	// Learn reads a long prompt and nothing else: what it writes becomes
+	// instructions, so no tool, and no copy of the comments in claude's own history.
+	Learn: {maxTurns: 4, maxBudget: "2.00", flags: []string{"--no-session-persistence"}},
+	Edit:  {tools: "Read,Grep,Glob,Edit,Write", maxTurns: 40, maxBudget: "3.00", flags: []string{"--permission-mode", "acceptEdits", "--disallowedTools", "Bash"}},
 }
 
 // Job is one `claude -p` run.
@@ -88,6 +92,20 @@ var (
 	errCodexNotLoggedIn = errors.New("codex is not logged in. Fix: codex login")
 	errAgyNotLoggedIn   = errors.New("agy is not logged in. Fix: agy login")
 )
+
+// CheckClaude fails with the exact fix command when claude is missing or
+// logged out.
+func CheckClaude() error {
+	if _, err := exec.LookPath("claude"); err != nil {
+		return ErrNoClaude
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if in, err := LoggedIn(ctx); err == nil && !in {
+		return ErrNotLoggedIn
+	}
+	return nil
+}
 
 // LoggedIn asks claude, without a model call, whether it has an account to
 // run on. An error means claude could not say.

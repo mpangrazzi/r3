@@ -56,6 +56,11 @@ func WriteJSON(path string, v any) error {
 	if err != nil {
 		return err
 	}
+	return WriteFile(path, b)
+}
+
+// WriteFile is WriteJSON for a file that is not JSON.
+func WriteFile(path string, b []byte) error {
 	return writeAtomic(path, func(w io.Writer) error {
 		_, err := w.Write(b)
 		return err

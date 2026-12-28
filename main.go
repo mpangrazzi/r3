@@ -29,15 +29,18 @@ import (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, stdoutIsTTY() && os.Getenv("NO_COLOR") == ""))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, isTTY(os.Stdout) && os.Getenv("NO_COLOR") == ""))
 }
 
-func stdoutIsTTY() bool {
-	fi, err := os.Stdout.Stat()
+func isTTY(f *os.File) bool {
+	fi, err := f.Stat()
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 func run(args []string, stdout, stderr io.Writer, color bool) int {
+	if len(args) > 0 && args[0] == "learn" {
+		return runLearn(args[1:], os.Stdin, stdout, stderr)
+	}
 	if serveArgs, ok := extractServeArgs(args); ok {
 		return runServe(serveArgs, stdout, stderr)
 	}
@@ -50,6 +53,7 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: r3 [flags] [number|url|owner/repo#number|commit]")
 		fmt.Fprintln(stderr, "       r3 serve [flags] [number|url|owner/repo#number|commit]")
+		fmt.Fprintln(stderr, "       r3 learn [--repo owner/name]... | --forget")
 		fmt.Fprintln(stderr, "       r3 doctor")
 		fs.PrintDefaults()
 	}
@@ -114,6 +118,51 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 	case note := <-update:
 		fmt.Fprintln(stderr, note)
 	default:
+	}
+	return 0
+}
+
+// runLearn is r3 learn, which writes the Reviewer's Review Skill, or forgets it.
+func runLearn(args []string, stdin *os.File, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("r3 learn", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var repos []string
+	fs.Func("repo", "also learn from your comments in this `owner/name`; repeat it for more", func(s string) error {
+		repos = append(repos, s)
+		return nil
+	})
+	forget := fs.Bool("forget", false, "delete what r3 learned about how you review")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: r3 learn [--repo owner/name]...\n       r3 learn --forget")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 0 || *forget && len(repos) > 0 {
+		fs.Usage()
+		return 2
+	}
+	if !isTTY(stdin) {
+		fmt.Fprintln(stderr, "r3 learn: it asks before each step, so run it in a terminal")
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	dir, err := os.Getwd()
+	switch {
+	case err != nil:
+	case *forget:
+		err = app.Forget(ctx, stdin, stdout)
+	default:
+		err = app.Learn(ctx, stdin, stdout, dir, repos, tui.WithSettings(tui.Options{}))
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "r3 learn:", err)
+		return 1
 	}
 	return 0
 }

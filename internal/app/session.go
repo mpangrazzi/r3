@@ -189,7 +189,7 @@ func StartAgentSession(r *repo.Repo, pr github.PR, wt repo.Worktree, preset, not
 	if !ok || p.Text == "" {
 		return AgentSession{}, fmt.Errorf("no Preset %q", preset)
 	}
-	text := p.Text
+	text := p.Text + RepoRules(r, p.Text)
 	if note != "" {
 		text += "\n\nFor this PR, the reviewer adds:\n" + note
 	}

@@ -66,14 +66,8 @@ func ResumeSession(s Session, prompt string) error {
 // background session it reports. A logged-out claude still starts one, which
 // can only wait for a login, so that is refused first.
 func background(dir string, args ...string) (string, error) {
-	if _, err := exec.LookPath("claude"); err != nil {
-		return "", ErrNoClaude
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	in, err := LoggedIn(ctx)
-	cancel()
-	if err == nil && !in {
-		return "", ErrNotLoggedIn
+	if err := CheckClaude(); err != nil {
+		return "", err
 	}
 	cmd := exec.Command("claude", args...)
 	cmd.Dir = dir
@@ -293,7 +287,8 @@ func (sk skill) text() string {
 }
 
 // skillsIn are the skills on disk that text names, once each: all of them, or
-// only those just the user may invoke.
+// only those just the user may invoke. The standard Review Skill stands in for
+// the Reviewer's own while they have none.
 func skillsIn(text string, userOnly bool) []skill {
 	claude, err := claudeDir()
 	if err != nil {
@@ -315,8 +310,10 @@ func skillsIn(text string, userOnly bool) []skill {
 		} else {
 			paths = []string{filepath.Join(claude, "skills", ref, "SKILL.md"), filepath.Join(claude, "commands", ref+".md")}
 		}
+		onDisk := false
 		for _, path := range paths {
 			body, only, ok := readSkill(path)
+			onDisk = onDisk || ok
 			if !ok || userOnly && !only {
 				continue
 			}
@@ -329,6 +326,10 @@ func skillsIn(text string, userOnly bool) []skill {
 			}
 			out = append(out, skill{ref, body, dir})
 			break
+		}
+		if ref == ReviewSkill && !onDisk {
+			body, _ := parseSkill([]byte(StandardReviewSkill))
+			out = append(out, skill{ref: ref, body: body})
 		}
 	}
 	return out
@@ -379,7 +380,7 @@ func AvailableSkills(ctx context.Context, dir string) (map[string]bool, error) {
 		if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Type != "system" || ev.Subtype != "init" {
 			continue
 		}
-		have := map[string]bool{}
+		have := map[string]bool{ReviewSkill: true} // r3's own stands in for it
 		for _, s := range append(ev.Skills, ev.Commands...) {
 			have[s] = true
 		}
@@ -431,6 +432,11 @@ func readSkill(path string) (body string, userOnly, ok bool) {
 	if err != nil {
 		return "", false, false
 	}
+	body, userOnly = parseSkill(raw)
+	return body, userOnly, true
+}
+
+func parseSkill(raw []byte) (body string, userOnly bool) {
 	if rest, found := bytes.CutPrefix(raw, []byte("---\n")); found {
 		if front, after, found := bytes.Cut(rest, []byte("\n---\n")); found {
 			raw, userOnly = after, userOnlyRe.Match(front)
@@ -440,7 +446,7 @@ func readSkill(path string) (body string, userOnly, ok bool) {
 	if len(body) > maxSkill {
 		body = strings.ToValidUTF8(body[:maxSkill], "") + "\n[skill cut]"
 	}
-	return body, userOnly, true
+	return body, userOnly
 }
 
 // DefaultPresets are the Presets r3 ships; a file of the same name in the
@@ -454,6 +460,10 @@ var DefaultPresets = map[string]string{
 4. Review the tests the PR adds or changes: duplicate fixtures, tests that only exercise mocks, tests that cannot fail. Prefer real tests.
 5. Check security: secrets logged or stored in clear text, unchecked input at trust boundaries, anything an attacker could easily use. When in doubt, raise it as a question, not as a finding.
 6. For each finding, say whether it looks easy to fix.`,
+	"mine": `Review this pull request. Only review: change no file and commit nothing.
+
+1. Run /r3-my-review on the PR's changes.
+2. For each finding, say whether it looks easy to fix.`,
 }
 
 // DefaultCommentStyle is how Draft Comments are written unless the
