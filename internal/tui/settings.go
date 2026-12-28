@@ -176,7 +176,8 @@ func (m *Model) settingsLines(w int) []string {
 		{"Code Areas prompt", "", "enter edits · ctrl+j new line · r resets"},
 	}
 	lines := []string{dim.Render(" Applies to the Goal, Code Areas, Insights and Edits. j/k move · esc applies"), ""}
-	focus := 0
+	focus, last := 0, 0 // the lines to keep in view: the selected row or the cursor, and some of its text
+	inView := func() { last = min(len(lines)-1, focus+m.overlayRows()/2) }
 	for i, r := range rows {
 		if i == p.sel {
 			focus = len(lines)
@@ -213,6 +214,12 @@ func (m *Model) settingsLines(w int) []string {
 				lines = append(lines, "    "+dim.Render(l))
 			}
 		}
+		if i == p.sel {
+			inView()
+			if p.edit.on {
+				last = focus
+			}
+		}
 		lines = append(lines, "")
 	}
 	lines = append(lines, " "+accent.Render("PROMPTS")+dim.Render("  what each Insight, Edit and commit message is asked to do"))
@@ -233,9 +240,10 @@ func (m *Model) settingsLines(w int) []string {
 		for l := range strings.SplitSeq(ansi.Wrap(cmp.Or(text, "(none) What you write here is added to the instruction of every Edit."), tw, ""), "\n") {
 			lines = append(lines, "    "+dim.Render(l))
 		}
+		inView()
 	}
 	if !p.manual {
-		m.ovTop = clamp(m.ovTop, max(0, focus-m.overlayRows()+2), focus)
+		m.ovTop = clamp(m.ovTop, clamp(last-m.overlayRows()+2, 0, focus), focus)
 	}
 	return lines
 }

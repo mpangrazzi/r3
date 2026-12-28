@@ -39,6 +39,7 @@ type deliverState struct {
 	busy   string  // what the Commit is waiting on, or ""
 	cancel context.CancelFunc
 	moved  []string // what is new on the PR's branch after a refused push
+	noMsg  error    // why no model wrote the commit message
 	pushed string   // the Commit r3 pushed last, now the PR worktree's HEAD
 }
 
@@ -179,10 +180,7 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		return tea.Batch(saveCmd, m.draftCommitMsg(msg.commit)), true
 	case messageMsg:
 		if d.busy != "" {
-			d.busy, d.msg = "", input{on: true, text: msg.text}
-			if msg.err != nil {
-				m.note = "No commit message drafted: " + msg.err.Error()
-			}
+			d.busy, d.msg, d.noMsg = "", input{on: true, text: msg.text}, msg.err
 		}
 		return nil, true
 	case pushedMsg:
@@ -363,7 +361,7 @@ func (m *Model) draftCommitMsg(commit []*edit) tea.Cmd {
 	for _, e := range commit {
 		diffs, instrs = append(diffs, e.diff), append(instrs, e.instr)
 	}
-	fallback := "Apply review Edits: " + strings.Join(instrs, "; ")
+	fallback := agent.MessageResult{Message: "Apply review Edits: " + strings.Join(instrs, "; ")}.Line()
 	if m.llm.opts.NoLLM {
 		return func() tea.Msg { return messageMsg{text: fallback} }
 	}
@@ -440,6 +438,9 @@ func (m *Model) deliverPane(ih int) ([]string, scrollInfo) {
 		out = append(out, dim.Render(d.busy))
 	case d.msg.on:
 		out = append(out, accent.Render("Commit message ")+d.msg.viewWidth(max(12, iw-15)), dim.Render("enter commit and push · esc cancel"))
+		if d.noMsg != nil {
+			out = append(out, strings.Split(ansi.Wrap(warn.Render("No commit message drafted: "+d.noMsg.Error()), iw, ""), "\n")...)
+		}
 	default:
 		for wl := range strings.SplitSeq(ansi.Wrap("enter deliver: Suggestions to the pending review, the rest as one pushed Commit · tab switch · X X discard · esc back", iw, ""), "\n") {
 			out = append(out, dim.Render(wl))
