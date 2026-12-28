@@ -195,16 +195,24 @@ func TestRiskSymbolRulesMatchIdentifierPartsOfRealSymbols(t *testing.T) {
 		"bcrypt_hash": "crypto", "hashBcrypt": "crypto", "scrypt": "crypto",
 		"count_tokens": "", "max_tokens": "", "tokenize": "", "Tokenizer": "",
 		"author": "", "get_author_name": "",
+		"TokenCounter": "", "OpenAITokenCounter": "", "ApproximateTokenCounter": "", "TiktokenCounter": "",
+		"token_count": "", "eos_token": "", "pad_token_id": "", "nextToken": "",
+		"token_usage": "", "split_by_token": "",
+		"revoke_tokens": "secrets", "refreshTokens": "secrets", "refreshed_context_tokens": "",
+		"basicauth": "auth", "authorise": "auth", "unauthorised": "auth",
+		"mysql_query": "sql", "postgresql": "sql", "SQLiteStore": "sql", "sqlite_conn": "sql",
 	}
 	base := map[string]string{
 		"nlp/sentence_tokenizer.py": "import re\n\n\ndef split(s):\n    return s\n",
 		"nlp/header.py":             "def get_token():\n    return 1\n\n\n\n\nx = 1\n",
 		"nlp/token_store.bin":       "\x00\x01a",
+		"lex/lexer.go":              "package lex\n\ntype Lexer struct{}\n\nfunc (l *Lexer) nextToken() {}\n\ntype ShellSessionLexer struct{}\n\nfunc (l ShellSessionLexer) get_tokens() {}\n",
 	}
 	head := map[string]string{
 		"nlp/sentence_tokenizer.py": "import re\nfrom bisect import bisect_left\n\n\ndef split(s):\n    return s\n",
 		"nlp/header.py":             "def get_token():\n    return 1\n\n\n\n\nx = 2\n",
 		"nlp/token_store.bin":       "\x00\x02b",
+		"lex/lexer.go":              "package lex\n\ntype Lexer struct{}\n\nfunc (l *Lexer) nextToken() { _ = 1 }\n\ntype ShellSessionLexer struct{}\n\nfunc (l ShellSessionLexer) get_tokens() { _ = 1 }\n",
 	}
 	i := 0
 	for name := range want {
@@ -216,6 +224,8 @@ func TestRiskSymbolRulesMatchIdentifierPartsOfRealSymbols(t *testing.T) {
 	want["sentence_tokenizer.py:1"] = ""
 	want["header.py:4 def get_token():"] = ""
 	want["token_store.bin"] = ""
+	want["(*Lexer).nextToken"] = ""
+	want["ShellSessionLexer.get_tokens"] = ""
 	r := analyze(t, base, head)
 	got := map[string]string{}
 	for _, c := range r.Changes {

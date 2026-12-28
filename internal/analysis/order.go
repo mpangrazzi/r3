@@ -202,31 +202,42 @@ func CompareRank(a, b Rank) int {
 // riskRule labels a Change by a path segment glob, a symbol identifier part
 // or a substring of an added line. A symbol pattern matches a whole part of
 // the name split at non-alphanumerics and camelCase ("get_token",
-// "TokenSource"), or with a trailing "*" any part it prefixes, so "token"
-// spares count_tokens and "auth" spares author.
+// "TokenSource"), with a trailing "*" any part it prefixes and with a
+// leading "*" any part it ends, so "token" spares count_tokens and "*auth"
+// takes basicauth but spares author. With both it matches anywhere in the
+// name, across parts, so "*sql*" takes SQLiteStore. A symbol match also needs
+// a with pattern to match, if the rule has any, and no unless pattern, so
+// "tokens" with "revoke*" takes revoke_tokens and "token" unless "count*"
+// spares token_count.
 type riskRule struct {
-	label, glob string
-	symbol      []string
-	content     []string
+	label, glob  string
+	symbol       []string
+	with, unless []string
+	content      []string
 }
 
 // riskRules is the table. The first match wins. Content is matched with
 // substrings, not regexps, to keep a 50k-line PR's first paint in budget.
 var riskRules = []riskRule{
-	{label: "auth", glob: "auth*", symbol: []string{"auth", "authn", "authz", "authed", "oauth*", "authent*", "authoriz*", "unauthoriz*", "reauth*"}},
+	{label: "auth", glob: "auth*", symbol: []string{"*auth", "authn", "authz", "authed", "oauth*", "authent*", "authoriz*", "authoris*", "unauthoriz*", "unauthoris*", "reauth*"}},
 	{label: "auth", glob: "oauth*"},
 	{label: "permissions", glob: "*permission*", symbol: []string{"permission*"}},
 	{label: "crypto", glob: "*crypto*", symbol: []string{"crypt*", "encrypt*", "decrypt*", "bcrypt*", "scrypt*"}},
 	{label: "secrets", glob: "*secret*", symbol: []string{"secret*"}},
-	{label: "secrets", symbol: []string{"password*", "token"}},
+	{label: "secrets", symbol: []string{"password*"}},
+	{label: "secrets", symbol: []string{"tokens"}, with: []string{"access", "api", "bearer", "csrf", "jwt", "refresh", "revoke*", "session*"}, unless: textToken},
+	{label: "secrets", symbol: []string{"token"}, unless: textToken},
 	{label: "migration", glob: "migration*", symbol: []string{"migrat*"}},
-	{label: "sql", glob: "*.sql", symbol: []string{"sql*"}},
+	{label: "sql", glob: "*.sql", symbol: []string{"*sql*"}},
 	{label: "concurrency", symbol: []string{"mutex*", "atomic*", "semaphore*"}},
 	{label: "concurrency", content: []string{".Lock()", ".RLock()", "sync.", "go func", "make(chan", " chan ", "<-chan", "chan<-", "threading."}},
 	{label: "sql", content: quoted("SELECT ", "INSERT INTO", "UPDATE ", "DELETE FROM")},
 	{label: "exec", content: []string{"exec.Command", "os/exec", "subprocess.", "child_process"}},
 	{label: "crypto", content: []string{"crypto/"}},
 }
+
+// textToken marks a token of text or of a lexer, not a credential.
+var textToken = []string{"count*", "usage", "split*", "unit", "eos", "bos", "pad", "unk", "next", "peek", "prev", "lex*", "scan*"}
 
 // quoted is each word at the start of a string literal.
 func quoted(words ...string) (out []string) {
@@ -348,11 +359,20 @@ func identParts(s string) []string {
 	return parts
 }
 
-func anyPartMatches(parts, patterns []string) bool {
+// matchesAny reports whether any of patterns, described at riskRule, matches
+// the lower-cased name or its parts.
+func matchesAny(name string, parts, patterns []string) bool {
 	for _, p := range patterns {
 		prefix, isPrefix := strings.CutSuffix(p, "*")
+		suffix, isSuffix := strings.CutPrefix(p, "*")
+		if isPrefix && isSuffix {
+			if strings.Contains(name, strings.Trim(p, "*")) {
+				return true
+			}
+			continue
+		}
 		for _, part := range parts {
-			if part == p || isPrefix && strings.HasPrefix(part, prefix) {
+			if part == p || isPrefix && strings.HasPrefix(part, prefix) || isSuffix && strings.HasSuffix(part, suffix) {
 				return true
 			}
 		}
@@ -361,13 +381,16 @@ func anyPartMatches(parts, patterns []string) bool {
 }
 
 func riskOf(c *Change, globHit int) string {
+	var name string
 	var parts []string
 	if !c.Unnamed {
-		parts = identParts(strings.TrimPrefix(c.Symbol, path.Base(c.File)+":"))
+		name = strings.TrimPrefix(c.Symbol, path.Base(c.File)+":")
+		parts = identParts(name)
+		name = strings.ToLower(name)
 	}
 	for i := range firstContentRule {
 		r := riskRules[i]
-		if anyPartMatches(parts, r.symbol) {
+		if matchesAny(name, parts, r.symbol) && (r.with == nil || matchesAny(name, parts, r.with)) && !matchesAny(name, parts, r.unless) {
 			return r.label
 		}
 		if i == globHit {
