@@ -3,6 +3,7 @@
 
     python3 site/tools/ansi2html.py CAPTURE.ansi                  # print the spans
     python3 site/tools/ansi2html.py CAPTURE.ansi --into site/index.html --name hero-wide-done
+    python3 site/tools/ansi2html.py CAPTURE.ansi --lines 3:7      # only those rows
     python3 site/tools/ansi2html.py --test                         # self-check
 
 --into replaces whatever sits between <!-- frame:NAME --> and <!-- /frame:NAME -->.
@@ -111,8 +112,10 @@ def cell(ch):
     return "<i>" + html.escape(ch, quote=False) + "</i>"
 
 
-def convert(text, fg="#e6ebf5", bg="#111520"):
-    st, runs, col = {}, [], 0  # runs: [style, html]
+def convert(text, fg="#e6ebf5", bg="#111520", lines=None):
+    """lines is (first, last), 1-based: only those rows come out, in the colours the rows above set."""
+    first, last = lines or (1, 10**9)
+    st, runs, col, row = {}, [], 0, 1  # runs: [style, html]
     for m in TOKEN.finditer(text.rstrip("\n")):
         if m.group(2) == "m":
             sgr(st, m.group(1))
@@ -122,8 +125,11 @@ def convert(text, fg="#e6ebf5", bg="#111520"):
         buf = []
         for ch in m.group(3):
             if ch == "\n":
-                buf.append("\n")
-                col = 0
+                if first <= row < last:
+                    buf.append("\n")
+                col, row = 0, row + 1
+            elif not first <= row <= last:
+                continue
             elif ch == "\t":  # the terminal moved to the next tab stop
                 n = 8 - col % 8
                 buf.append(" " * n)
@@ -132,6 +138,8 @@ def convert(text, fg="#e6ebf5", bg="#111520"):
                 buf.append(cell(ch))
                 col += 1
         s = "".join(buf)
+        if not s:
+            continue
         if runs and runs[-1][0] == style:
             runs[-1][1] += s
         else:
@@ -152,6 +160,7 @@ def replace_frame(path, name, spans):
 def test():
     assert convert("\x1b[1;38;2;255;0;0mhi\x1b[0m x") == '<span style="color:#ff0000;font-weight:700">hi</span> x'
     assert convert("a\tb") == "a       b"
+    assert convert("a\n\x1b[1mb\nc\nd", lines=(2, 3)) == '<span style="font-weight:700">b\nc</span>'
     assert convert("\x1b[48;5;22m<\x1b[49m") == '<span style="background:#005f00">&lt;</span>'
     assert convert("⚑ ─│") == '<i>⚑</i> ─<b class="v">│</b>'
     assert convert("\x1b]8;;https://x\x1b\\#1\x1b]8;;\x1b\\") == "#1"
@@ -164,6 +173,7 @@ if __name__ == "__main__":
     ap.add_argument("capture", nargs="?")
     ap.add_argument("--into")
     ap.add_argument("--name")
+    ap.add_argument("--lines", help="FIRST:LAST, 1-based")
     ap.add_argument("--fg", default="#e6ebf5")
     ap.add_argument("--bg", default="#111520")
     ap.add_argument("--test", action="store_true")
@@ -171,7 +181,8 @@ if __name__ == "__main__":
     if a.test:
         test()
         sys.exit()
-    spans = convert(open(a.capture, encoding="utf-8").read(), a.fg, a.bg)
+    spans = convert(open(a.capture, encoding="utf-8").read(), a.fg, a.bg,
+                    tuple(map(int, a.lines.split(":"))) if a.lines else None)
     if a.into:
         replace_frame(a.into, a.name, spans)
     else:
