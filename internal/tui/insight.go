@@ -218,7 +218,7 @@ func (m *Model) runInsight(i int) tea.Cmd {
 func (m *Model) startRun(d agent.InsightDef, sc agent.Scope, q string) tea.Cmd {
 	m.loadCached(sc)
 	d = app.WithPrompt(d)
-	task := d.TaskKey()
+	task := d.TaskKey(q)
 	for i, r := range m.ins.runs {
 		if r.def.Name == d.Name && r.sc.Key() == sc.Key() && r.q == q && r.task == task && !r.kind.Command() {
 			if r.state == failed {
@@ -361,7 +361,7 @@ func (m *Model) loadCached(sc agent.Scope) {
 		if !d.Cacheable {
 			continue
 		}
-		task := app.WithPrompt(d).TaskKey()
+		task := app.WithPrompt(d).TaskKey("")
 		path := m.insightPath(d, sc, task)
 		if path == "" || m.ins.tried[path] {
 			continue
@@ -380,11 +380,11 @@ func (m *Model) loadCached(sc agent.Scope) {
 	}
 }
 
-// shown is the runs of sc, and the Findings of those that are done. A run of a
-// prompt the Reviewer has since changed is left out.
+// shown is the runs of sc, and the Findings of those that are done. A run whose
+// prompt, or a skill it names, the Reviewer has since changed is left out.
 func (m *Model) shown(sc agent.Scope) (rs []*run, fs []agent.Finding) {
 	for _, r := range m.ins.runs {
-		if r.sc.Key() == sc.Key() && (r.kind.Command() || r.task == app.WithPrompt(r.def).TaskKey()) {
+		if r.sc.Key() == sc.Key() && (r.kind.Command() || r.task == app.WithPrompt(r.def).TaskKey(r.q)) {
 			rs, fs = append(rs, r), append(fs, r.fs...)
 		}
 	}

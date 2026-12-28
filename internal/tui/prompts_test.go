@@ -11,8 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/apptest"
+	"github.com/mpangrazzi/r3/internal/store"
 )
 
 // promptEditor is an $EDITOR that writes text into the file it opens, or
@@ -101,11 +104,41 @@ func TestAPromptOpenedAndLeftAloneStaysTheDefault(t *testing.T) {
 	s := onLarge(t, h)
 	promptEditor(t, "")
 	toPrompt(s, "Edit")
-	s.Keys("enter", "k", "enter", "esc")
-	dir := filepath.Dir(promptFile(t, "edit"))
-	os.Remove(filepath.Join(dir, "edit.md"))
-	if left, _ := os.ReadDir(dir); len(left) != 0 {
-		t.Errorf("an untouched copy of a default stays behind and would hide a better one later: %v", left)
+	dir, err := store.State("prompts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string, want int) {
+		t.Helper()
+		if fs, _ := os.ReadDir(dir); len(fs) != want {
+			t.Errorf("%s: want %d prompt files, got %v: an untouched copy would hide a better default later", when, want, fs)
+		}
+	}
+	s.Keys("enter", "k", "enter")
+	check("while G is open", 2)
+	s.Keys("esc")
+	check("after esc", 0)
+	toPrompt(s, "Edit")
+	s.Keys("enter", "ctrl+c")
+	s.Close()
+	check("after ctrl+c", 0)
+}
+
+func TestTheFallbackCommitMessageIsOneCleanLine(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := onReturn99(h)
+	files := largeReturns("100")
+	files["README.md"] = "# widgets\n\nNow with sizes, large too.\n"
+	h.Reply("claude", editReply(files))
+	s.Keys("e")
+	s.Send(tea.PasteMsg{Content: "large\x1b is 100"})
+	s.Keys("enter", "E", "a")
+	h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1})
+	s.Keys("D", "enter")
+	expect(t, s.Frame(), []string{"No commit message drafted"}, nil)
+	s.Keys("enter")
+	if got := h.Git(h.HeadRepo, "log", "-1", "--format=%s", apptest.HeadRef); got != "Apply review Edits: large is 100" {
+		t.Errorf("pushed commit message = %q", got)
 	}
 }
 
@@ -179,8 +212,11 @@ func TestThePromptsFitEveryTerminalSize(t *testing.T) {
 			if !strings.Contains(f, "▶") {
 				t.Errorf("row %d of G is out of sight at %v:\n%s", i, sz, f)
 			}
+			if i == 4 && !strings.Contains(f, "Explain what this code does") {
+				t.Errorf("the selected prompt's text is out of sight at %v:\n%s", sz, f)
+			}
 			s.Keys("j")
 		}
-		expect(t, s.Frame(), []string{"▶ Commit message"}, nil)
+		expect(t, s.Frame(), []string{"▶ Commit message", "Answer with one line"}, nil)
 	}
 }

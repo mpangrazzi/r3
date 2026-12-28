@@ -69,12 +69,33 @@ type Job struct {
 	// Resume is a claude session ID to fork and continue (--resume
 	// --fork-session): the job sees that session's conversation. Model and
 	// Effort are then the session's own, and the job always runs on claude.
-	Resume  string
-	AddDirs []string // other directories the agent may read (--add-dir)
+	Resume string
+	// AddDirs are other directories the agent may read (--add-dir). Run never
+	// gives them to an Edit, which could write there too.
+	AddDirs []string
 	// Skills are the names the Reviewer's prompt gives as /name that r3 finds
 	// no skill on disk for: claude's own skills, or no skill at all. claude
 	// gets the Skill tool for them.
 	Skills []string
+	err    error // why the job must not run, set by what built it
+}
+
+const (
+	// maxAsk caps what the Reviewer asks of a run, the skills it names included,
+	// so the PR's Changes still fit next to it.
+	maxAsk = 64 << 10
+	// maxArg is a little under the 128 KiB Linux allows one argument.
+	maxArg = 127 << 10
+)
+
+// checkArgs is an error when one of args is longer than a command can take.
+func checkArgs(args ...string) error {
+	for _, a := range args {
+		if len(a) > maxArg {
+			return fmt.Errorf("the prompt is too long: %d KiB, %d KiB at most. Shorten its instructions or the skills they name", (len(a)+1023)>>10, maxArg>>10)
+		}
+	}
+	return nil
 }
 
 // ErrNoClaude means the claude CLI is not on PATH.
@@ -134,9 +155,18 @@ func Run(ctx context.Context, j Job, out any) error {
 	if j.Kind < 0 || int(j.Kind) >= len(kinds) {
 		return &Error{Subtype: "config", Detail: fmt.Sprintf("unknown job kind: %d", j.Kind)}
 	}
+	if j.err != nil {
+		return j.err
+	}
+	if j.Kind == Edit {
+		j.AddDirs = nil
+	}
 	prov, model := SplitProviderModel(j.Model)
 	if j.Resume != "" {
 		prov = "claude"
+	}
+	if err := checkArgs(j.Prompt, j.Schema); err != nil {
+		return err
 	}
 	if prov != "claude" {
 		if err := claudeSkill(ctx, j.Skills); err != nil {
@@ -316,6 +346,14 @@ func claudeErr(subtype, detail string, err error) error {
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
 	return truncateRunes(s, 200)
+}
+
+// cutBytes is the start of s in at most n bytes, whole runes only.
+func cutBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:max(0, n)], "")
 }
 
 func truncateRunes(s string, maxRunes int) string {

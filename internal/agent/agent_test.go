@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mpangrazzi/r3/internal/analysis"
 )
 
 // fakeCLI puts a program called name first on PATH that logs its arguments,
@@ -219,21 +221,44 @@ func TestTheSkillToolComesOnlyWithANameNoSkillOnDiskHas(t *testing.T) {
 }
 
 func TestOtherProvidersRefuseAClaudeSkillButNotAPathOrARoute(t *testing.T) {
-	fakeCLI(t, "claude", `echo '{"type":"system","subtype":"init","skills":["security-review"],"slash_commands":[]}'`)
-	for text, want := range map[string]string{
-		"Run /security-review.":                          "/security-review is a Claude skill r3 cannot find on disk",
-		"Work the /kit:audit way.":                       "/kit:audit is a Claude skill r3 cannot find on disk",
-		"Is /healthz public? See /etc/hosts and and/or.": "",
-	} {
-		_, _, left := PasteSkills(text)
-		got := ""
-		if err := claudeSkill(t.Context(), left); err != nil {
-			got = err.Error()
-		}
-		if got != want {
-			t.Errorf("%q: got %q, want %q", text, got, want)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	plugins := filepath.Join(home, ".claude", "plugins")
+	if err := os.MkdirAll(plugins, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plugins, "installed_plugins.json"), []byte(`{"plugins":{"kit@market":[{"installPath":"/gone"}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const audit, review = "/kit:audit is a Claude skill r3 cannot find on disk", "/security-review is a Claude skill r3 cannot find on disk"
+	check := func(asked string, wants map[string]string) {
+		t.Helper()
+		for text, want := range wants {
+			_, _, left := PasteSkills(text, true)
+			got := ""
+			if err := claudeSkill(t.Context(), left); err != nil {
+				got = err.Error()
+			}
+			if got != want {
+				t.Errorf("%s, %q: got %q, want %q", asked, text, got, want)
+			}
 		}
 	}
+	fakeCLI(t, "claude", `echo '{"type":"system","subtype":"init","skills":["security-review","kit:audit"],"slash_commands":["usage","security-review"]}'`)
+	t.Setenv("HOME", home)
+	check("claude lists its skills", map[string]string{
+		"Run /security-review.":    review,
+		"Work the /kit:audit way.": audit,
+		"Is /healthz public? See /etc/hosts, /usage, /users:search, /kit:gone and and/or.": "",
+	})
+	fakeCLI(t, "claude", `exit 1`)
+	t.Setenv("HOME", home)
+	check("claude cannot be asked", map[string]string{
+		"Run /security-review.":    "",
+		"Is /users:search public?": "",
+		"Work the /kit:audit way.": audit,
+	})
 }
 
 func TestPromptsGiveTheirSkillsAboveThePRsContent(t *testing.T) {
@@ -244,25 +269,25 @@ func TestPromptsGiveTheirSkillsAboveThePRsContent(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("Count the locks."+strings.Repeat(" x", maxSkill)), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	c := Context{Repo: "acme/widgets", Model: "sonnet"}
 	text := "Work by /audit, then /simplify."
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("Count the locks."), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for name, j := range map[string]Job{
 		"insight": InsightJob(InsightDef{Task: text}, Scope{}, c, ""),
 		"edit":    EditJob(text, "rename it", Scope{}, c),
-		"message": MessageJob(text, strings.Repeat("+line\n", 40000), c),
+		"message": MessageJob(text, strings.Repeat("+読む\n", 40000), c),
 	} {
 		head, _, ok := strings.Cut(j.Prompt, "\n---\n")
-		if !ok || !strings.Contains(head, "Count the locks.") || !strings.Contains(head, "[skill cut]") || !strings.Contains(head, "with the Skill tool") {
-			t.Errorf("%s: want the skill's text, cut, above the PR's content", name)
+		if !ok || !strings.Contains(head, "Count the locks.") || !strings.Contains(head, "with the Skill tool") {
+			t.Errorf("%s: want the skill's text above the PR's content", name)
 		}
-		if len(j.AddDirs) != 1 || !slices.Equal(j.Skills, []string{"simplify"}) {
+		// An Edit can write wherever it can read.
+		if want := name != "edit"; (len(j.AddDirs) == 1) != want || strings.Contains(head, "Its other files") != want || !slices.Equal(j.Skills, []string{"simplify"}) {
 			t.Errorf("%s: dirs %q, skills %q", name, j.AddDirs, j.Skills)
 		}
-		// Linux refuses a longer argument.
-		if len(j.Prompt) >= 128<<10 {
+		if len(j.Prompt) > maxArg {
 			t.Errorf("%s: the prompt is %d bytes", name, len(j.Prompt))
 		}
 	}
@@ -279,5 +304,82 @@ func TestACommitMessageIsOneLineGitAccepts(t *testing.T) {
 		if got := (MessageResult{in}).Line(); got != want {
 			t.Errorf("Line(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestAnEditNeverReachesOutsideItsWorktree(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	dir := fakeCLI(t, "claude", `echo '{"subtype":"success","structured_output":{}}'`)
+	if err := Run(t.Context(), Job{Kind: Edit, Prompt: "p", Schema: "{}", Dir: dir, Model: "sonnet", AddDirs: []string{"/skills/audit"}}, new(struct{})); err != nil {
+		t.Fatal(err)
+	}
+	if args := loggedArgs(t, dir); slices.Contains(args, "--add-dir") {
+		t.Errorf("an Edit may write in another folder: %q", args)
+	}
+}
+
+func TestAPromptThatLeavesNoRoomForTheChangesDoesNotRun(t *testing.T) {
+	home := fakeCLI(t, "claude", `echo '{"subtype":"success","structured_output":{}}'`)
+	for _, name := range []string{"one", "two"} {
+		dir := filepath.Join(home, ".claude", "skills", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(strings.Repeat("x", 40<<10)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := Context{Repo: "acme/widgets", Model: "sonnet", Dir: home}
+	s := Scope{Changes: []*analysis.Change{{Symbol: "F", File: "a.go"}}}
+	long := strings.Repeat("y", 70<<10)
+	overview, _, _ := OverviewJob(&analysis.Review{}, c, long, "")
+	for want, j := range map[string]Job{
+		"the Risks prompt is too long: 81 KiB with its skills, 64 KiB at most":          InsightJob(InsightDef{Name: "Risks", Task: "Run /one and /two."}, s, c, ""),
+		"the Edit prompt is too long: 70 KiB with its skills, 64 KiB at most":           EditJob(long, "x", s, c),
+		"the Commit message prompt is too long: 70 KiB with its skills, 64 KiB at most": MessageJob(long, "d", c),
+		"the Goal and Code Areas prompt is too long":                                    overview,
+		"the comment style is too long: 70 KiB with its skills, 64 KiB at most":         FindingsJob(Session{}, "/wt", "", long),
+		"no Change fits next to what this run is asked to do: shorten it":               EditJob("", long+long, s, c),
+	} {
+		if err := Run(t.Context(), j, new(struct{})); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want %q", err, want)
+		}
+	}
+	if j := FindingsJob(Session{}, "/wt", strings.Repeat("a.go: 1-9\n", 20000), "Be brief."); j.err != nil || len(j.Prompt) > maxArg {
+		t.Errorf("a long list of lines: %d bytes, %v", len(j.Prompt), j.err)
+	}
+	if _, err := StartSession(home, "n", long+long); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("a session started with an argument Linux refuses: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "args")); err == nil {
+		t.Error("claude ran all the same")
+	}
+}
+
+func TestSkillRefsReadMarkdownButNotGlobsOrPaths(t *testing.T) {
+	got := SkillRefs("Use `/audit`, **/tdd**, \"/bro\", '/kit:pr' and (`/x`), not src/*/foo, `/etc/hosts` or and/or.")
+	if want := []string{"audit", "tdd", "bro", "kit:pr", "x"}; !slices.Equal(got, want) {
+		t.Errorf("SkillRefs = %q, want %q", got, want)
+	}
+}
+
+func TestEditingASkillAskNamesMakesTheAnswerStale(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	dir := filepath.Join(home, ".claude", "commands")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]bool{}
+	for _, body := range []string{"Old.", "New."} {
+		if err := os.WriteFile(filepath.Join(dir, "audit.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		keys[InsightDef{Task: "Answer."}.TaskKey("/audit it")] = true
+	}
+	if len(keys) != 2 {
+		t.Error("the key of a question ignores the skill it names")
 	}
 }

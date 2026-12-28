@@ -115,6 +115,7 @@ func (m *Model) Close() {
 	m.stopInsights()
 	m.stopOverview()
 	m.stopEdits()
+	app.DropDefaultPrompts() // ctrl+c quits past the settings panel's own
 }
 
 func (m *Model) stopOverview() {
