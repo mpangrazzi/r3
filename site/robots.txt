@@ -1,6 +1,5 @@
 # Draft site: no crawling, indexing or AI training, by anyone.
-# On a project site (/r3/) crawlers read robots.txt only at the domain root,
-# so every page also carries <meta name="robots" content="noindex, ...">.
+# Pages also carry a noindex robots meta tag, and the server sends X-Robots-Tag.
 
 User-agent: *
 Disallow: /
