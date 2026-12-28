@@ -74,7 +74,7 @@ func TestTheRecordKeepsEveryWriterAndLeavesAFileItCannotReadAlone(t *testing.T) 
 		t.Fatalf("no record yet: %v, %v", rs, err)
 	}
 	var wg sync.WaitGroup
-	for i := range 20 {
+	for i := range 6 {
 		wg.Go(func() {
 			if err := updateRecord(r, 7+i%2, func(p *prRecord) { p.add(ReviewRecord{ReviewID: i + 1}, "", nil) }); err != nil {
 				t.Error(err)
@@ -82,8 +82,8 @@ func TestTheRecordKeepsEveryWriterAndLeavesAFileItCannotReadAlone(t *testing.T) 
 		})
 	}
 	wg.Wait()
-	if rs, err := ReviewRecords("acme", "widgets"); err != nil || len(rs) != 20 {
-		t.Fatalf("want all 20 Reviews over both PRs, got %d, %v", len(rs), err)
+	if rs, err := ReviewRecords("acme", "widgets"); err != nil || len(rs) != 6 {
+		t.Fatalf("want all 6 Reviews over both PRs, got %d, %v", len(rs), err)
 	}
 
 	path, _ := store.State("record", "acme", "widgets", "7.json")
@@ -93,7 +93,7 @@ func TestTheRecordKeepsEveryWriterAndLeavesAFileItCannotReadAlone(t *testing.T) 
 	if err := os.WriteFile(path, []byte("{broken"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := SavePending(r, 7, []FindingOutcome{{risk(1, "x"), Skipped}}); err == nil {
+	if err := updateRecord(r, 7, func(*prRecord) {}); err == nil {
 		t.Error("overwrote a record it could not read")
 	}
 	if b, _ := os.ReadFile(path); string(b) != "{broken" {

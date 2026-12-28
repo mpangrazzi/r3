@@ -15,6 +15,13 @@ r3 builds the review from git first and adds LLM results on top.
 
 ## The record of your Reviews
 
-When you submit a Review, r3 writes down on your machine what it sent, which comments began as r3 Findings, and what became of each Finding: commented, edited, fixed, skipped, or not looked at. A Finding you never selected or opened is "not looked at", not "skipped". This lets r3 tell your own words from its own ([ADR 0011](adr/0011-r3-learns-but-never-submits-alone.md)). The record stays on your machine.
+Each time GitHub accepts a Review you submit, r3 adds an entry to a file on your machine. It writes nothing there at any other time, and never sends the file anywhere. An entry holds:
+
+- the time, GitHub's id for the Review, the head commit and your verdict
+- the comments sent, with their text, and for those r3 proposed, where each came from and r3's original text
+- what r3 put in the Review's summary, but not the summary you sent
+- the text and place of each Finding you had, and what became of it: commented, edited, fixed, marked but not sent, skipped, or not looked at
+
+A Finding you never selected or opened is "not looked at", not "skipped". This lets r3 tell your own words from its own ([ADR 0011](adr/0011-r3-learns-but-never-submits-alone.md)).
 
 The [spec](spec.md) has the full design, the user stories, and the known limits. The [ADRs](adr) record every decision, and [research](research) holds the facts behind them.

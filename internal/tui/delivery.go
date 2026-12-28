@@ -150,9 +150,6 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			m.note = fmt.Sprintf("Edit %d cannot come out of the PR worktree, a later Edit builds on it: %v", msg.e.n, msg.err)
 			return nil, true
 		}
-		if msg.e.origin != nil {
-			m.setOutcome(*msg.e.origin, app.Skipped)
-		}
 		msg.e.step, m.note = discarded, fmt.Sprintf("Edit %d discarded", msg.e.n)
 		clear(m.fileLines)
 		return nil, true
@@ -172,8 +169,6 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 				}
 				if e.origin == nil {
 					c.Origin = app.EditOrigin(c)
-				} else {
-					m.setOutcome(*e.origin, app.Skipped) // until a Review carries the Suggestion
 				}
 				m.rv.draft.Comments = append(m.rv.draft.Comments, c)
 				e.step = delivered

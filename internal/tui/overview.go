@@ -106,12 +106,8 @@ func (m *Model) overviewLoaded(msg overviewMsg) {
 	m.replaceReview(msg.out.Result.Apply(m.review))
 }
 
-// Close stops any agent run still going, and keeps what became of the
-// Findings for the PR's next Review.
+// Close stops any agent run still going.
 func (m *Model) Close() {
-	if m.repo != nil && !m.IsCommit() {
-		app.SavePending(m.repo, m.pr.Number, m.outcomes()) // best effort: r3 is leaving the PR
-	}
 	m.stopInsights()
 	m.stopOverview()
 	m.stopEdits()

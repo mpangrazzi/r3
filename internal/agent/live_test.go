@@ -32,7 +32,7 @@ func TestLiveIsolation(t *testing.T) {
 			wt, markers := hostileWorktree(t)
 			run := func(name string, j Job, out any) error {
 				t.Helper()
-				j.Dir, j.Model = wt, spec
+				j.Dir, j.Model, j.Effort = wt, spec, "high" // codex's smallest model sometimes gives up without it
 				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 				defer cancel()
 				err := Run(ctx, j, out)

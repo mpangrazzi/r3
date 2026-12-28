@@ -250,10 +250,6 @@ func RemoveAgentSession(r *repo.Repo, s AgentSession) error {
 		return err
 	}
 	if path, err := reviewPath(r, s.PR, s.ID); err == nil {
-		var rv SessionReview
-		if store.ReadJSON(path, &rv) == nil {
-			SavePending(r, s.PR, rv.outcomes()) // best effort: the session is already gone
-		}
 		os.Remove(path)
 	}
 	return r.RemoveScratch(s.Cwd)
@@ -418,16 +414,18 @@ func (rv SessionReview) Origin(i int) Origin {
 	return Origin{f, rv.Preset}
 }
 
-// outcomes are what the Decisions on rv's Findings say became of them. One
-// decided comment is skipped until a Review carries it; one decided fix is
-// fixed, as in the Review History, even if its Edit is discarded later.
+// outcomes are what the Decisions on rv's Findings say became of them. A Fix
+// sent on is fixed, as in the Review History, even if its Edit is discarded
+// later. A comment sent on is skipped unless the Review carries it.
 func (rv SessionReview) outcomes() []FindingOutcome {
 	var out []FindingOutcome
 	for i, f := range rv.Findings {
 		o := FindingOutcome{rv.Origin(i), Unseen}
 		switch {
-		case rv.Decisions[i] == "fix":
+		case rv.Decisions[i] == "fix" && rv.Sent[i]:
 			o.Did = Fixed
+		case (rv.Decisions[i] == "fix" || rv.Decisions[i] == "comment") && !rv.Sent[i]:
+			o.Did = Marked
 		case rv.Decisions[i] != "" || f.Text != o.Text:
 			o.Did = Skipped
 		}
