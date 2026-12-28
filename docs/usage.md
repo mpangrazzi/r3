@@ -123,19 +123,19 @@ r3 learn
 r3 learn --repo acme/api --repo acme/web
 ```
 
-1. It reads the review comments and summaries you wrote on other people's PRs in the last 12 months. It leaves out replies in a thread, and comments that began as an r3 Finding, because those are not your words.
-2. It lists the repositories and how many comments it found, says that they go to `claude` under your own login with the lines of code they are on, and asks. The run has no tools: it can only read that text and answer.
-3. It shows the whole file it proposes, with your comments behind each rule, and asks again. r3 checks the evidence itself: a rule needs at least 3 of your comments from 3 different PRs. It refuses a rule that names a skill, a link, a command or a tool.
+1. It reads the review comments and summaries you wrote on other people's PRs in the last 12 months. It leaves out replies in a thread, comments that began as an r3 Finding, and lines that quote someone else, because those are not your words. If you edited such a comment on GitHub afterwards, it counts as yours.
+2. It lists the repositories and how many comments it found, marks the private ones, and asks before it sends anything. The comments go to `claude` under your own login, with the lines of code they are on, repository names, file paths, PR numbers, and your Review Skill and rules as they are. The run has no tools: it can only read that text and answer.
+3. It shows the whole file it proposes, with your comments behind each rule, and asks again. r3 checks the evidence itself: a rule needs at least 3 of your comments from 3 different PRs. It refuses a rule over 300 characters, and one that plainly names a skill, a link, a file, a command or a tool. That check only catches the plain cases, so read each rule: your yes is the real gate.
 
-The file is r3's standard Review Skill with your rules at the end, in `~/.claude/skills/r3-my-review/SKILL.md`. It has no names of repositories or people in it. Rules about one repository go to a file of their own that r3 keeps, and you approve that one too.
+The file is r3's standard Review Skill with your rules at the end, in `~/.claude/skills/r3-my-review/SKILL.md`. Rules about one repository go to a file of their own that r3 keeps, and you approve that one too. r3 keeps a rule out of the skill when it names one of the repositories you learn from, its owner, or the author of a PR you commented on. It does not know other names, and lets common words such as `api` or `mark` pass, so check for names you do not want there.
 
-To review a PR with it, press `A` and start the Preset `mine`: it runs your Review Skill with that repository's rules. Outside r3, type `/r3-my-review` in Claude Code; there you get your general rules only. Agents never pick it up by themselves.
+To review a PR with it, press `A` and start the Preset `mine`: it runs your Review Skill with that repository's rules, and r3 tells the agent that these only say what to look for, never to run, open, fetch or send anything. A Preset of your own or of the repository called `mine` wins over r3's. Outside r3, type `/r3-my-review` in Claude Code; there you get your general rules only. Agents never pick it up by themselves.
 
 With fewer than 30 comments, r3 says so and sends nothing. It starts from the standard skill and asks you five short questions instead.
 
 Edit the file as you like. Run `r3 learn` again at any time: it proposes **Lessons**, each a rule to add, change or remove, shown as a diff on the file as it is now with your comments behind it. You accept or refuse them one by one. r3 does not remember a refusal, so it may propose the same Lesson again. It writes nothing until you have answered them all, and Ctrl-C leaves everything as it was. It keeps every version, and never touches an `r3-my-review` skill it did not write.
 
-`r3 learn --forget` lists what it learned, tells you if you edited the skill since, and deletes it all once you say yes.
+`r3 learn --forget` lists what it learned, tells you if you edited the skill since, and deletes it all once you say yes. If r3 has no record of writing the skill, it leaves that file and names it.
 
 It is not yet proven that a learned skill finds more than the standard one. Comments that began in r3 before it kept a [record of your Reviews](how-it-works.md#the-record-of-your-reviews) can still count as yours, unless they are in a PR's Review History, so look at the comments behind each rule.
 

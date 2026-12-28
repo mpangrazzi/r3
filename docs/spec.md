@@ -234,7 +234,7 @@ Plus:
 ### Known limits (v1)
 
 - It is not proven that a learned Review Skill finds more than the standard one.
-- `r3 learn` reads the last 50 Reviews of a PR and 100 comments of a Review, on at most 1,000 PRs of a repository, and sends the newest comments that fit in 120 KB. It does not remember a refused Lesson. Its check for commands, tools and skills in a rule matches patterns, so the Reviewer's yes is the real gate.
+- `r3 learn` reads the last 50 Reviews of a PR and 100 comments of a Review, on at most 1,000 PRs of a repository, and sends the newest comments that fit in 120 KB. It does not remember a refused Lesson. Its checks for commands, tools, files and names in a rule match patterns, so the Reviewer's yes is the real gate. After a repository is renamed, a clone under a name `r3 learn` has not seen gets that repository's rules only after `r3 learn` runs in it.
 - The record of submitted Reviews (ADR 0011) holds an Insight's Findings only if they were on show in the r3 run that submits. What an earlier run showed is forgotten, except in a Draft Comment, which keeps its origin; `r3 serve` never sees the TUI's.
 - An Edit accepted before a restart no longer knows its Finding, so the record does not say whether it was then delivered or discarded.
 - The record counts an Agent Session's Fix sent to the Deliver pane as fixed even if its Edit is discarded there, as the Review History does.
