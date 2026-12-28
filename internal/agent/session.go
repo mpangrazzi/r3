@@ -69,6 +69,9 @@ func background(dir string, args ...string) (string, error) {
 	if _, err := exec.LookPath("claude"); err != nil {
 		return "", ErrNoClaude
 	}
+	if err := checkArgs(args...); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	in, err := LoggedIn(ctx)
 	cancel()
@@ -202,7 +205,8 @@ func SessionPrompt(repo string, number int, title, head, base, preset string, hi
 }
 
 var (
-	skillRef   = regexp.MustCompile(`(?:^|[\s(])/([a-z0-9][a-z0-9_-]*(?::[a-z0-9][a-z0-9_-]*)?)\b`)
+	// A name may stand in Markdown: `/name`, **/name** or "/name".
+	skillRef   = regexp.MustCompile("(?:^|[\\s(])[`\"'*“‘]*" + `/([a-z0-9][a-z0-9_-]*(?::[a-z0-9][a-z0-9_-]*)?)\b`)
 	userOnlyRe = regexp.MustCompile(`(?m)^disable-model-invocation:\s*true\s*$`)
 )
 
@@ -223,11 +227,15 @@ func ExpandSkills(text string) string {
 // for a run that cannot load them itself, and their folders, which may hold
 // files the skill refers to. --restricted hides the user's own skills from
 // claude's Skill tool, which keeps the built-in ones and those of plugins.
-// left are the other names, which may be no skill at all.
-func PasteSkills(text string) (pasted string, dirs, left []string) {
+// left are the other names, which may be no skill at all. Without folders, for
+// a run that may not read them, the text does not mention them either.
+func PasteSkills(text string, folders bool) (pasted string, dirs, left []string) {
 	var b strings.Builder
 	left = SkillRefs(text)
 	for _, sk := range skillsIn(text, false) {
+		if !folders {
+			sk.dir = ""
+		}
 		b.WriteString(sk.text())
 		if sk.dir != "" {
 			dirs = append(dirs, sk.dir)
@@ -237,10 +245,12 @@ func PasteSkills(text string) (pasted string, dirs, left []string) {
 	return b.String(), dirs, left
 }
 
-// giveSkills has j's prompt, begun in b, follow the skills text names. Call it
-// above the line that starts the PR's content.
-func (j *Job) giveSkills(b *strings.Builder, text string) {
-	pasted, dirs, left := PasteSkills(text)
+// giveSkills has j's prompt, begun in b, follow the skills that text, what the
+// Reviewer asks for in the prompt called what, names. Call it above the line
+// that starts the PR's content.
+func (j *Job) giveSkills(b *strings.Builder, what, text string) {
+	pasted, dirs, left := PasteSkills(text, j.Kind != Edit)
+	j.err = checkAsk(what, text+pasted)
 	if pasted != "" {
 		b.WriteString("Where the reviewer names a skill as /name and its text is included here, follow it.\n" + pasted)
 	}
@@ -250,24 +260,35 @@ func (j *Job) giveSkills(b *strings.Builder, text string) {
 	j.AddDirs, j.Skills = dirs, left
 }
 
+// checkAsk is an error when ask, the prompt called what with its skills, is
+// over maxAsk.
+func checkAsk(what, ask string) error {
+	if len(ask) <= maxAsk {
+		return nil
+	}
+	return fmt.Errorf("the %s is too long: %d KiB with its skills, %d KiB at most", what, (len(ask)+1023)>>10, maxAsk>>10)
+}
+
 // claudeSkill is an error when one of names, which r3 found no skill on disk
-// for, is a skill all the same: written as a plugin's, or one Claude Code
-// lists. Another provider cannot run it. Any other name is just a path or a
-// route in the Reviewer's text; without claude to ask, so is every bare name.
+// for, is a skill Claude Code lists: another provider cannot run it. Any other
+// name is just a path or a route in the Reviewer's text. When claude cannot be
+// asked, only the name of an installed plugin's skill counts as one.
 func claudeSkill(ctx context.Context, names []string) error {
-	var have map[string]bool
-	for _, name := range names {
-		if !strings.Contains(name, ":") {
-			if have == nil {
-				if have, _ = AvailableSkills(ctx, os.TempDir()); have == nil {
-					have = map[string]bool{}
-				}
-			}
-			if !have[name] {
-				continue
-			}
+	if len(names) == 0 {
+		return nil
+	}
+	skills, _, err := listSkills(ctx, os.TempDir())
+	var plugins map[string][]string
+	if err != nil {
+		if dir, derr := claudeDir(); derr == nil {
+			plugins = installedPlugins(dir)
 		}
-		return fmt.Errorf("/%s is a Claude skill r3 cannot find on disk", name)
+	}
+	for _, name := range names {
+		plugin, _, ok := strings.Cut(name, ":")
+		if slices.Contains(skills, name) || ok && len(plugins[plugin]) > 0 {
+			return fmt.Errorf("/%s is a Claude skill r3 cannot find on disk", name)
+		}
 	}
 	return nil
 }
@@ -349,11 +370,25 @@ func SkillRefs(text string) []string {
 
 // AvailableSkills are the skills and commands a session started in dir
 // would have, as Claude Code itself reports them: its own, the user's, and
-// those of enabled plugins, under the same isolation as StartSession. It
-// starts a run and stops it at the init event, before any model call.
+// those of enabled plugins, under the same isolation as StartSession.
 func AvailableSkills(ctx context.Context, dir string) (map[string]bool, error) {
+	skills, commands, err := listSkills(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	have := map[string]bool{}
+	for _, s := range slices.Concat(skills, commands) {
+		have[s] = true
+	}
+	return have, nil
+}
+
+// listSkills are the skills and the slash commands, skills among them, that
+// Claude Code reports in dir. It starts a run and stops it at the init event,
+// before any model call.
+func listSkills(ctx context.Context, dir string) (skills, commands []string, err error) {
 	if _, err := exec.LookPath("claude"); err != nil {
-		return nil, ErrNoClaude
+		return nil, nil, ErrNoClaude
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -362,10 +397,10 @@ func AvailableSkills(ctx context.Context, dir string) (map[string]bool, error) {
 	cmd.Dir = dir
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { cmd.Process.Kill(); cmd.Wait() }()
 	sc := bufio.NewScanner(out)
@@ -379,13 +414,9 @@ func AvailableSkills(ctx context.Context, dir string) (map[string]bool, error) {
 		if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Type != "system" || ev.Subtype != "init" {
 			continue
 		}
-		have := map[string]bool{}
-		for _, s := range append(ev.Skills, ev.Commands...) {
-			have[s] = true
-		}
-		return have, nil
+		return ev.Skills, ev.Commands, nil
 	}
-	return nil, errors.New("claude reported no skills")
+	return nil, nil, errors.New("claude reported no skills")
 }
 
 // MissingSkills are the skills text names that have lacks.
@@ -438,7 +469,7 @@ func readSkill(path string) (body string, userOnly, ok bool) {
 	}
 	body = strings.TrimSpace(string(raw))
 	if len(body) > maxSkill {
-		body = strings.ToValidUTF8(body[:maxSkill], "") + "\n[skill cut]"
+		body = cutBytes(body, maxSkill) + "\n[skill cut]"
 	}
 	return body, userOnly, true
 }
@@ -515,8 +546,11 @@ type FindingsResult struct {
 // comment in style. head is the PR worktree, which holds the PR head as
 // pushed; lines lists the diff's lines (one "file: ranges" per line).
 func FindingsJob(s Session, head, lines, style string) Job {
-	pasted, dirs, _ := PasteSkills(style)
-	return Job{Kind: SessionFindings, Resume: s.SessionID, Dir: s.Cwd, AddDirs: append(dirs, head), Schema: findingsSchema,
+	pasted, dirs, _ := PasteSkills(style, true)
+	if room := maxInsightBytes - len(findingsInstructions) - len(style) - len(pasted); len(lines) > room {
+		lines = cutBytes(lines, room) + "\n[list cut]"
+	}
+	return Job{Kind: SessionFindings, Resume: s.SessionID, Dir: s.Cwd, AddDirs: append(dirs, head), Schema: findingsSchema, err: checkAsk("comment style", style+pasted),
 		Prompt: fmt.Sprintf(findingsInstructions, head, lines, style) + pasted}
 }
 

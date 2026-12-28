@@ -138,7 +138,11 @@ func OverviewJob(r *analysis.Review, c Context, goal, themes string) (j Job, omi
 		fmt.Fprintf(&b, notice, len(changes)-len(ids), len(changes))
 	}
 	enum, _ := json.Marshal(ids)
-	return Job{Kind: Overview, Prompt: b.String(), Schema: fmt.Sprintf(overviewSchema, enum), Dir: c.Dir, Model: c.Model, Effort: c.Effort}, len(changes) - len(ids), len(changes)
+	err := checkAsk("Goal and Code Areas prompt", goal+themes)
+	if err == nil && len(ids) == 0 && len(changes) > 0 {
+		err = errNoRoom
+	}
+	return Job{Kind: Overview, Prompt: b.String(), Schema: fmt.Sprintf(overviewSchema, enum), Dir: c.Dir, Model: c.Model, Effort: c.Effort, err: err}, len(changes) - len(ids), len(changes)
 }
 
 func entry(c *analysis.Change) string {
