@@ -66,7 +66,10 @@ func ResumeSession(s Session, prompt string) error {
 // background session it reports. A logged-out claude still starts one, which
 // can only wait for a login, so that is refused first.
 func background(dir string, args ...string) (string, error) {
-	if err := cmp.Or(checkArgs(args...), CheckClaude()); err != nil {
+	if err := checkArgs(args...); err != nil {
+		return "", err
+	}
+	if err := CheckClaude(); err != nil {
 		return "", err
 	}
 	cmd := exec.Command("claude", args...)

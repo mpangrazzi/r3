@@ -79,7 +79,8 @@ func learnHarness(t *testing.T, rs []pastReview) *apptest.Harness {
 	h := apptest.New(t, apptest.PR{Number: 7, Base: map[string]string{"a.go": "package a\n"}, Head: map[string]string{"a.go": "package a\n\nfunc A() {}\n"}})
 	h.Reply("claude", apptest.Reply{Args: []string{"auth", "status"}, Stdout: `{"loggedIn":true}`})
 	h.Reply("gh", apptest.Reply{Args: []string{"api", "user"}, Stdout: "rita\n"})
-	h.Reply("gh", apptest.Reply{Args: search("widgets"), Stdout: ghReviews("acme/widgets", rs...)})
+	// GitHub has given the repository another name since the clone was made.
+	h.Reply("gh", apptest.Reply{Args: search("widgets"), Stdout: ghReviews("New-Owner/widgets", rs...)})
 	return h
 }
 

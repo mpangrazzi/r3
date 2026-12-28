@@ -373,26 +373,26 @@ func ownComments(fullName string, cs []github.MyComment) ([]github.MyComment, er
 	}), nil
 }
 
-// learnRepos are the repositories to learn from: the clone dir is in, if any,
-// and extra.
-func learnRepos(dir string, extra []string) ([]string, error) {
-	var names []string
+// learnRepos are the repositories to learn from: clone, the one of the clone
+// dir is in, or "", then extra.
+func learnRepos(dir string, extra []string) (names []string, clone string, err error) {
 	if r, err := OpenRepo(dir); err == nil {
-		names = append(names, r.Owner+"/"+r.Name)
+		clone = r.Owner + "/" + r.Name
+		names = append(names, clone)
 	}
 	for _, e := range extra {
 		owner, name, _ := strings.Cut(e, "/")
 		if !repo.ValidName(owner) || !repo.ValidName(name) {
-			return nil, fmt.Errorf("--repo wants owner/name, not %q", e)
+			return nil, "", fmt.Errorf("--repo wants owner/name, not %q", e)
 		}
 		if !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, e) }) {
 			names = append(names, e)
 		}
 	}
 	if len(names) == 0 {
-		return nil, errors.New("no repository to learn from. Run r3 learn inside a clone of a GitHub repository, or name one with --repo owner/name")
+		return nil, "", errors.New("no repository to learn from. Run r3 learn inside a clone of a GitHub repository, or name one with --repo owner/name")
 	}
-	return names, nil
+	return names, clone, nil
 }
 
 // Learn drafts the Reviewer's Review Skill from their past review comments in
@@ -405,7 +405,7 @@ func Learn(ctx context.Context, in io.Reader, out io.Writer, dir string, repos [
 	if err := agent.CheckClaude(); err != nil {
 		return err
 	}
-	names, err := learnRepos(dir, repos)
+	names, clone, err := learnRepos(dir, repos)
 	if err != nil {
 		return err
 	}
@@ -439,6 +439,9 @@ func Learn(ctx context.Context, in io.Reader, out io.Writer, dir string, repos [
 		}
 		if err != nil {
 			return fmt.Errorf("reading your comments in %s: %w", n, err)
+		}
+		if n == clone { // r3 keeps its records under the name in the clone's origin
+			full = n
 		}
 		names[i] = full
 		own, err := ownComments(full, all)

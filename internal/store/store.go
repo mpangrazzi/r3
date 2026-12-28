@@ -1,8 +1,8 @@
 // Package store owns r3's two roots on disk. The Cache holds what r3 can
 // recompute or refetch (PR worktrees, Overviews, Insight and Bench results)
 // and may be deleted at any time. The State holds what only the Reviewer
-// made (Reviewed marks, Draft Comments, consent records) and is never
-// deleted by r3.
+// made (Reviewed marks, Draft Comments, consent records) and is deleted only
+// when they ask.
 package store
 
 import (
