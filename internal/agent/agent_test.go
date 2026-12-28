@@ -51,7 +51,7 @@ func TestClaudeRunsAreConfined(t *testing.T) {
 		Overview:        "Read,Grep,Glob",
 		Insight:         "Read,Grep,Glob",
 		Message:         "Read,Grep,Glob",
-		Question:        "Read,Grep,Glob,Skill",
+		Question:        "Read,Grep,Glob",
 		SessionFindings: "Read,Grep,Glob,Skill",
 		Edit:            "Read,Grep,Glob,Edit,Write",
 	}
@@ -195,5 +195,89 @@ func TestAskPastesASkillOnDiskAboveThePRsContent(t *testing.T) {
 	}
 	if j := InsightJob(ask, Scope{}, Context{Model: "sonnet"}, "what is in /etc/hosts and and/or?"); len(j.AddDirs) != 0 {
 		t.Errorf("a path is not a skill: %q", j.AddDirs)
+	}
+}
+
+func TestTheSkillToolComesOnlyWithANameNoSkillOnDiskHas(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	dir := fakeCLI(t, "claude", `echo '{"subtype":"success","structured_output":{}}'`)
+	for _, tc := range []struct {
+		skills []string
+		want   string
+	}{{nil, "Read,Grep,Glob"}, {[]string{"security-review"}, "Read,Grep,Glob,Skill"}} {
+		if err := Run(t.Context(), Job{Kind: Insight, Prompt: "p", Schema: "{}", Dir: dir, Model: "sonnet", Skills: tc.skills}, new(struct{})); err != nil {
+			t.Fatal(err)
+		}
+		args := loggedArgs(t, dir)
+		for _, flag := range []string{"--tools", "--allowedTools"} {
+			if i := slices.Index(args, flag); i < 0 || args[i+1] != tc.want {
+				t.Errorf("skills %q: want %s %s: %q", tc.skills, flag, tc.want, args)
+			}
+		}
+	}
+}
+
+func TestOtherProvidersRefuseAClaudeSkillButNotAPathOrARoute(t *testing.T) {
+	fakeCLI(t, "claude", `echo '{"type":"system","subtype":"init","skills":["security-review"],"slash_commands":[]}'`)
+	for text, want := range map[string]string{
+		"Run /security-review.":                          "/security-review is a Claude skill r3 cannot find on disk",
+		"Work the /kit:audit way.":                       "/kit:audit is a Claude skill r3 cannot find on disk",
+		"Is /healthz public? See /etc/hosts and and/or.": "",
+	} {
+		_, _, left := PasteSkills(text)
+		got := ""
+		if err := claudeSkill(t.Context(), left); err != nil {
+			got = err.Error()
+		}
+		if got != want {
+			t.Errorf("%q: got %q, want %q", text, got, want)
+		}
+	}
+}
+
+func TestPromptsGiveTheirSkillsAboveThePRsContent(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	dir := filepath.Join(home, ".claude", "skills", "audit")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("Count the locks."+strings.Repeat(" x", maxSkill)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := Context{Repo: "acme/widgets", Model: "sonnet"}
+	text := "Work by /audit, then /simplify."
+	for name, j := range map[string]Job{
+		"insight": InsightJob(InsightDef{Task: text}, Scope{}, c, ""),
+		"edit":    EditJob(text, "rename it", Scope{}, c),
+		"message": MessageJob(text, strings.Repeat("+line\n", 40000), c),
+	} {
+		head, _, ok := strings.Cut(j.Prompt, "\n---\n")
+		if !ok || !strings.Contains(head, "Count the locks.") || !strings.Contains(head, "[skill cut]") || !strings.Contains(head, "with the Skill tool") {
+			t.Errorf("%s: want the skill's text, cut, above the PR's content", name)
+		}
+		if len(j.AddDirs) != 1 || !slices.Equal(j.Skills, []string{"simplify"}) {
+			t.Errorf("%s: dirs %q, skills %q", name, j.AddDirs, j.Skills)
+		}
+		// Linux refuses a longer argument.
+		if len(j.Prompt) >= 128<<10 {
+			t.Errorf("%s: the prompt is %d bytes", name, len(j.Prompt))
+		}
+	}
+	if j := EditJob("", "keep the /audit route", Scope{}, c); strings.Contains(j.Prompt, "Count the locks.") || len(j.AddDirs)+len(j.Skills) > 0 {
+		t.Error("an Edit's instruction, which may hold a Finding's text, pulled a skill in")
+	}
+}
+
+func TestACommitMessageIsOneLineGitAccepts(t *testing.T) {
+	for in, want := range map[string]string{
+		"\n\nfeat: name\x00 the\x1b limit \r\n\nA body.": "feat: name the limit",
+		" \n": "",
+	} {
+		if got := (MessageResult{in}).Line(); got != want {
+			t.Errorf("Line(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

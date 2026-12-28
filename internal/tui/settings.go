@@ -14,10 +14,12 @@ import (
 )
 
 // settingsPanel is G's panel. It edits a copy of the Settings, with the
-// session's model and effort and the prompts in effect, and applies it on close.
+// session's model and effort and the prompts in effect, and applies it on
+// close. The app.Prompts listed under them are files of their own, edited in
+// $EDITOR and in effect at once.
 type settingsPanel struct {
 	s, was app.Settings
-	sel    int // row: model, effort, goal, themes
+	sel    int // row: model, effort, goal, themes, then app.Prompts
 	manual bool
 	edit   input // on while the selected row's text is typed
 }
@@ -27,6 +29,7 @@ const (
 	effortRow
 	goalRow
 	themesRow
+	promptRows // the first of app.Prompts
 )
 
 var (
@@ -71,9 +74,12 @@ func (m *Model) settingsKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
+	if k := msg.String(); p.sel >= promptRows && (k == "enter" || k == "r") {
+		return m.promptKey(k, app.Prompts[p.sel-promptRows])
+	}
 	switch msg.String() {
 	case "j", "down":
-		p.sel = min(p.sel+1, themesRow)
+		p.sel = min(p.sel+1, promptRows+len(app.Prompts)-1)
 	case "k", "up":
 		p.sel = max(p.sel-1, modelRow)
 	case "l", "right", "h", "left":
@@ -95,7 +101,25 @@ func (m *Model) settingsKey(msg tea.KeyPressMsg) tea.Cmd {
 		*p.field(p.sel) = []string{p.was.Model, "", agent.DefaultGoalPrompt, agent.DefaultThemesPrompt}[p.sel]
 	case "esc", "q", "G":
 		m.ov = noOverlay
+		if err := app.DropDefaultPrompts(); err != nil {
+			m.note = err.Error()
+		}
 		return m.applySettings()
+	}
+	return nil
+}
+
+// promptKey edits or resets pr, one of app.Prompts.
+func (m *Model) promptKey(k string, pr app.Prompt) tea.Cmd {
+	switch {
+	case k == "enter":
+		return m.editInEditor(pr.File())
+	case pr.Text() == pr.Default:
+		m.note = pr.Name + " is the default already"
+	case m.twice("r", "deletes your "+pr.Name+" prompt and goes back to the default"):
+		if err := pr.Reset(); err != nil {
+			m.note = err.Error()
+		}
 	}
 	return nil
 }
@@ -177,6 +201,8 @@ func (m *Model) settingsLines(w int) []string {
 					label = "(default) In this prompt, \"Themes\" means Code Areas."
 				}
 				lines = append(lines, "    "+dim.Render(label))
+			} else {
+				lines = append(lines, "    "+warn.Render("changed"))
 			}
 		}
 		for l := range strings.SplitSeq(ansi.Wrap(text, tw, ""), "\n") {
@@ -188,6 +214,25 @@ func (m *Model) settingsLines(w int) []string {
 			}
 		}
 		lines = append(lines, "")
+	}
+	lines = append(lines, " "+accent.Render("PROMPTS")+dim.Render("  what each Insight, Edit and commit message is asked to do"))
+	for i, pr := range app.Prompts {
+		text, state := pr.Text(), dim.Render("default")
+		if text != pr.Default {
+			state = warn.Render("changed")
+		}
+		sel := promptRows+i == p.sel
+		row := fmt.Sprintf("%-16s", pr.Name) + state
+		if !sel {
+			first, _, _ := strings.Cut(cmp.Or(text, "(none)"), "\n")
+			lines = append(lines, ansi.Truncate(cursor(false, row+"  "+dim.Render(first)), w, "…"))
+			continue
+		}
+		focus = len(lines)
+		lines = append(lines, ansi.Truncate(cursor(true, row+"  "+dim.Render("enter edits in $EDITOR · r r resets to the default")), w, "…"))
+		for l := range strings.SplitSeq(ansi.Wrap(cmp.Or(text, "(none) What you write here is added to the instruction of every Edit."), tw, ""), "\n") {
+			lines = append(lines, "    "+dim.Render(l))
+		}
 	}
 	if !p.manual {
 		m.ovTop = clamp(m.ovTop, max(0, focus-m.overlayRows()+2), focus)

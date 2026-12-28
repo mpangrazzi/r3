@@ -37,6 +37,7 @@ type run struct {
 	fs     []agent.Finding
 	err    error
 	cancel context.CancelFunc
+	task   string        // def.TaskKey() of the prompt an LLM run was given
 	kind   agent.Backend // LLM or Ask for a claude run, even of a Lint Insight; else see command.go
 	note   string        // why a command run has nothing to show
 	out    []string      // streamed output of a tests run
@@ -215,8 +216,10 @@ func (m *Model) runInsight(i int) tea.Cmd {
 
 func (m *Model) startRun(d agent.InsightDef, sc agent.Scope, q string) tea.Cmd {
 	m.loadCached(sc)
+	d = app.WithPrompt(d)
+	task := d.TaskKey()
 	for i, r := range m.ins.runs {
-		if r.def.Name == d.Name && r.sc.Key() == sc.Key() && r.q == q && !r.kind.Command() {
+		if r.def.Name == d.Name && r.sc.Key() == sc.Key() && r.q == q && r.task == task && !r.kind.Command() {
 			if r.state == failed {
 				m.ins.runs = append(m.ins.runs[:i], m.ins.runs[i+1:]...)
 				break
@@ -226,7 +229,7 @@ func (m *Model) startRun(d agent.InsightDef, sc agent.Scope, q string) tea.Cmd {
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &run{def: d, sc: sc, q: q, cancel: cancel}
+	r := &run{def: d, sc: sc, q: q, task: task, cancel: cancel}
 	if d.Backend == agent.Ask {
 		r.kind = agent.Ask
 	}
@@ -240,7 +243,7 @@ func (m *Model) startRun(d agent.InsightDef, sc agent.Scope, q string) tea.Cmd {
 	if len(sc.Changes) > 0 {
 		base = firstNew(sc.Changes[0])
 	}
-	path := m.insightPath(d, sc)
+	path := m.insightPath(d, sc, task)
 	return func() tea.Msg {
 		var res agent.InsightResult
 		err := agent.Run(ctx, job, &res)
@@ -329,15 +332,16 @@ func firstNew(c *analysis.Change) int {
 
 var insightKeyReplacer = strings.NewReplacer(":", "-", "/", "-")
 
-// insightPath is where d's result for sc is cached, or "" when it is not:
+// insightPath is where d's result for sc, asked for with the prompt task
+// identifies, is cached, or "" when it is not:
 // ponytail: only single-Change runs are cached (by Change ID); Theme and PR
 // runs stay in memory. Add a key over the Change IDs if reruns hurt.
-func (m *Model) insightPath(d agent.InsightDef, sc agent.Scope) string {
+func (m *Model) insightPath(d agent.InsightDef, sc agent.Scope, task string) string {
 	if !d.Cacheable || sc.Kind != agent.ChangeScope {
 		return ""
 	}
 	// Keyed by model and effort too: one model's Findings are not another's.
-	who := insightKeyReplacer.Replace(m.modelSpec() + "-" + m.llm.opts.Effort)
+	who := insightKeyReplacer.Replace(m.modelSpec()+"-"+m.llm.opts.Effort) + "-" + task
 	p, _ := store.Cache("insights", m.repo.Owner, m.repo.Name, d.Key, who, sc.Key()+".json")
 	return p
 }
@@ -353,7 +357,11 @@ func (m *Model) loadCached(sc agent.Scope) {
 	}
 	c := sc.Changes[0]
 	for _, d := range agent.Insights {
-		path := m.insightPath(d, sc)
+		if !d.Cacheable {
+			continue
+		}
+		task := app.WithPrompt(d).TaskKey()
+		path := m.insightPath(d, sc, task)
 		if path == "" || m.ins.tried[path] {
 			continue
 		}
@@ -367,14 +375,15 @@ func (m *Model) loadCached(sc agent.Scope) {
 				cf.Findings[i].Line += firstNew(c) - cf.Base
 			}
 		}
-		m.ins.runs = append(m.ins.runs, &run{def: d, sc: sc, state: done, fs: cf.Findings})
+		m.ins.runs = append(m.ins.runs, &run{def: d, sc: sc, task: task, state: done, fs: cf.Findings})
 	}
 }
 
-// shown is the runs of sc, and the Findings of those that are done.
+// shown is the runs of sc, and the Findings of those that are done. A run of a
+// prompt the Reviewer has since changed is left out.
 func (m *Model) shown(sc agent.Scope) (rs []*run, fs []agent.Finding) {
 	for _, r := range m.ins.runs {
-		if r.sc.Key() == sc.Key() {
+		if r.sc.Key() == sc.Key() && (r.kind.Command() || r.task == app.WithPrompt(r.def).TaskKey()) {
 			rs, fs = append(rs, r), append(fs, r.fs...)
 		}
 	}

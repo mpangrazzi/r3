@@ -223,15 +223,53 @@ func ExpandSkills(text string) string {
 // for a run that cannot load them itself, and their folders, which may hold
 // files the skill refers to. --restricted hides the user's own skills from
 // claude's Skill tool, which keeps the built-in ones and those of plugins.
-func PasteSkills(text string) (pasted string, dirs []string) {
+// left are the other names, which may be no skill at all.
+func PasteSkills(text string) (pasted string, dirs, left []string) {
 	var b strings.Builder
+	left = SkillRefs(text)
 	for _, sk := range skillsIn(text, false) {
 		b.WriteString(sk.text())
 		if sk.dir != "" {
 			dirs = append(dirs, sk.dir)
 		}
+		left = slices.DeleteFunc(left, func(ref string) bool { return ref == sk.ref })
 	}
-	return b.String(), dirs
+	return b.String(), dirs, left
+}
+
+// giveSkills has j's prompt, begun in b, follow the skills text names. Call it
+// above the line that starts the PR's content.
+func (j *Job) giveSkills(b *strings.Builder, text string) {
+	pasted, dirs, left := PasteSkills(text)
+	if pasted != "" {
+		b.WriteString("Where the reviewer names a skill as /name and its text is included here, follow it.\n" + pasted)
+	}
+	if len(left) > 0 && Provider(j.Model).Name == "claude" {
+		b.WriteString("\nRun any other skill the reviewer names as /name with the Skill tool.\n")
+	}
+	j.AddDirs, j.Skills = dirs, left
+}
+
+// claudeSkill is an error when one of names, which r3 found no skill on disk
+// for, is a skill all the same: written as a plugin's, or one Claude Code
+// lists. Another provider cannot run it. Any other name is just a path or a
+// route in the Reviewer's text; without claude to ask, so is every bare name.
+func claudeSkill(ctx context.Context, names []string) error {
+	var have map[string]bool
+	for _, name := range names {
+		if !strings.Contains(name, ":") {
+			if have == nil {
+				if have, _ = AvailableSkills(ctx, os.TempDir()); have == nil {
+					have = map[string]bool{}
+				}
+			}
+			if !have[name] {
+				continue
+			}
+		}
+		return fmt.Errorf("/%s is a Claude skill r3 cannot find on disk", name)
+	}
+	return nil
 }
 
 // InlinedSkills lists the skills ExpandSkills pastes into text, as /refs.
@@ -297,12 +335,13 @@ func skillsIn(text string, userOnly bool) []skill {
 }
 
 // SkillRefs are the skills text names as /name or /plugin:name, once each,
-// without the slash.
+// without the slash. The start of a path such as /etc/hosts is not one.
 func SkillRefs(text string) []string {
 	var out []string
-	for _, m := range skillRef.FindAllStringSubmatch(text, -1) {
-		if !slices.Contains(out, m[1]) {
-			out = append(out, m[1])
+	for _, m := range skillRef.FindAllStringSubmatchIndex(text, -1) {
+		ref := text[m[2]:m[3]]
+		if !strings.HasPrefix(text[m[3]:], "/") && !slices.Contains(out, ref) {
+			out = append(out, ref)
 		}
 	}
 	return out
@@ -382,8 +421,11 @@ func installedPlugins(claude string) map[string][]string {
 	return out
 }
 
-// readSkill is the body of the SKILL.md at path, without its front matter, and
-// whether only the user may invoke it (disable-model-invocation: true).
+// maxSkill caps the bytes r3 pastes of one skill.
+const maxSkill = 64 << 10
+
+// readSkill is the body of the SKILL.md at path, without its front matter and
+// cut to maxSkill, and whether only the user may invoke it (disable-model-invocation: true).
 func readSkill(path string) (body string, userOnly, ok bool) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -394,7 +436,11 @@ func readSkill(path string) (body string, userOnly, ok bool) {
 			raw, userOnly = after, userOnlyRe.Match(front)
 		}
 	}
-	return strings.TrimSpace(string(raw)), userOnly, true
+	body = strings.TrimSpace(string(raw))
+	if len(body) > maxSkill {
+		body = strings.ToValidUTF8(body[:maxSkill], "") + "\n[skill cut]"
+	}
+	return body, userOnly, true
 }
 
 // DefaultPresets are the Presets r3 ships; a file of the same name in the
@@ -469,7 +515,7 @@ type FindingsResult struct {
 // comment in style. head is the PR worktree, which holds the PR head as
 // pushed; lines lists the diff's lines (one "file: ranges" per line).
 func FindingsJob(s Session, head, lines, style string) Job {
-	pasted, dirs := PasteSkills(style)
+	pasted, dirs, _ := PasteSkills(style)
 	return Job{Kind: SessionFindings, Resume: s.SessionID, Dir: s.Cwd, AddDirs: append(dirs, head), Schema: findingsSchema,
 		Prompt: fmt.Sprintf(findingsInstructions, head, lines, style) + pasted}
 }

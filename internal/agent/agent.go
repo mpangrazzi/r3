@@ -30,12 +30,13 @@ const (
 	Insight                     // Findings for a selection
 	Edit                        // changes made in a temporary worktree
 	Message                     // a commit message for Edits
-	Question                    // Findings for the Reviewer's own question, which may run a skill
+	Question                    // Findings for the Reviewer's own question, or by a skill they name
 	SessionFindings             // the Findings of an Agent Session, from a fork of it
 )
 
 // kinds is the only place tools, turn caps and cost caps are set. A run has no
-// tool but these (--tools), whatever the user's own settings allow, and
+// tool but these (--tools), and Skill when the prompt needs it (Job.Skills),
+// whatever the user's own settings allow, and
 // --restricted keeps the file tools inside the worktree. acceptEdits lets touch,
 // mv and cp run, hence the second ban on Bash for Edits. The caps bound a run that wanders: reading answers need a few
 // lookups, an Edit reads, writes and rereads. A run over its cap fails as
@@ -49,7 +50,7 @@ var kinds = [...]struct {
 	Overview: {tools: "Read,Grep,Glob", maxTurns: 8, maxBudget: "1.00"},
 	Insight:  {tools: "Read,Grep,Glob", maxTurns: 12, maxBudget: "1.00"},
 	Message:  {tools: "Read,Grep,Glob", maxTurns: 4, maxBudget: "0.25"},
-	Question: {tools: "Read,Grep,Glob,Skill", maxTurns: 20, maxBudget: "2.00"},
+	Question: {tools: "Read,Grep,Glob", maxTurns: 20, maxBudget: "2.00"},
 	// SessionFindings resumes a whole Agent Session, so its context is large.
 	SessionFindings: {tools: "Read,Grep,Glob,Skill", maxTurns: 12, maxBudget: "5.00"},
 	Edit:            {tools: "Read,Grep,Glob,Edit,Write", maxTurns: 40, maxBudget: "3.00", flags: []string{"--permission-mode", "acceptEdits", "--disallowedTools", "Bash"}},
@@ -70,6 +71,10 @@ type Job struct {
 	// Effort are then the session's own, and the job always runs on claude.
 	Resume  string
 	AddDirs []string // other directories the agent may read (--add-dir)
+	// Skills are the names the Reviewer's prompt gives as /name that r3 finds
+	// no skill on disk for: claude's own skills, or no skill at all. claude
+	// gets the Skill tool for them.
+	Skills []string
 }
 
 // ErrNoClaude means the claude CLI is not on PATH.
@@ -134,6 +139,9 @@ func Run(ctx context.Context, j Job, out any) error {
 		prov = "claude"
 	}
 	if prov != "claude" {
+		if err := claudeSkill(ctx, j.Skills); err != nil {
+			return err
+		}
 		spec, _ := lookupProvider(prov)
 		switch spec.Wire {
 		case "agy-cli":
@@ -147,6 +155,9 @@ func Run(ctx context.Context, j Job, out any) error {
 		return ErrNoClaude
 	}
 	k := kinds[j.Kind]
+	if len(j.Skills) > 0 && !strings.Contains(k.tools, "Skill") {
+		k.tools += ",Skill"
+	}
 	args := append([]string{"-p", j.Prompt, "--output-format", "json",
 		"--restricted", "--setting-sources", "user", "--strict-mcp-config", "--tools", k.tools, "--allowedTools", k.tools, "--max-turns", strconv.Itoa(k.maxTurns), "--max-budget-usd", k.maxBudget},
 		k.flags...)

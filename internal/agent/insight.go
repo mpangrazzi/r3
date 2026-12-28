@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -139,8 +140,16 @@ const (
 	changeLines     = 400 // diff lines shown when one Change is selected
 )
 
+// TaskKey identifies d's Task as a run sends it, the text of the skills it
+// names included.
+func (d InsightDef) TaskKey() string {
+	pasted, _, _ := PasteSkills(d.Task)
+	return fmt.Sprintf("%.8x", sha256.Sum256([]byte(d.Task+"\x00"+pasted)))
+}
+
 // InsightJob builds the job that runs d on s. q is the Ask question.
 func InsightJob(d InsightDef, s Scope, c Context, q string) Job {
+	j := Job{Kind: Insight, Schema: insightSchema, Dir: c.Dir, Model: c.Model, Effort: c.Effort}
 	var b strings.Builder
 	b.WriteString(insightInstructions)
 	b.WriteString(HighlightRules)
@@ -149,25 +158,34 @@ func InsightJob(d InsightDef, s Scope, c Context, q string) Job {
 	} else {
 		b.WriteString("You see only the diff below, not the repository: say so rather than guess about code you cannot see.\n")
 	}
-	kind := Insight
-	var dirs []string
+	j.giveSkills(&b, d.Task+"\n"+q)
+	if d.Backend == Ask || len(SkillRefs(d.Task)) > 0 {
+		j.Kind = Question
+	}
 	if d.Backend == Ask {
-		kind = Question
-		d.Task += "\n\nQuestion: " + q
-		// "/name args" runs one of the Reviewer's skills on the selection.
-		if name, args, _ := strings.Cut(strings.TrimSpace(q), " "); strings.HasPrefix(name, "/") && len(name) > 1 {
-			how := fmt.Sprintf("Invoke the Skill tool with skill %q", name[1:])
-			if pasted, _ := PasteSkills(name); pasted != "" {
-				how = "Follow the " + name + " skill given above"
-			}
-			d.Task = fmt.Sprintf("%s and apply it to the selection below, with these arguments from the reviewer: %s\nReport what it finds as Findings.", how, cmp.Or(strings.TrimSpace(args), "(none)"))
-		}
-		var pasted string
-		pasted, dirs = PasteSkills(q)
-		b.WriteString(pasted)
+		d.Task += "\n\n" + askTask(q, j)
 	}
 	writeSelection(&b, s, c, d.Task)
-	return Job{Kind: kind, Prompt: b.String(), Schema: insightSchema, Dir: c.Dir, AddDirs: dirs, Model: c.Model, Effort: c.Effort}
+	j.Prompt = b.String()
+	return j
+}
+
+// askTask is q as j's task. "/name args" applies one of the Reviewer's skills
+// to the selection.
+func askTask(q string, j Job) string {
+	name, args, _ := strings.Cut(strings.TrimSpace(q), " ")
+	how := ""
+	if refs := SkillRefs(name); len(refs) == 1 && name == "/"+refs[0] {
+		if !slices.Contains(j.Skills, refs[0]) {
+			how = "Follow the " + name + " skill given above"
+		} else if Provider(j.Model).Name == "claude" {
+			how = fmt.Sprintf("Invoke the Skill tool with skill %q", refs[0])
+		}
+	}
+	if how == "" {
+		return "Question: " + q
+	}
+	return fmt.Sprintf("%s and apply it to the selection below, with these arguments from the reviewer: %s\nReport what it finds as Findings.", how, cmp.Or(strings.TrimSpace(args), "(none)"))
 }
 
 // writeSelection writes the PR's title and description, the task and the

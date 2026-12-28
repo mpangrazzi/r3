@@ -42,7 +42,10 @@ type deliverState struct {
 	pushed string   // the Commit r3 pushed last, now the PR worktree's HEAD
 }
 
-type messageMsg struct{ text string }
+type messageMsg struct {
+	text string
+	err  error // why no model wrote it
+}
 
 type pushedMsg struct {
 	pr   int
@@ -177,6 +180,9 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	case messageMsg:
 		if d.busy != "" {
 			d.busy, d.msg = "", input{on: true, text: msg.text}
+			if msg.err != nil {
+				m.note = "No commit message drafted: " + msg.err.Error()
+			}
 		}
 		return nil, true
 	case pushedMsg:
@@ -359,21 +365,18 @@ func (m *Model) draftCommitMsg(commit []*edit) tea.Cmd {
 	}
 	fallback := "Apply review Edits: " + strings.Join(instrs, "; ")
 	if m.llm.opts.NoLLM {
-		return func() tea.Msg { return messageMsg{fallback} }
+		return func() tea.Msg { return messageMsg{text: fallback} }
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
-	job := agent.MessageJob(strings.Join(diffs, ""), agent.Context{
+	job := agent.MessageJob(app.MessagePrompt(), strings.Join(diffs, ""), agent.Context{
 		Repo: m.repo.Owner + "/" + m.repo.Name, Title: m.pr.Title, Dir: m.wt.Path,
 		Model: m.modelSpec(), Effort: m.llm.opts.Effort,
 	})
 	return func() tea.Msg {
 		var res agent.MessageResult
-		var line string
-		if err := agent.Run(ctx, job, &res); err == nil {
-			line, _, _ = strings.Cut(strings.TrimSpace(res.Message), "\n")
-		}
-		return messageMsg{cmp.Or(line, fallback)}
+		err := agent.Run(ctx, job, &res)
+		return messageMsg{cmp.Or(res.Line(), fallback), err}
 	}
 }
 

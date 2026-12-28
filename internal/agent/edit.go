@@ -18,10 +18,18 @@ type EditResult struct {
 	Summary string `json:"summary"`
 }
 
-// EditJob builds the job that carries out instruction on s, in c.Dir.
-func EditJob(instruction string, s Scope, c Context) Job {
+// EditJob builds the job that carries out instruction on s, in c.Dir. standing
+// is what the Reviewer asks of every Edit, or "". Only standing may name skills:
+// instruction can hold a Finding's text.
+func EditJob(standing, instruction string, s Scope, c Context) Job {
+	j := Job{Kind: Edit, Schema: editSchema, Dir: c.Dir, Model: c.Model, Effort: c.Effort}
 	var b strings.Builder
 	b.WriteString(editInstructions)
+	if standing != "" {
+		b.WriteString("\nThe reviewer's standing instructions for every change:\n" + standing + "\n")
+		j.giveSkills(&b, standing)
+	}
 	writeSelection(&b, s, c, "The reviewer's instruction: "+instruction)
-	return Job{Kind: Edit, Prompt: b.String(), Schema: editSchema, Dir: c.Dir, Model: c.Model, Effort: c.Effort}
+	j.Prompt = b.String()
+	return j
 }

@@ -247,7 +247,7 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		e.step, e.cancel = editing, cancel
-		job := agent.EditJob(e.instr, e.sc, agent.Context{
+		job := agent.EditJob(app.EditInstructions(), e.instr, e.sc, agent.Context{
 			Repo: m.repo.Owner + "/" + m.repo.Name, Title: m.pr.Title, Body: m.pr.Body,
 			Dir: msg.scr.Path, Model: m.modelSpec(), Effort: m.llm.opts.Effort,
 		})
