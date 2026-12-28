@@ -629,8 +629,30 @@ func TestAgentSessionsAreNotOfferedWhereTheyCannotRun(t *testing.T) {
 			if bar := lastLine(s.Frame()); !strings.Contains(bar, tc.note) {
 				t.Errorf("A should explain %q, got %q", tc.note, bar)
 			}
+			if help, palette := listsAgentSessions(s); help || palette {
+				t.Errorf("Agent Sessions listed in help=%v palette=%v", help, palette)
+			}
 		})
 	}
+}
+
+func TestHelpAndPaletteListAgentSessionsWhereTheyCanRun(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.OpenMap("7", 160, 30)
+	if help, palette := listsAgentSessions(s); !help || !palette {
+		t.Errorf("Agent Sessions listed in help=%v palette=%v, want both", help, palette)
+	}
+}
+
+// listsAgentSessions reports whether the ? help and the : palette offer A.
+func listsAgentSessions(s *apptest.Screen) (help, palette bool) {
+	s.Keys(":")
+	typeText(s, "agent")
+	palette = strings.Contains(s.Frame(), "agent sessions")
+	s.Keys("esc", "?", "pgdown", "pgdown", "pgdown", "pgdown")
+	help = strings.Contains(s.Frame(), "Presets and Agent Sessions")
+	s.Keys("esc")
+	return help, palette
 }
 
 func TestInboxDoesNotOfferAgentSessionsWhenTheyCannotRun(t *testing.T) {

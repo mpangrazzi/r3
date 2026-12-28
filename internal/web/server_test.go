@@ -1464,3 +1464,56 @@ func TestRefreshPicksUpOverviewCachedAfterLoad(t *testing.T) {
 		t.Fatalf("Refresh ran a model: claude ran %d times, want 1", strings.Count(string(b), "run"))
 	}
 }
+
+func TestRefreshAfterAFailedOverviewReturnsToTheAsk(t *testing.T) {
+	h := apptest.New(t, apptest.PR{
+		Number: 15,
+		Title:  "Tighten token check",
+		Base:   map[string]string{"auth.go": "package p\n\nfunc Check(tok string) bool {\n\treturn tok != \"\"\n}\n"},
+		Head:   map[string]string{"auth.go": "package p\n\nfunc Check(tok string) bool {\n\treturn len(tok) > 8\n}\n"},
+	})
+	h.Reply("gh", apptest.Reply{
+		Args:   []string{"api", "graphql", "-f", "owner=" + apptest.Owner, "-f", "repo=" + apptest.Repo, "-F", "number=15"},
+		Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`,
+	})
+	fakeBin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(fakeBin, "claude"), []byte("#!/bin/sh\necho 'model unavailable' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	srv, err := New(h.Clone, "15", app.Options{Provider: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseURL, client := newTestServer(t, srv)
+	call := func(method, path string) stateDTO {
+		t.Helper()
+		req, _ := http.NewRequest(method, baseURL+path, strings.NewReader(`{}`))
+		req.Header.Set("X-R3-Token", srv.Token())
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var st stateDTO
+		_ = json.NewDecoder(resp.Body).Decode(&st)
+		return st
+	}
+	waitFor := func(ok func(stateDTO) bool, what string) {
+		t.Helper()
+		var st stateDTO
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+			if st = call("GET", "/api/state"); ok(st) {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %s: ask=%v running=%v status=%q", what, st.OverviewAsk, st.OverviewRunning, st.OverviewStatus)
+	}
+
+	waitFor(func(st stateDTO) bool { return !st.Parsing && st.OverviewAsk }, "no cached Overview")
+	call("POST", "/api/pr/overview")
+	waitFor(func(st stateDTO) bool { return strings.HasPrefix(st.OverviewStatus, "Overview failed:") }, "the failed Overview")
+	call("POST", "/api/pr/refresh")
+	waitFor(func(st stateDTO) bool { return st.OverviewAsk && st.OverviewStatus == "" }, "Refresh to drop the stale failure")
+}

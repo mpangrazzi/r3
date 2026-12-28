@@ -185,6 +185,10 @@ func (m *Model) viewKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return nil, false
 }
 
+// lists reports whether help and the palette show d; A still explains why
+// Agent Sessions cannot run when pressed.
+func (m *Model) lists(d keyDef) bool { return d.key != "A" || m.agentsOffered() }
+
 func keyByName(k string) *keyDef {
 	for _, d := range keyTable() {
 		if (d.key == k || strings.HasPrefix(d.key, k+"/")) && d.do != nil {
@@ -227,7 +231,7 @@ func (m *Model) paletteMatches() []keyDef {
 		if (m.review == nil || len(m.review.Themes) == 0) && d.key != "?" && d.key != "T" {
 			continue
 		}
-		if d.do != nil && app.Fuzzy(m.q.text, d.name) {
+		if d.do != nil && m.lists(d) && app.Fuzzy(m.q.text, d.name) {
 			out = append(out, d)
 		}
 	}
@@ -539,7 +543,7 @@ func (m *Model) overlayLines() []string {
 	case helpOverlay:
 		lines = []string{" " + bold.Render("Keys") + dim.Render("  (j/k scroll · esc closes)"), ""}
 		for _, d := range keyTable() {
-			if d.key == "" {
+			if d.key == "" || !m.lists(d) {
 				continue
 			}
 			kCol := " " + accent.Render(fmt.Sprintf("%-9s", d.key))

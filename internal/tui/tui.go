@@ -931,7 +931,7 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 			}
 			secondary = append(secondary, keycap("M M", "Merge"))
 		}
-		if !m.IsCommit() && m.agentsOff() == "" {
+		if m.agentsOffered() {
 			secondary = append(secondary, keycap("A", "Agent Sessions"))
 		}
 		tail = []string{keycap("?", "Help"), keycap("q", "Quit")}
@@ -945,7 +945,7 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 		if !m.IsCommit() && !m.pr.ViewerDidAuthor {
 			secondary = append(secondary, hotcap("Y Y", "Approve"))
 		}
-		if !m.IsCommit() && m.agentsOff() == "" {
+		if m.agentsOffered() {
 			secondary = append(secondary, keycap("A", "Agent Sessions"))
 		}
 		tail = []string{keycap("?", "Help"), keycap("q", "Quit")}

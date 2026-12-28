@@ -1640,7 +1640,7 @@
           if (first) jumpToChange(areaOfChange(first), first, 'tree');
         }
       },
-    }, hasUnreviewed && st.progress.done > 0 ? 'Next unreviewed' : 'Start reviewing');
+    }, !hasUnreviewed && !st.parsing ? 'Open first Change' : hasUnreviewed && st.progress.done > 0 ? 'Next unreviewed' : 'Start reviewing');
 
     inner.appendChild(el('div', { class: 'map-header' },
       el('div', { class: 'map-header-left' },
@@ -2084,7 +2084,7 @@
             type: 'button',
             class: 'btn btn-primary btn-xs',
             onclick: () => jumpToChange(area.index, primaryTarget.id, 'code'),
-          }, firstUnreviewed && area.done > 0 ? 'Next unreviewed →' : 'Review Changes →') : null
+          }, !firstUnreviewed ? 'Open first Change →' : area.done > 0 ? 'Next unreviewed →' : 'Review Changes →') : null
         )
       ),
       area.summary ? el('p', { class: 'overview-summary' }, renderRich(area.summary)) : null,
@@ -3493,7 +3493,6 @@
         if (c && !c.noise) all.push({ areaIdx: area.index, id });
       }
     }
-    if (all.length === 0) return false;
     let curIdx = -1;
     if (!fromTop) {
       // On the Map's selected Code Area, or on a Code Area header, the cursor

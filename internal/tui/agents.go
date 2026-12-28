@@ -147,6 +147,9 @@ func (m *Model) agentsOff() string {
 	return ""
 }
 
+// agentsOffered reports whether the key bars, help and palette list A.
+func (m *Model) agentsOffered() bool { return !m.IsCommit() && m.agentsOff() == "" }
+
 func (m *Model) openAgents() tea.Cmd {
 	if m.IsCommit() {
 		m.note = "Agent Sessions run on PRs, not on a commit view"

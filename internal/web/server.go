@@ -545,6 +545,7 @@ func (s *Server) startOverviewAsync(gen uint64, rev *analysis.Review, pr github.
 		}
 		switch {
 		case errors.Is(err, app.ErrNotCached):
+			s.overviewStatus = ""
 			s.overviewAsk = true
 			s.overviewReady = false
 		case errors.Is(err, agent.ErrNoClaude):
