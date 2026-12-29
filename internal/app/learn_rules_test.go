@@ -37,6 +37,7 @@ func TestRefusedRules(t *testing.T) {
 		"Ask for a type instead of a dict, e.g. a dataclass.", "When a Docker image is changed, ask what it does to the size.", "Prefer response.json() errors handled over ignored.",
 		"Ask for `time.Second` units on every duration.", "When Python code catches Exception, ask which errors it expects.", "Post-merge clean-ups need an issue; ask for one.",
 		"Ask for a \u00b5s or ms suffix on every duration.", "Chiedi perch\u00e9 il limite \u00e8 quello.",
+		"Ask for a precise type instead of the type `any`.", "Check that sentinel errors start with `Err`.", "Ask why a container needs sudo.",
 		"Holds up a PR: anything a user would lose data to.", "Send errors to the caller; do not only log them.",
 	} {
 		if why := refused(rule); why != "" {

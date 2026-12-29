@@ -246,7 +246,7 @@ func PasteSkills(text string, folders bool) (pasted string, dirs, left []string)
 // Reviewer asks for in the prompt called what, names. Call it above the line
 // that starts the PR's content.
 func (j *Job) giveSkills(b *strings.Builder, what, text string) {
-	pasted, dirs, left := PasteSkills(text, j.Kind != Edit)
+	pasted, dirs, left := PasteSkills(text, j.Kind != Edit && Provider(j.Model).Repo)
 	j.err = checkAsk(what, text+pasted)
 	if pasted != "" {
 		b.WriteString("Where the reviewer names a skill as /name and its text is included here, follow it.\n" + pasted)

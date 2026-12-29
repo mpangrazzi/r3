@@ -264,6 +264,7 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 	case actedMsg:
 		m.disarm()
+		rv.phase = reading
 		var saveCmd tea.Cmd
 		if msg.approved {
 			rv.draft = app.Draft{}
@@ -372,6 +373,7 @@ func (m *Model) approve() tea.Cmd {
 	case !m.twice("Y", fmt.Sprintf("approves #%d%s", m.pr.Number, m.withDrafts())):
 		return nil
 	}
+	m.rv.phase = submitting // so a second Y Y or M M cannot send it twice
 	r, pr, d, had := m.repo, m.pr, m.rv.draft, m.outcomes()
 	return func() tea.Msg {
 		note, err := app.Submit(r, pr, "APPROVE", d.Summary, d, had)
@@ -398,6 +400,7 @@ func (m *Model) merge() tea.Cmd {
 	if !m.twice("M", what) {
 		return nil
 	}
+	m.rv.phase = submitting // so a second Y Y or M M cannot send it twice
 	r, pr, d, had := m.repo, m.pr, m.rv.draft, m.outcomes()
 	return func() tea.Msg {
 		approved, note, err := app.Merge(r, pr, d, had)

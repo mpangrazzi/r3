@@ -737,8 +737,11 @@ func TestLearnWritesThroughALinkAndForgetLeavesLinkedFolders(t *testing.T) {
 	if err := app.Forget(context.Background(), r.in, r); err != nil || !strings.Contains(r.String(), "review.md") {
 		t.Errorf("%v\n%s", err, r.String())
 	}
-	if _, err := os.Stat(file); err == nil {
-		t.Error("what r3 learned is still there")
+	if _, err := os.Lstat(skillPath(h)); err == nil {
+		t.Error("the link is still there")
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Errorf("r3 deleted the file behind the Reviewer's link: %v", err)
 	}
 	if _, err := os.Stat(filepath.Dir(skillPath(h))); err != nil {
 		t.Errorf("r3 removed the Reviewer's linked folder: %v", err)
@@ -760,5 +763,17 @@ func TestLearnSaysWhenAnotherPresetMineWins(t *testing.T) {
 	proposes(h, failHabit)
 	if out, err := learn(h, "y\ny\n"); err != nil || !strings.Contains(out, "a Preset of your own called mine, and it wins") || strings.Contains(out, "start the Preset mine") {
 		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+func TestLearnRunsOnClaudeWhateverTheProvider(t *testing.T) {
+	h := learnHarness(t, manyReviews(30))
+	proposes(h, failHabit)
+	r := newReviewer("y\nn\n")
+	if err := app.Learn(context.Background(), r.in, r, h.Clone, nil, app.Options{Provider: "codex", Model: "codex:gpt-6"}); err != nil {
+		t.Fatalf("%v\n%s", err, r.String())
+	}
+	if !strings.Contains(r.String(), "to claude (claude/") || !strings.Contains(r.String(), "r3 proposes this file") {
+		t.Errorf("only claude runs without tools:\n%s", r.String())
 	}
 }

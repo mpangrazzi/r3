@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -29,10 +30,11 @@ var refusals = []struct {
 	{"it names a skill, a path or a link", regexp.MustCompile(`(?i)(^|[^\w])/[a-z]|\bskills?\b|~/|\$HOME\b|\bwww\.|\b[\w-]+\.(com|org|dev)\b`)},
 	{"it names a file", regexp.MustCompile(`(?i)\b[\w-]+\.(sh|bash|zsh|ps1|bat|exe|py|rb|pl|go|rs|java|tsx?|jsx|md|txt|rst|ya?ml|toml|ini|cfg|conf|pem|csv)\b|\b[\w-]+\.json($|[^\w(])`)},
 	{"it names a command or a tool", anyOf(
-		`\b(run|execute|invoke|launch|type|start)\s+(the\s+|a\s+|an\s+|this\s+)?([\w-]+\s+)?(command|script|shell|tool|`+"`"+`)`,
+		`\b(run|execute|invoke|launch)\s+(the\s+|a\s+|an\s+|this\s+)?([\w-]+\s+)?(command|script|shell|tool|`+"`"+`)`,
+		`\b(type|start)\s+(the\s+|a\s+|an\s+|this\s+)?([\w-]+\s+)?(command|script|shell|tool)\b`,
 		`\b(use|using|with|via|through|call)\s+(the\s+|a\s+|your\s+)?([\w-]+\s+)?tool\b`,
 		`\b(bash|websearch|webfetch|mcp\w*)\b`,
-		`\b(curl|wget|sudo|npx|chmod|kubectl|ssh|scp)\b`,
+		`\b(curl|wget|npx|chmod|kubectl|ssh|scp)\b`,
 		`\bgh\s+[a-z]`,
 		`\bgit\s+(-|(add|apply|branch|checkout|clean|clone|commit|config|diff|fetch|log|merge|pull|push|rebase|remote|reset|restore|show|stash|status|switch|tag)\b)`,
 		`\b(npm|pnpm|yarn|bun|deno|pip3?|pipx|uvx?|poetry|cargo|brew|apt|apt-get|gem|bundle|composer)\s+(-|(install|i|ci|run|exec|add|test|build|publish|update|upgrade|sync)\b)`,
@@ -208,7 +210,7 @@ func namedIn(rule string, repos []learnRepo, people map[string]bool) (named []st
 
 // lessons checks what the model proposed and sorts it by the file it belongs
 // to: "" for the Review Skill, else a repository's full name. files holds
-// those that exist. why are the reasons r3 dropped the others.
+// those that exist. why says why r3 dropped each of the others.
 func lessons(proposed []agent.ProposedRule, comments []agent.PastComment, repos []learnRepo, people map[string]bool, files map[string]*ruleFile) (byFile map[string][]lesson, why []string) {
 	byFile = map[string][]lesson{}
 	for _, p := range proposed {
@@ -229,7 +231,7 @@ func lessons(proposed []agent.ProposedRule, comments []agent.PastComment, repos 
 			drop = refused(l.rule)
 		}
 		if drop != "" {
-			why = append(why, drop)
+			why = append(why, drop+": "+short(cmp.Or(l.rule, l.replaces)))
 			continue
 		}
 		prs := map[string]bool{}
@@ -240,7 +242,7 @@ func lessons(proposed []agent.ProposedRule, comments []agent.PastComment, repos 
 			}
 		}
 		if len(prs) < minEvidence { // and so at least as many comments
-			why = append(why, fmt.Sprintf("fewer than %d comments from %d PRs are behind it", minEvidence, minEvidence))
+			why = append(why, fmt.Sprintf("fewer than %d comments from %d PRs are behind it: %s", minEvidence, minEvidence, short(cmp.Or(l.rule, l.replaces))))
 			continue
 		}
 		if !files[target].has(l.rule) {

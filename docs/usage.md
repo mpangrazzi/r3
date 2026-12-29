@@ -135,7 +135,7 @@ With fewer than 30 comments, r3 says so and sends nothing. It starts from the st
 
 Edit the file as you like. Run `r3 learn` again at any time: it proposes **Lessons**, each a rule to add, change or remove, shown as a diff on the file as it is now with your comments behind it. You accept or refuse them one by one. r3 does not remember a refusal, so it may propose the same Lesson again. It writes nothing until you have answered them all, and Ctrl-C leaves everything as it was. It keeps every version, and never touches an `r3-my-review` skill it did not write.
 
-`r3 learn --forget` lists what it learned, tells you if you edited the skill since, and deletes it all once you say yes. If r3 has no record of writing the skill, it leaves that file and names it.
+`r3 learn --forget` lists what it learned, tells you if you edited the skill since, and deletes it all once you say yes. If the skill file is a link, r3 removes the link and leaves the file it points to. If r3 has no record of writing the skill, it leaves that file and names it.
 
 It is not yet proven that a learned skill finds more than the standard one. Comments that began in r3 before it kept a [record of your Reviews](how-it-works.md#the-record-of-your-reviews) can still count as yours, unless they are in a PR's Review History, so look at the comments behind each rule.
 

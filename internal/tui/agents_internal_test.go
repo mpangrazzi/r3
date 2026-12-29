@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,6 +98,24 @@ func TestPushedMsgMatchesMovedHead(t *testing.T) {
 	}
 	if !strings.Contains(m.note, "Pushed h2 to o/r feat") {
 		t.Fatalf("note = %q, want Pushed h2 to o/r feat", m.note)
+	}
+}
+
+func TestAnApprovalOnItsWayCannotBeSentAgain(t *testing.T) {
+	for key, act := range map[string]func(*Model) tea.Cmd{"Y": (*Model).approve, "M": (*Model).merge} {
+		m := &Model{repo: &repo.Repo{Owner: "o", Name: "r", Dir: t.TempDir()}, pr: github.PR{Number: 2, HeadSHA: "h2"}, screen: reviewScreen,
+			rv: reviewState{key: "o/r#2", edit: -1}}
+		act(m)
+		if act(m) == nil {
+			t.Fatalf("%s twice sends nothing", key)
+		}
+		if cmd, taken := m.reviewUpdate(tea.KeyPressMsg{Code: 'x', Text: key}); cmd != nil || !taken {
+			t.Errorf("%s goes through while GitHub has not answered", key)
+		}
+		m.reviewUpdate(actedMsg{err: errors.New("offline")})
+		if m.rv.phase != reading {
+			t.Errorf("%s cannot be tried again after a failure", key)
+		}
 	}
 }
 

@@ -111,7 +111,7 @@ func LearnJob(model, effort, dir, skill, more string, minPRs int, comments []Pas
 		var one strings.Builder
 		fmt.Fprintf(&one, "\n%s, pull request %s#%d", CommentID(i), c.Repo, c.PR)
 		if c.Path != "" {
-			fmt.Fprintf(&one, ", %s\ncode:\n%s", c.Path, quoteLines(hunkEnd(c.Hunk)))
+			fmt.Fprintf(&one, ", %s\ncode:\n%s", strings.Join(strings.Fields(c.Path), " "), quoteLines(hunkEnd(c.Hunk)))
 		}
 		fmt.Fprintf(&one, "\ncomment:\n%s\n", quoteLines(truncateRunes(c.Body, 2000)))
 		if b.Len()+one.Len() > maxLearn {

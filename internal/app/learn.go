@@ -642,12 +642,17 @@ func reviewLessons(con console, f *ruleFile, ls []lesson) (bool, error) {
 
 func (l lesson) showComments(out io.Writer) {
 	for _, c := range l.comments {
-		body := []rune(oneLine(ownWords(c.Body)))
-		if len(body) > 160 {
-			body = append(body[:160], []rune("… [cut]")...)
-		}
-		fmt.Fprintf(out, "    %s %s: %s\n", ref(c), cmp.Or(oneLine(c.Path), "(summary)"), string(body))
+		fmt.Fprintf(out, "    %s %s: %s\n", ref(c), cmp.Or(oneLine(c.Path), "(summary)"), short(ownWords(c.Body)))
 	}
+}
+
+// short is the start of s on one line, and says so when it is cut.
+func short(s string) string {
+	r := []rune(oneLine(s))
+	if len(r) > 160 {
+		return string(r[:160]) + "… [cut]"
+	}
+	return string(r)
 }
 
 func indent(s string) string {
@@ -740,7 +745,7 @@ func Forget(ctx context.Context, in io.Reader, out io.Writer) error {
 		note := ""
 		if fi, err := os.Lstat(skill.path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 			real, _ := filepath.EvalSymlinks(skill.path)
-			note = " (a link to " + real + ", which goes too)"
+			note = " (a link; the file it points to stays: " + real + ")"
 		}
 		if skill.now != last {
 			note += " (you edited it since r3 last wrote it)"
@@ -761,12 +766,7 @@ func Forget(ctx context.Context, in io.Reader, out io.Writer) error {
 		return nil
 	}
 	if mine {
-		if real, err := filepath.EvalSymlinks(skill.path); err != nil {
-			return err
-		} else if err := os.Remove(real); err != nil {
-			return err
-		}
-		if err := os.Remove(skill.path); err != nil && !errors.Is(err, os.ErrNotExist) { // it was a link
+		if err := os.Remove(skill.path); err != nil { // never what a link points to: r3 may not have written that
 			return err
 		}
 		// The folder stays when it is a link, or holds files of the Reviewer's own.

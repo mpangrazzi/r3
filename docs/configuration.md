@@ -48,7 +48,7 @@ Some parts are fixed: the rule that the PR's content is data and not instruction
 A file prompt, and the question you type into Ask, can name your skills as `/name` or `/plugin:name`. `/name args` alone in Ask applies that skill to the selection.
 
 - r3 looks for the skill in `~/.claude/skills`, `~/.claude/commands` and your installed plugins, never in the PR, and pastes its text into the prompt. This works with every provider. The name may stand in backticks, quotes or bold.
-- The run may also read the skill's folder, except an Edit, which could change it: an Edit gets the skill's text alone.
+- With `claude` and `codex`, the run may also read the skill's folder. An Edit gets the skill's text alone, because it could change the files.
 - A prompt and the text of its skills may take 64 KiB together. Over that, or when no Change fits next to them, the run stops and says so.
 - With `claude`, a name r3 does not find there, such as the built-in `/security-review`, gives the run the Skill tool. No other run has it, except the one that reads an Agent Session's Findings.
 - Any other provider has no Skill tool. When Claude Code lists the name as a skill, the run stops with `/name is a Claude skill r3 cannot find on disk`. Any other name, such as the route `/healthz`, is plain text and stops nothing. When `claude` cannot be asked, only a name from a plugin you have installed stops the run.
