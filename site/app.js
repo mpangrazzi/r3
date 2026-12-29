@@ -134,8 +134,6 @@
     await sleep(500);
     await type('brew install mpangrazzi/tap/r3'); if (!live()) return;
     lines.push('<span class="sh-dim">…</span>'); paint(); await sleep(700); if (!live()) return;
-    await type('r3 --version'); if (!live()) return;
-    lines.push('r3 v0.15.0'); paint(); await sleep(650); if (!live()) return;
     await type('r3 0fff41f'); if (!live()) return;
     paint(false); await sleep(250); if (!live()) return;
     show('before'); await sleep(2200); if (!live()) return;

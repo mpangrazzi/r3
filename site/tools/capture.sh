@@ -5,12 +5,13 @@
 #   site/tools/capture.sh fill OUT      # convert OUT/*.ansi into site/index.html
 #
 # capture needs: R3 (an r3 binary), CLONE (a clone of mpangrazzi/r3 with origin on github.com),
-# HAYSTACK (a clone of deepset-ai/haystack, for the Preset frame; r3 asks your claude which skills it has),
 # DEMO_HOME (a throwaway HOME, so your own r3 state is untouched) and a gh login.
 # It never presses g twice: the AI frames expect an Overview of 0fff41f already cached in
 # DEMO_HOME (open `r3 0fff41f` there once and press g g yourself). The "before" frames move
 # that cache aside for a moment; the "running" frame puts a sleeping stand-in for claude on
 # PATH, so r3 shows its real spinner without a model call.
+# learn.ansi is not captured here: it is a second r3 learn run, at 120 columns, against stand-ins
+# for gh and claude that print made-up comments and a made-up rule.
 set -euo pipefail
 cmd=${1:?capture or fill}; OUT=${2:?output dir}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -27,11 +28,11 @@ if [ "$cmd" = fill ]; then
   done
   # The Goal section shows only the Goal rows of the before and after captures.
   fill ai-0-before goal-before --lines 3:7; fill ai-3-done goal-after --lines 3:7
-  fill codearea codearea; fill diff diff; fill preset preset
+  fill codearea codearea; fill diff diff; fill prompts prompts; fill learn learn --lines 11:22
   exit
 fi
 
-: "${R3:?} ${CLONE:?} ${HAYSTACK:?} ${DEMO_HOME:?}"
+: "${R3:?} ${CLONE:?} ${DEMO_HOME:?}"
 mkdir -p "$OUT" "$DEMO_HOME/bin" "$DEMO_HOME/stub"
 cp "$R3" "$DEMO_HOME/bin/r3"
 printf '#!/bin/sh\nexec sleep 301\n' > "$DEMO_HOME/stub/claude"; chmod +x "$DEMO_HOME/stub/claude"
@@ -66,7 +67,11 @@ keys j j Enter; for _ in $(seq 16); do keys k; done; keys h j j; cap codearea
 keys j x j; cap diff; keys q
 rm -f "$DEMO_HOME/Library/Application Support/r3/reviewed/mpangrazzi/r3/"*.json   # undo the x
 
-# The prompt of the built-in Preset. A second enter would start the session: never send it.
-t resize-window -t demo -x 120 -y 29
-t send-keys -t demo "cd $HAYSTACK; stty -tabs" Enter   # a redraw with tabs would shift the border
-run r3 --colors textual-dark 14160; sleep 20; keys A; sleep 12; keys Enter; cap preset; keys Escape Escape q
+# The prompts in the G panel, with the one for Risks changed.
+prompts="$DEMO_HOME/Library/Application Support/r3/prompts"; mkdir -p "$prompts"
+printf '%s\n' 'Look for what breaks when an agent CLI is missing, slow or logged out.' \
+  'Then follow /security-review for anything that reads user input.' > "$prompts/risks.md"
+t resize-window -t demo -x 120 -y 17
+t send-keys -t demo "stty -tabs" Enter   # a redraw with tabs would shift the border
+run r3 --colors textual-dark 0fff41f; keys G j j j j j j PageDown; cap prompts; keys Escape q
+rm "$prompts/risks.md"
