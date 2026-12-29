@@ -65,7 +65,8 @@ type Model struct {
 	lexers    map[string]chroma.Lexer // cached per file path
 	fileLines map[string][]string     // cached head-side file lines for expanded Changes
 	th        threadState
-	rv        reviewState // Draft Comments and submit: see review.go
+	rv        reviewState       // Draft Comments and submit: see review.go
+	acting    map[string]string // what a Y or M GitHub has not answered is doing, by the PR's reviewState.key
 	// screen and inbox: see inbox.go. inbox is nil when r3 opened a PR directly.
 	screen screen
 	inbox  *inboxState
@@ -305,6 +306,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.wt = repo.Worktree{}
 				m.screen = inboxScreen
 				return m, m.refreshInbox()
+			}
+			if msg.String() == "q" && !m.leaveActing("q") {
+				return m, nil
 			}
 			return m, tea.Quit
 		}

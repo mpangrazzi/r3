@@ -84,7 +84,9 @@ func Submit(r *repo.Repo, pr github.PR, event, body string, d Draft, had []Findi
 		return "", err
 	}
 	if path, err := DraftPath(r.Owner, r.Name, pr.Number); err == nil {
-		_ = SaveDraft(path, Draft{})
+		if now, err := LoadDraft(path); err == nil {
+			_ = SaveDraft(path, now.Without(d))
+		}
 	}
 	for _, rv := range CachedReviews(r, pr.Number) {
 		had = append(had, rv.outcomes()...)

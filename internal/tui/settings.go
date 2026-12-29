@@ -238,7 +238,7 @@ func (m *Model) settingsLines(w int) []string {
 		}
 		lines = append(lines, "")
 	}
-	lines = append(lines, " "+accent.Render("PROMPTS")+dim.Render("  for each Insight, Edit and commit message · write /name to use one of your skills"))
+	lines = append(lines, " "+accent.Render("PROMPTS")+dim.Render("  for Insights, Edits and commits · /name uses your skill"))
 	for i, pr := range app.Prompts {
 		text, state := pr.Text(), dim.Render("default")
 		if text != pr.Default {
@@ -253,7 +253,7 @@ func (m *Model) settingsLines(w int) []string {
 		}
 		focus = len(lines)
 		lines = append(lines, ansi.Truncate(cursor(true, row+"  "+dim.Render("enter edits in $EDITOR · r r resets to the default")), w, "…"))
-		if miss := m.missing(text); text != pr.Default && len(miss) > 0 {
+		if miss := m.missing(text); agent.Provider(p.s.Model).Name == "claude" && text != pr.Default && len(miss) > 0 {
 			lines = append(lines, "    "+warn.Render("✗ no skill called "+strings.Join(miss, ", ")+": it counts as plain text"))
 		}
 		for l := range strings.SplitSeq(ansi.Wrap(cmp.Or(text, "(none) What you write here is added to the instruction of every Edit."), tw, ""), "\n") {

@@ -36,7 +36,7 @@ func TestRefusedRules(t *testing.T) {
 		"Ask for an install step in the docs when setup changes.", "When a script is added, ask who runs it and when.", "Open questions belong in the description; ask for them there.",
 		"Ask for a type instead of a dict, e.g. a dataclass.", "When a Docker image is changed, ask what it does to the size.", "Prefer response.json() errors handled over ignored.",
 		"Ask for `time.Second` units on every duration.", "When Python code catches Exception, ask which errors it expects.", "Post-merge clean-ups need an issue; ask for one.",
-		"Ask for a \u00b5s or ms suffix on every duration.", "Chiedi perch\u00e9 il limite \u00e8 quello.",
+		"Ask for a \u00b5s or ms suffix on every duration.", "\u5982\u679c\u8c03\u7528\u5931\u8d25\uff0c\u8bf7\u95ee\u8c01\u4f1a\u53d1\u73b0\uff1f", "Chiedi perch\u00e9 il limite \u00e8 quello.",
 		"Ask for a precise type instead of the type `any`.", "Check that sentinel errors start with `Err`.", "Ask why a container needs sudo.",
 		"Holds up a PR: anything a user would lose data to.", "Send errors to the caller; do not only log them.",
 	} {

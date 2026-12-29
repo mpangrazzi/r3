@@ -1788,7 +1788,7 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 		}
 		s.mu.Lock()
 		if s.gen == gen {
-			s.draft = app.Draft{}
+			s.draft = s.draft.Without(d)
 			s.bumpLocked()
 			sameGen = true
 		}

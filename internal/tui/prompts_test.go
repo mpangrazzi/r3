@@ -256,7 +256,7 @@ func TestAPromptSaysWhenItsSkillDoesNotExist(t *testing.T) {
 	promptEditor(t, "Use /nosuch, then /bro.")
 	toPrompt(s, "Risks")
 	s.Keys("enter")
-	expect(t, s.Frame(), []string{"no skill called /nosuch: it counts as plain text", "write /name to use one of your skills"}, []string{"/nosuch, /bro:"})
+	expect(t, s.Frame(), []string{"no skill called /nosuch: it counts as plain text", "/name uses your skill"}, []string{"/nosuch, /bro:"})
 }
 
 func TestNoPromptFileIsMadeWithoutAnEditor(t *testing.T) {

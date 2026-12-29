@@ -211,11 +211,17 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 			return nil, true
 		case "q":
 			if s.filter == "" {
+				if !m.leaveActing(k) {
+					return nil, true
+				}
 				return tea.Quit, true
 			}
 			s.filter += k
 		case "esc":
 			if s.filter == "" {
+				if !m.leaveActing(k) {
+					return nil, true
+				}
 				return tea.Quit, true
 			}
 			s.filter = ""

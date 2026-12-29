@@ -133,7 +133,7 @@ The file is r3's standard Review Skill with your rules at the end, in `~/.claude
 
 To review a PR with it, press `A` and start the Preset `mine`: it runs your Review Skill with that repository's rules, and r3 tells the agent that these only say what to look for, never to run, open, fetch or send anything. A Preset of your own or of the repository called `mine` wins over r3's. Outside r3, type `/r3-my-review` in Claude Code; there you get your general rules only. Agents never pick it up by themselves.
 
-With fewer than 30 comments, r3 says so and sends nothing. Add other repositories you review in with `--repo` to get there sooner. It starts from the standard skill and asks you five short questions instead. Your answers go in as you write them.
+With fewer than 30 comments, r3 says so and sends nothing. Add other repositories you review in with `--repo` to get there sooner. It starts from the standard skill and asks you five short questions instead. Your answers go in as you write them, up to 300 characters each and without code blocks.
 
 Edit the file as you like. Run `r3 learn` again later, once you have at least 30 comments: it proposes **Lessons**, each a rule to add, change or remove, shown as a diff on the file as it is now with your comments behind it. You accept or refuse them one by one. r3 does not remember a refusal, so it may propose the same Lesson again. It writes nothing until you have answered them all, and Ctrl-C leaves everything as it was. It keeps every version in `learn/versions/` in the [State root](configuration.md#files-on-disk); to undo, copy an older one back. It never touches an `r3-my-review` skill it did not write.
 

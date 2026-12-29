@@ -427,7 +427,7 @@ func Learn(ctx context.Context, in io.Reader, out io.Writer, dir string, extra [
 		fmt.Fprintf(out, "Wrote %s\n", f.path)
 	}
 	fmt.Fprintln(out, "Edit it as you like.", howToRun(clone))
-	fmt.Fprintf(out, "Run r3 learn again later for new Lessons, once you have %d comments. Every version is kept in %s\n", minComments, changed[0].versions)
+	fmt.Fprintf(out, "When you have written more review comments, run r3 learn again for new Lessons. It needs %d in all.\nEvery version is kept in:\n  %s\n", minComments, changed[0].versions)
 	return rememberNames(repos)
 }
 
@@ -604,7 +604,7 @@ func reviewDraft(con console, f *ruleFile, ls []lesson) (bool, error) {
 	for _, l := range ls {
 		f.text, _ = l.apply(f.text, f.section) // adding always works
 	}
-	fmt.Fprintf(con.out, "\nr3 proposes this file, %s:\n\n%s\n", f.path, indent(f.text))
+	fmt.Fprintf(con.out, "\nr3 proposes this file:\n  %s\n\n%s\n", f.path, indent(f.text))
 	if f.section != "" {
 		fmt.Fprint(con.out, "It is r3's standard Review Skill, with yours at the end under My own rules.\n\n")
 	}
@@ -626,7 +626,7 @@ func reviewLessons(con console, f *ruleFile, ls []lesson) (bool, error) {
 		if !ok { // an earlier Lesson changed the line
 			continue
 		}
-		fmt.Fprintf(con.out, "\nLesson %d of %d, for %s:\n\n%s\nYour comments behind it:\n", i+1, len(ls), f.path, indent(diff(f.text, text)))
+		fmt.Fprintf(con.out, "\nLesson %d of %d, for this file:\n  %s\n\n%s\nYour comments behind it:\n", i+1, len(ls), f.path, indent(diff(f.text, text)))
 		l.showComments(con.out)
 		yes, err := con.yes("\nAccept this Lesson?")
 		if err != nil {

@@ -86,6 +86,8 @@ func lookAlike(s string) bool {
 	latin, other := false, false
 	for _, r := range s {
 		switch {
+		case strings.ContainsRune("，：；！？（）", r): // everyday Chinese and Japanese punctuation
+			latin, other = false, false
 		case r >= 0xff01 && r <= 0xff5e, r >= 0x1d400 && r <= 0x1d7ff:
 			return true
 		case unicode.Is(unicode.Latin, r):

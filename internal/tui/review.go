@@ -44,7 +44,6 @@ type reviewState struct {
 	event      string // verdict being submitted
 	err        error
 	note       string
-	acting     string // "Approving" or "Merging" while GitHub answers Y or M, of any PR: nothing else is sent meanwhile
 }
 
 // submittedMsg is the end of a submit of the PR named by key; note is
@@ -70,7 +69,7 @@ func (m *Model) syncDraft() {
 	if m.rv.key == key {
 		return
 	}
-	m.rv = reviewState{key: key, edit: -1, acting: m.rv.acting}
+	m.rv = reviewState{key: key, edit: -1}
 	p, err := app.DraftPath(m.repo.Owner, m.repo.Name, m.pr.Number)
 	if err == nil {
 		m.rv.path = p
@@ -362,8 +361,8 @@ func (m *Model) afterCompose() phase {
 // Draft Comments the Reviewer wrote while GitHub was answering: those stay.
 func (m *Model) acted(msg actedMsg) tea.Cmd {
 	rv := &m.rv
-	rv.acting = ""
-	if msg.key != rv.key {
+	delete(m.acting, msg.key)
+	if msg.key != rv.key || m.screen == inboxScreen { // app.Submit took what was sent out of that PR's Draft
 		m.note = msg.note
 		if msg.err != nil {
 			m.note = msg.key + ": " + msg.err.Error()
@@ -373,9 +372,7 @@ func (m *Model) acted(msg actedMsg) tea.Cmd {
 	m.disarm()
 	var save tea.Cmd
 	if msg.sent != nil {
-		left := app.Draft{Comments: slices.DeleteFunc(slices.Clone(rv.draft.Comments), func(c app.DraftComment) bool {
-			return slices.ContainsFunc(msg.sent.Comments, func(s app.DraftComment) bool { return reflect.DeepEqual(s, c) })
-		})}
+		left := rv.draft.Without(*msg.sent)
 		if rv.edit >= 0 && rv.edit < len(rv.draft.Comments) { // -1 if it went: saving makes a new one
 			editing := rv.draft.Comments[rv.edit]
 			rv.edit = slices.IndexFunc(left.Comments, func(c app.DraftComment) bool { return reflect.DeepEqual(editing, c) })
@@ -391,12 +388,33 @@ func (m *Model) acted(msg actedMsg) tea.Cmd {
 	return tea.Batch(save, m.loadThreads())
 }
 
-// busyActing notes that GitHub has yet to answer an earlier Y or M.
+// busyActing notes that GitHub has yet to answer an earlier Y or M on this PR.
 func (m *Model) busyActing() bool {
-	if m.rv.acting != "" {
-		m.note = m.rv.acting + ": wait for GitHub's answer first"
+	m.syncDraft()
+	verb := m.acting[m.rv.key]
+	if verb != "" {
+		m.note = verb + ": wait for GitHub's answer first"
 	}
-	return m.rv.acting != ""
+	return verb != ""
+}
+
+// startActing has nothing else sent for this PR until acted.
+func (m *Model) startActing(verb string) (key string) {
+	if m.acting == nil {
+		m.acting = map[string]string{}
+	}
+	m.acting[m.rv.key] = verb
+	return m.rv.key
+}
+
+// leaveActing asks for k twice when quitting now could stop an approval
+// halfway, with a Review started on GitHub and never submitted.
+func (m *Model) leaveActing(k string) bool {
+	if len(m.acting) == 0 || m.twice(k, "quits before GitHub has answered your approval") {
+		return true
+	}
+	m.note = m.armedNote // the inbox shows only notes
+	return false
 }
 
 // approve approves the PR on GitHub, with the pending Review, on Y twice.
@@ -414,8 +432,7 @@ func (m *Model) approve() tea.Cmd {
 	case !m.twice("Y", fmt.Sprintf("approves #%d%s", m.pr.Number, m.withDrafts())):
 		return nil
 	}
-	m.rv.acting = verb
-	key := m.rv.key
+	key := m.startActing(verb)
 	r, pr, d, had := m.repo, m.pr, m.rv.draft, m.outcomes()
 	return func() tea.Msg {
 		note, err := app.Submit(r, pr, "APPROVE", d.Summary, d, had)
@@ -450,8 +467,7 @@ func (m *Model) merge() tea.Cmd {
 	if !m.twice("M", what) {
 		return nil
 	}
-	m.rv.acting = verb
-	key := m.rv.key
+	key := m.startActing(verb)
 	r, pr, d, had := m.repo, m.pr, m.rv.draft, m.outcomes()
 	return func() tea.Msg {
 		approved, note, err := app.Merge(r, pr, d, had)
@@ -652,8 +668,8 @@ func (m *Model) reviewStatus() string {
 			return keycap("enter", "Save suggestion") + keycap("ctrl+j", "Newline") + keycap("esc", "Cancel")
 		}
 		return keycap("enter", "Save comment") + keycap("ctrl+j", "Newline") + keycap("esc", "Cancel")
-	case rv.acting != "":
-		return dim.Render(" " + m.spinFrame() + " " + rv.acting + "…")
+	case m.acting[rv.key] != "" && m.note == "":
+		return dim.Render(" " + m.spinFrame() + " " + m.acting[rv.key] + "…")
 	}
 	return ""
 }

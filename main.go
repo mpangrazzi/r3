@@ -130,22 +130,27 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 	return 0
 }
 
-// runLearn is r3 learn, which writes the Reviewer's Review Skill, or forgets it.
 // wrapWriter breaks lines longer than width between words, and indents what
-// follows like the text of the line it belongs to.
+// follows like the text of the line it belongs to. A line that is a file's
+// path stays whole, so it can be copied.
 type wrapWriter struct {
 	w     io.Writer
 	width int
 }
 
-var hang = regexp.MustCompile(`^ *([-+>] |\d+\. )*`)
+var (
+	hang     = regexp.MustCompile(`^ *([-+>] |\d+\. )*`)
+	pathLine = regexp.MustCompile(`^ *(Wrote )?/`)
+)
 
 func (w wrapWriter) Write(p []byte) (int, error) {
 	lines := strings.Split(string(p), "\n")
 	for i, l := range lines {
-		if ansi.StringWidth(l) > w.width {
+		if ansi.StringWidth(l) > w.width && !pathLine.MatchString(l) {
 			head := hang.FindString(l)
-			body := ansi.Wordwrap(l[len(head):], w.width-len(head), "")
+			// Wordwrap also breaks at hyphens, which would cut names and options.
+			body := strings.ReplaceAll(l[len(head):], "-", "\ue000")
+			body = strings.ReplaceAll(ansi.Wordwrap(body, w.width-len(head), ""), "\ue000", "-")
 			lines[i] = head + strings.ReplaceAll(body, "\n", "\n"+strings.Repeat(" ", len(head)))
 		}
 	}
@@ -153,6 +158,7 @@ func (w wrapWriter) Write(p []byte) (int, error) {
 	return len(p), err
 }
 
+// runLearn is r3 learn, which writes the Reviewer's Review Skill, or forgets it.
 func runLearn(args []string, stdin *os.File, outIsTTY bool, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("r3 learn", flag.ContinueOnError)
 	fs.SetOutput(stderr)

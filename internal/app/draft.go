@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
@@ -42,6 +44,19 @@ func (d *Draft) Add(s Sent) {
 		d.Summary = strings.TrimSpace(d.Summary + "\n\n" + s.Summary)
 		d.SummaryFrom = append(d.SummaryFrom, s.SummaryFrom...)
 	}
+}
+
+// Without is d less what sent took to GitHub: what the Reviewer or an Agent
+// Session wrote after it left stays.
+func (d Draft) Without(sent Draft) Draft {
+	d.Comments = slices.DeleteFunc(slices.Clone(d.Comments), func(c DraftComment) bool {
+		return slices.ContainsFunc(sent.Comments, func(s DraftComment) bool { return reflect.DeepEqual(s, c) })
+	})
+	if rest, ok := strings.CutPrefix(d.Summary, sent.Summary); ok {
+		d.Summary = strings.TrimSpace(rest)
+	}
+	d.SummaryFrom = slices.DeleteFunc(slices.Clone(d.SummaryFrom), func(o Origin) bool { return slices.Contains(sent.SummaryFrom, o) })
+	return d
 }
 
 // DraftPath is where a PR's Draft lives in the State root.

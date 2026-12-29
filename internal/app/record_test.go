@@ -103,3 +103,18 @@ func TestTheRecordKeepsEveryWriterAndLeavesAFileItCannotReadAlone(t *testing.T) 
 		t.Errorf("an unreadable record must be reported, got %v", err)
 	}
 }
+
+func TestADraftKeepsWhatWasWrittenAfterItWasSent(t *testing.T) {
+	code := "x"
+	a, b := DraftComment{Path: "a.go", Line: 1, Body: "a", Suggestion: &code}, DraftComment{Path: "a.go", Line: 2, Body: "b"}
+	same := "x"
+	sent := Draft{Comments: []DraftComment{{Path: "a.go", Line: 1, Body: "a", Suggestion: &same}}, Summary: "One.", SummaryFrom: []Origin{{Preset: "deep"}}}
+	now := Draft{Comments: []DraftComment{a, b}, Summary: "One.\n\nTwo.", SummaryFrom: []Origin{{Preset: "deep"}, {Preset: "mine"}}}
+	got := now.Without(sent)
+	if len(got.Comments) != 1 || got.Comments[0].Body != "b" || got.Summary != "Two." || len(got.SummaryFrom) != 1 || got.SummaryFrom[0].Preset != "mine" {
+		t.Errorf("left %+v", got)
+	}
+	if got = now.Without(now); len(got.Comments)+len(got.SummaryFrom) > 0 || got.Summary != "" {
+		t.Errorf("sent all, left %+v", got)
+	}
+}

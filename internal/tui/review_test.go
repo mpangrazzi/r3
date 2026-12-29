@@ -318,3 +318,52 @@ func TestMOnYourOwnPRWithDraftCommentsAsksToSubmitThemFirst(t *testing.T) {
 	}
 	expect(t, s.Frame(), []string{"submit your 2 Draft Comments with P first"}, nil)
 }
+
+// While GitHub answers a Y, the Reviewer goes on: writes, goes to the inbox,
+// comes back. Nothing goes out twice, and nothing written is lost.
+func TestAnApprovalOutlivesATripToTheInbox(t *testing.T) {
+	for name, fails := range map[string]bool{"approved": false, "failed": true} {
+		h := apptest.New(t, widgets)
+		inboxReplies(h, []string{prJSON(7, "Add widget sizes", "octocat")}, nil, nil)
+		post := apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews", "-X", "POST"}, Stdout: `{"id":55}`}
+		if fails {
+			post = apptest.Reply{Args: post.Args, Stderr: "HTTP 502: bad gateway", Code: 1}
+		}
+		h.Reply("gh", post)
+		h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews/55/events"}})
+		s := h.StartInbox(120, 40)
+		s.Settle()
+		s.Keys("enter", "tab", "l", "l", "c")
+		typeText(s, "sent")
+		s.Keys("enter")
+		s.Press("Y", "Y") // GitHub is answering
+		expect(t, s.Frame(), []string{"Approving #7…", "Large"}, []string{"Pending review"})
+		s.Keys("j", "j", "c")
+		typeText(s, "written meanwhile")
+		s.Keys("enter", "q")
+		s.Keys("esc")
+		expect(t, s.Frame(), []string{"esc again quits before GitHub has answered"}, nil)
+		s.Keys("enter", "Y", "Y", "M", "M")
+		expect(t, s.Frame(), []string{"Approving #7: wait for GitHub's answer first"}, nil)
+		if n := len(reviewCalls(h)); n != 0 {
+			t.Fatalf("%s: a second approval went out", name)
+		}
+		s.Keys("q")
+		s.Settle()
+		posts := 0
+		for _, c := range reviewCalls(h) {
+			if strings.HasSuffix(c.Args[1], "/reviews") {
+				posts++
+			}
+		}
+		left, _ := os.ReadFile(draftFile(h))
+		if posts != 1 || !strings.Contains(string(left), "written meanwhile") || strings.Contains(string(left), `"sent"`) == !fails {
+			t.Errorf("%s: %d Reviews sent, draft left: %s", name, posts, left)
+		}
+		want := "Approved #7"
+		if fails {
+			want = "acme/widgets#7: "
+		}
+		expect(t, s.Frame(), []string{want, "Requested from you"}, nil)
+	}
+}

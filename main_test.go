@@ -240,7 +240,8 @@ func TestRunServeCommand(t *testing.T) {
 func TestLearnWrapsBetweenWords(t *testing.T) {
 	var b strings.Builder
 	fmt.Fprint(wrapWriter{&b, 25}, "  + When a call can fail, ask who notices.\nshort\n")
-	if want := "  + When a call can fail,\n    ask who notices.\nshort\n"; b.String() != want {
+	fmt.Fprint(wrapWriter{&b, 25}, "  /home/me/Application Support/r3-my-review/SKILL.md\nask about r3-my-review-skills\n")
+	if want := "  + When a call can fail,\n    ask who notices.\nshort\n  /home/me/Application Support/r3-my-review/SKILL.md\nask about\nr3-my-review-skills\n"; b.String() != want {
 		t.Errorf("got %q", b.String())
 	}
 }
