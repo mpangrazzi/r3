@@ -826,12 +826,6 @@ func (s *Server) headSHALocked() string {
 	return s.pr.HeadSHA
 }
 
-func (s *Server) currentHeadSHA() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.headSHALocked()
-}
-
 func (s *Server) snapshotState() stateDTO {
 	s.mu.RLock()
 	repoLabel := ""

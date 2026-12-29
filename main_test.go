@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -234,4 +235,12 @@ func TestRunServeCommand(t *testing.T) {
 			t.Fatal("extractServeArgs treated bare - as flag instead of positional")
 		}
 	})
+}
+
+func TestLearnWrapsBetweenWords(t *testing.T) {
+	var b strings.Builder
+	fmt.Fprint(wrapWriter{&b, 25}, "  + When a call can fail, ask who notices.\nshort\n")
+	if want := "  + When a call can fail,\n    ask who notices.\nshort\n"; b.String() != want {
+		t.Errorf("got %q", b.String())
+	}
 }

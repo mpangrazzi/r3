@@ -128,3 +128,22 @@ func TestANewRuleGoesToItsSectionEvenIfTheReviewerRemovedIt(t *testing.T) {
 		t.Errorf("%q", text)
 	}
 }
+
+func TestARuleNeedsThreePRsNotThreeComments(t *testing.T) {
+	p := agent.ProposedRule{Rule: failing, Evidence: []string{agent.CommentID(0), agent.CommentID(1), agent.CommentID(2)}}
+	one := []agent.PastComment{{Repo: "o/a", PR: 1}, {Repo: "o/a", PR: 1}, {Repo: "o/a", PR: 2}}
+	if got, _ := lessons([]agent.ProposedRule{p}, one, known("o/a"), nil, nil); len(got) > 0 {
+		t.Errorf("three comments on two PRs made a rule: %+v", got)
+	}
+}
+
+func TestTheReviewersOwnWordsAreTheirs(t *testing.T) {
+	for _, a := range []string{"Every bug fix needs a regression test; run in CI", "Go test files, or missing docs", "Follow the style guide in CONTRIBUTING.md"} {
+		if why := unwritable(a); why != "" {
+			t.Errorf("%s: %s", a, why)
+		}
+	}
+	if why := refused("Look at config.yaml first."); why != "it names a file (config.yaml)" {
+		t.Errorf("the reason does not name the word: %s", why)
+	}
+}

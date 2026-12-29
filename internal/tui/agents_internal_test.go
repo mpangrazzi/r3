@@ -109,31 +109,59 @@ func TestAnApprovalOnItsWayCannotBeSentAgain(t *testing.T) {
 		if act(m) == nil {
 			t.Fatalf("%s twice sends nothing", key)
 		}
-		if cmd, taken := m.reviewUpdate(tea.KeyPressMsg{Code: 'x', Text: key}); cmd != nil || !taken {
-			t.Errorf("%s goes through while GitHub has not answered", key)
+		for range 2 {
+			if m.approve() != nil || m.merge() != nil {
+				t.Errorf("after %s, more goes out before GitHub has answered", key)
+			}
 		}
-		m.reviewUpdate(actedMsg{err: errors.New("offline")})
-		if m.rv.phase != reading {
+		if m.rv.phase = reviewing; m.rv.acting == "" {
+			t.Errorf("%s shows no progress", key)
+		}
+		m.reviewUpdate(tea.KeyPressMsg{Code: 's', Text: "s"})
+		if m.rv.phase != reviewing {
+			t.Errorf("after %s, a submit starts before GitHub has answered", key)
+		}
+		m.reviewUpdate(actedMsg{key: "o/r#2", err: errors.New("offline")})
+		if m.rv.acting != "" || m.rv.err == nil {
 			t.Errorf("%s cannot be tried again after a failure", key)
 		}
 	}
 }
 
-func TestActedMsgDisarms(t *testing.T) {
-	m := &Model{
-		repo:      &repo.Repo{Owner: "o", Name: "r", Dir: t.TempDir()},
-		pr:        github.PR{Number: 2, HeadSHA: "h2"},
-		screen:    reviewScreen,
-		rv:        reviewState{key: "o/r#2", edit: -1, draft: app.Draft{Summary: "lgtm"}},
-		armed:     "Y",
-		armedNote: "Y again approves #2 with 1 Draft Comment",
+func TestAnAnswerFromGitHubOnlyTakesWhatWasSent(t *testing.T) {
+	sent, later := app.DraftComment{Path: "a.go", Line: 1, Body: "sent"}, app.DraftComment{Path: "a.go", Line: 2, Body: "written meanwhile"}
+	model := func() *Model {
+		return &Model{repo: &repo.Repo{Owner: "o", Name: "r", Dir: t.TempDir()}, pr: github.PR{Number: 2, HeadSHA: "h2"}, screen: reviewScreen,
+			rv: reviewState{key: "o/r#2", edit: 1, acting: "Approving #2", draft: app.Draft{Comments: []app.DraftComment{sent, later}, Summary: "lgtm"}}, armed: "Y", armedNote: "Y again"}
 	}
-	m.reviewUpdate(actedMsg{note: "Approved #2", approved: true})
-	if m.armed != "" || m.armedNote != "" {
-		t.Fatalf("actedMsg left armed=%q armedNote=%q", m.armed, m.armedNote)
+	bodies := func(m *Model) (out []string) {
+		for _, c := range m.rv.draft.Comments {
+			out = append(out, c.Body)
+		}
+		return out
 	}
-	if m.rv.note != "Approved #2" || m.rv.draft.Summary != "" {
-		t.Fatalf("actedMsg state = note:%q summary:%q", m.rv.note, m.rv.draft.Summary)
+	for name, tt := range map[string]struct {
+		msg  actedMsg
+		want string
+		edit int
+	}{
+		"approved":         {actedMsg{key: "o/r#2", note: "Approved #2", sent: &app.Draft{Comments: []app.DraftComment{sent}}}, "written meanwhile", 0},
+		"failed":           {actedMsg{key: "o/r#2", err: errors.New("offline")}, "sent,written meanwhile", 1},
+		"about another PR": {actedMsg{key: "o/r#1", note: "Approved #1", sent: &app.Draft{Comments: []app.DraftComment{sent}}}, "sent,written meanwhile", 1},
+	} {
+		m := model()
+		m.reviewUpdate(tt.msg)
+		if got := strings.Join(bodies(m), ","); got != tt.want || m.rv.edit != tt.edit || m.rv.acting != "" {
+			t.Errorf("%s: draft = %q, edit = %d, acting = %q", name, got, m.rv.edit, m.rv.acting)
+		}
+		if own := tt.msg.key == "o/r#2"; own && m.armed != "" || (m.rv.draft.Summary == "") != (tt.msg.sent != nil && own) {
+			t.Errorf("%s: armed = %q, summary = %q", name, m.armed, m.rv.draft.Summary)
+		}
+	}
+	m := model()
+	m.reviewUpdate(submittedMsg{key: "o/r#1"})
+	if len(m.rv.draft.Comments) != 2 {
+		t.Error("another PR's submit cleared this Draft")
 	}
 }
 

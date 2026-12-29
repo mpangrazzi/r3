@@ -46,10 +46,10 @@ Or install the [latest release](https://github.com/mpangrazzi/r3/releases/latest
 curl -fsSL https://mpangrazzi.github.io/r3/install.sh | bash
 ```
 
-To install a specific release with the script, set `R3_VERSION` to its tag:
+To install a specific release with the script, set `R3_VERSION` to its tag. Versions before v0.15.1 have a known security problem:
 
 ```sh
-curl -fsSL https://mpangrazzi.github.io/r3/install.sh | R3_VERSION=v0.10.0 bash
+curl -fsSL https://mpangrazzi.github.io/r3/install.sh | R3_VERSION=v0.16.0 bash
 ```
 
 For direct downloads, `go install`, and building from source, see [Install r3](docs/install.md).

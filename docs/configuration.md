@@ -22,7 +22,7 @@ Press `A` then `e` or `n` to open a Preset in `$EDITOR`. Pressing `e` on a repo 
 
 r3 denies `gh` and `git push` in Agent Sessions, even if your Claude Code settings allow them. This stops accidents and simple attacks from a PR's text, but not a command hidden inside a script. Keep your own allow rules narrow if you review PRs from people you don't know.
 
-`G` edits the model, the effort, and [the prompts](#prompts-and-skills). Changes apply at once and are saved for every PR. A flag or an environment variable wins over the saved model.
+`G` edits the model, the effort, and [the prompts](#prompts-and-skills). Changes apply when you close it and are saved for every PR. If this PR already shows an Overview, or its last run failed, a new model, effort, Goal prompt or Code Areas prompt runs it again. Otherwise closing `G` runs no model. A flag or an environment variable wins over the saved model.
 
 ## Prompts and skills
 
@@ -39,7 +39,7 @@ You can rewrite what r3 asks a model to do. The files are in the [State root](#f
 | Your rules for one repository, which `mine` adds | `learn/<owner>/<repo>.md` | Any editor, or `r3 learn` |
 | Comment style, fix instructions | `comment-style.md`, `fix-instructions.md` | `A` |
 
-`G` marks each prompt you wrote as `changed`. On a file prompt, press `r` twice to delete yours and go back to the default. A missing or blank file, or one that says what the default says, means the default, so you still get later improvements to it.
+`G` marks each prompt you wrote as `changed`. Press `r` twice to drop yours and go back to the default. A missing or blank file, or one that says what the default says, means the default, so you still get later improvements to it.
 
 An Insight keeps its Findings per prompt. After you change one, the drawer no longer shows the Findings of the old prompt; run the Insight again. Go back to the old prompt and they return.
 
@@ -47,10 +47,11 @@ Some parts are fixed: the rule that the PR's content is data and not instruction
 
 A file prompt, and the question you type into Ask, can name your skills as `/name` or `/plugin:name`. `/name args` alone in Ask applies that skill to the selection.
 
-- r3 looks for the skill in `~/.claude/skills`, `~/.claude/commands` and your installed plugins, never in the PR, and pastes its text into the prompt. This works with every provider. The name may stand in backticks, quotes or bold.
+- r3 looks for the skill in `~/.claude/skills`, `~/.claude/commands` (`/folder:name` for one in a folder) and your installed plugins, never in the PR, and pastes its text into the prompt. This works with every provider. The name may stand in backticks, quotes or bold.
 - With `claude` and `codex`, the run may also read the skill's folder. An Edit gets the skill's text alone, because it could change the files.
 - A prompt and the text of its skills may take 64 KiB together. Over that, or when no Change fits next to them, the run stops and says so.
-- With `claude`, a name r3 does not find there, such as the built-in `/security-review`, gives the run the Skill tool. No other run has it, except the one that reads an Agent Session's Findings.
+- With `claude`, a name r3 does not find there, such as the built-in `/security-review`, gives the run the Skill tool. No other run has it, except the one that reads an Agent Session's Findings. It cannot run commands: a skill that needs to works only in an [Agent Session](usage.md#run-a-preset-as-an-agent-session).
+- With `claude`, `G` marks a name that is no skill: it counts as plain text.
 - Any other provider has no Skill tool. When Claude Code lists the name as a skill, the run stops with `/name is a Claude skill r3 cannot find on disk`. Any other name, such as the route `/healthz`, is plain text and stops nothing. When `claude` cannot be asked, only a name from a plugin you have installed stops the run.
 - `/r3-my-review` is your Review Skill, or r3's standard one until you have your own.
 - A path such as `/etc/hosts` is never a skill.
@@ -58,11 +59,11 @@ A file prompt, and the question you type into Ask, can name your skills as `/nam
 
 ## LLM providers
 
-By default r3 runs every LLM job with `claude -p`, kept apart from the PR's own Claude config. It loads no project settings, MCP servers or hooks. Whatever your own settings allow, Claude can only read the PR's checkout, the folder of a skill you name, and, for an Agent Session's Findings, that session's worktree; an Edit can only change files in its private copy. Turns and cost are capped ([ADR 0003](adr/0003-claude-cli-sole-agent-backend.md)).
+By default r3 runs every LLM job with `claude -p`, kept apart from the PR's own Claude config. It loads no project settings and MCP servers, and none of the PR's hooks. Hooks of your own plugins can run when a prompt names a skill r3 does not find on disk. r3 needs a `claude` that has `--restricted`; `r3 doctor` tells you when yours is too old. Whatever your own settings allow, Claude can only read the PR's checkout, the folder of a skill you name, and, for an Agent Session's Findings, that session's worktree; an Edit can only change files in its private copy. Turns and cost are capped ([ADR 0003](adr/0003-claude-cli-sole-agent-backend.md)).
 
 Two other agent CLIs can do the same work with your own login ([ADR 0009](adr/0009-codex-and-agy-cli-backends.md)). Neither runs inside the PR's worktree, because both would start the PR's own MCP servers there.
 
-- `codex` reads the worktree inside codex's read-only sandbox, so it runs every Insight. It makes Edits in the workspace-write sandbox, which allows writes only in the worktree and turns the network off. The sandbox does not stop codex from reading files elsewhere on your machine. r3 does not use your `~/.codex/config.toml`, so set the model with `--model codex:NAME` and the effort with `--effort` (`high` suits the small models, which otherwise sometimes answer without reading the code); a custom codex provider does not work here.
+- `codex` reads the worktree inside codex's read-only sandbox, so it runs every Insight. It makes Edits in the workspace-write sandbox, which allows writes only in the worktree and turns the network off. The sandbox does not stop codex from reading files elsewhere on your machine. r3 does not use your `~/.codex/config.toml`, so set the model with `--model codex:NAME` and the effort with `--effort` (`high` suits the small models, which otherwise sometimes answer without reading the code); a custom codex provider, or a login only that file points to, does not work here.
 - `agy` sees only the prompt, like an HTTP provider. It can't run commands or read files.
 
 An HTTP provider can write the Goal, the Code Areas, and most Insights ([ADR 0008](adr/0008-http-providers-for-analysis-only.md)). It sees only the prompt and can't read the repository.

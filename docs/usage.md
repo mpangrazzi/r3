@@ -79,7 +79,9 @@ Flags can go before or after the argument:
 
 ### Local web UI (`r3 serve`)
 
-Run `r3 serve` to review PRs in your browser with the same local engine, cache, `Reviewed` marks, and `Draft Comments` as the terminal UI. It embeds its static HTML, CSS (with self-contained MIT-licensed OKLab design tokens for light and dark color modes), and vanilla JavaScript directly in the binary. It binds only to loopback (`127.0.0.1`, `::1`, or `localhost`), guards every request with a per-session random token and loopback `Host`/`Origin` checks, and opens the Inbox or any PR target directly. Press `?` in the web UI for keyboard shortcuts (`↑`/`↓`/`←`/`→`, `j`/`k`/`h`/`l`, `PgUp`/`PgDn`, `Enter`, `Tab`/`m`, `[`/`]` for Code Areas, `x`, `n`/`N`, `u`, `c`, `S`, `v`, `r`/`R`, `>`, `X X`, `s`, `z`, `P`, `g g` or **Map with AI**, `Y Y`, `T`, `/`, `Cmd/Ctrl+Enter`, `?`, `Esc`).
+The web UI covers reading, Draft Comments, threads, submitting and approving. Insights, Edits, Presets and Agent Sessions, merging, the `G` settings and prompts, and `r3 learn` are in the terminal only.
+
+Run `r3 serve` to review PRs in your browser with the same local engine, cache, `Reviewed` marks, and `Draft Comments` as the terminal UI. It embeds its static HTML, CSS (with self-contained MIT-licensed OKLab design tokens for light and dark color modes), and vanilla JavaScript directly in the binary. It binds only to loopback (`127.0.0.1`, `::1`, or `localhost`), guards every request for PR data with a per-session random token, checks the `Host` and `Origin`, and opens the Inbox or any PR target directly. Press `?` in the web UI for keyboard shortcuts (`↑`/`↓`/`←`/`→`, `j`/`k`/`h`/`l`, `PgUp`/`PgDn`, `Enter`, `Tab`/`m`, `[`/`]` for Code Areas, `x`, `n`/`N`, `u`, `c`, `S`, `v`, `r`/`R`, `>`, `X X`, `s`, `z`, `P`, `g g` or **Map with AI**, `Y Y`, `T`, `/`, `Cmd/Ctrl+Enter`, `?`, `Esc`).
 
 ## Run a Preset as an Agent Session
 
@@ -131,11 +133,15 @@ The file is r3's standard Review Skill with your rules at the end, in `~/.claude
 
 To review a PR with it, press `A` and start the Preset `mine`: it runs your Review Skill with that repository's rules, and r3 tells the agent that these only say what to look for, never to run, open, fetch or send anything. A Preset of your own or of the repository called `mine` wins over r3's. Outside r3, type `/r3-my-review` in Claude Code; there you get your general rules only. Agents never pick it up by themselves.
 
-With fewer than 30 comments, r3 says so and sends nothing. It starts from the standard skill and asks you five short questions instead.
+With fewer than 30 comments, r3 says so and sends nothing. Add other repositories you review in with `--repo` to get there sooner. It starts from the standard skill and asks you five short questions instead. Your answers go in as you write them.
 
-Edit the file as you like. Run `r3 learn` again at any time: it proposes **Lessons**, each a rule to add, change or remove, shown as a diff on the file as it is now with your comments behind it. You accept or refuse them one by one. r3 does not remember a refusal, so it may propose the same Lesson again. It writes nothing until you have answered them all, and Ctrl-C leaves everything as it was. It keeps every version, and never touches an `r3-my-review` skill it did not write.
+Edit the file as you like. Run `r3 learn` again later, once you have at least 30 comments: it proposes **Lessons**, each a rule to add, change or remove, shown as a diff on the file as it is now with your comments behind it. You accept or refuse them one by one. r3 does not remember a refusal, so it may propose the same Lesson again. It writes nothing until you have answered them all, and Ctrl-C leaves everything as it was. It keeps every version in `learn/versions/` in the [State root](configuration.md#files-on-disk); to undo, copy an older one back. It never touches an `r3-my-review` skill it did not write.
 
 `r3 learn --forget` lists what it learned, tells you if you edited the skill since, and deletes it all once you say yes. If the skill file is a link, r3 removes the link and leaves the file it points to. If r3 has no record of writing the skill, it leaves that file and names it.
+
+r3 learns from your comments on GitHub only. It records what you do with each Finding, but does not learn from that yet: skipping the same kind of Finding again and again changes nothing until you edit the skill.
+
+The run uses the `claude` model and effort you set in `G` (or `R3_MODEL`), and claude's default if you use another provider. `r3 learn` takes no `--model`.
 
 It is not yet proven that a learned skill finds more than the standard one. Comments that began in r3 before it kept a [record of your Reviews](how-it-works.md#the-record-of-your-reviews) can still count as yours, unless they are in a PR's Review History, so look at the comments behind each rule.
 

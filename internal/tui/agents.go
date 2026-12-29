@@ -565,7 +565,7 @@ func (m *Model) previewLines(w int) []string {
 		lines = append(lines, dim.Render("   The text of "+strings.Join(skills, ", ")+", as the Skill tool cannot run them."))
 	}
 	if slices.Contains(agent.SkillRefs(text), agent.ReviewSkill) && !agent.HasReviewSkill() {
-		lines = append(lines, dim.Render("   /"+agent.ReviewSkill+" is r3's standard Review Skill until you have your own: r3 learn drafts it."))
+		lines = append(lines, dim.Render("   /"+agent.ReviewSkill+" is r3's standard Review Skill for now."), dim.Render("   Run r3 learn in a terminal to draft your own."))
 	}
 	return lines
 }
@@ -645,12 +645,16 @@ func (m *Model) editInEditor(path string, err error) tea.Cmd {
 		m.note = err.Error()
 		return nil
 	}
-	ed := strings.Fields(cmp.Or(os.Getenv("EDITOR"), os.Getenv("VISUAL")))
+	ed := editorCommand()
 	if len(ed) == 0 {
 		m.note = "set $EDITOR to edit " + path
 		return nil
 	}
 	return tea.ExecProcess(exec.Command(ed[0], append(ed[1:], path)...), func(err error) tea.Msg { return editorDoneMsg{err} })
+}
+
+func editorCommand() []string {
+	return strings.Fields(cmp.Or(os.Getenv("EDITOR"), os.Getenv("VISUAL")))
 }
 
 func formatRemovalWarning(s app.AgentSession, lost string, err error) string {
@@ -825,6 +829,12 @@ func (m *Model) rowLabel(r agentRow) (string, string) {
 	case r.preset != "":
 		info, _ := m.presetInfo(r.preset)
 		first, _, _ := strings.Cut(info.Text, "\n")
+		if info.Source == "built-in" && r.preset == "mine" {
+			first = "reviews with your Review Skill"
+			if !agent.HasReviewSkill() {
+				first = "reviews with r3's standard Review Skill · run r3 learn to make it yours"
+			}
+		}
 		name := r.preset
 		if info.Source == "repo" {
 			name += " " + dim.Render("repo")

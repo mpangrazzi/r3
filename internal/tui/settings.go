@@ -45,7 +45,7 @@ func (m *Model) openSettings() tea.Cmd {
 	s.ThemesPrompt = cmp.Or(s.ThemesPrompt, agent.DefaultThemesPrompt)
 	m.set = settingsPanel{s: s, was: s}
 	m.ov, m.ovTop = settingsOverlay, 0
-	return nil
+	return m.checkPromptSkills()
 }
 
 // field is the text the row edits.
@@ -98,7 +98,10 @@ func (m *Model) settingsKey(msg tea.KeyPressMsg) tea.Cmd {
 			p.edit = input{on: true, text: *p.field(p.sel), multi: p.sel != modelRow}
 		}
 	case "r":
-		*p.field(p.sel) = []string{p.was.Model, "", agent.DefaultGoalPrompt, agent.DefaultThemesPrompt}[p.sel]
+		to, f := []string{p.was.Model, "", agent.DefaultGoalPrompt, agent.DefaultThemesPrompt}[p.sel], p.field(p.sel)
+		if p.sel < goalRow || *f != to && m.twice("r", "drops your text and goes back to the default") {
+			*f = to
+		}
 	case "esc", "q", "G":
 		m.ov = noOverlay
 		if err := app.DropDefaultPrompts(); err != nil {
@@ -112,6 +115,8 @@ func (m *Model) settingsKey(msg tea.KeyPressMsg) tea.Cmd {
 // promptKey edits or resets pr, one of app.Prompts.
 func (m *Model) promptKey(k string, pr app.Prompt) tea.Cmd {
 	switch {
+	case k == "enter" && len(editorCommand()) == 0:
+		m.note = "set $EDITOR to edit the " + pr.Name + " prompt" // without making a file nobody can open
 	case k == "enter":
 		return m.editInEditor(pr.File())
 	case pr.Text() == pr.Default:
@@ -119,6 +124,16 @@ func (m *Model) promptKey(k string, pr app.Prompt) tea.Cmd {
 	case m.twice("r", "deletes your "+pr.Name+" prompt and goes back to the default"):
 		if err := pr.Reset(); err != nil {
 			m.note = err.Error()
+		}
+	}
+	return nil
+}
+
+// checkPromptSkills finds out which skills claude has, if a prompt names any.
+func (m *Model) checkPromptSkills() tea.Cmd {
+	for _, pr := range app.Prompts {
+		if text := pr.Text(); text != pr.Default && len(agent.SkillRefs(text)) > 0 && agent.Provider(m.modelSpec()).Name == "claude" {
+			return m.checkSkills()
 		}
 	}
 	return nil
@@ -133,8 +148,8 @@ func cycle(opts []string, cur string, step int) string {
 	return opts[(i+step+len(opts))%len(opts)]
 }
 
-// applySettings saves what changed, switches the session to it and reruns
-// the Goal and Themes with it.
+// applySettings saves what changed and switches the session to it. It reruns
+// the Goal and Themes only where the Reviewer has asked for them already.
 func (m *Model) applySettings() tea.Cmd {
 	p := m.set
 	if p.s == p.was {
@@ -149,14 +164,15 @@ func (m *Model) applySettings() tea.Cmd {
 	saved.GoalPrompt, saved.ThemesPrompt = p.s.GoalPrompt, p.s.ThemesPrompt
 	if err := app.SaveSettings(saved); err != nil {
 		m.note = "settings not saved: " + err.Error()
-		if m.llm.opts.NoLLM {
-			return nil
-		}
-		return m.startOverview(true)
+		return m.startOverview(!m.llm.ask)
 	}
 	if m.llm.opts.NoLLM {
 		m.note = "settings saved; they apply without --no-llm"
 		return nil
+	}
+	if m.llm.ask {
+		m.note = "settings saved"
+		return m.startOverview(false) // these settings may have one cached
 	}
 	m.note = "settings saved; rerunning the Goal and Code Areas with " + agent.ProviderLabel(m.modelSpec())
 	return m.startOverview(true)
@@ -172,8 +188,8 @@ func (m *Model) settingsLines(w int) []string {
 	rows := []struct{ label, value, hint string }{
 		{"Model", p.s.Model, "←/→ claude, codex, agy · enter types any provider:model"},
 		{"Effort", effort, "←/→ low to max"},
-		{"Goal prompt", "", "enter edits · ctrl+j new line · ctrl+u clears · r resets"},
-		{"Code Areas prompt", "", "enter edits · ctrl+j new line · r resets"},
+		{"Goal prompt", "", "enter edits · ctrl+j new line · ctrl+u clears · r r resets"},
+		{"Code Areas prompt", "", "enter edits · ctrl+j new line · r r resets"},
 	}
 	lines := []string{dim.Render(" Applies to the Goal, Code Areas, Insights and Edits. j/k move · esc applies"), ""}
 	focus, last := 0, 0 // the lines to keep in view: the selected row or the cursor, and some of its text
@@ -222,7 +238,7 @@ func (m *Model) settingsLines(w int) []string {
 		}
 		lines = append(lines, "")
 	}
-	lines = append(lines, " "+accent.Render("PROMPTS")+dim.Render("  what each Insight, Edit and commit message is asked to do"))
+	lines = append(lines, " "+accent.Render("PROMPTS")+dim.Render("  for each Insight, Edit and commit message · write /name to use one of your skills"))
 	for i, pr := range app.Prompts {
 		text, state := pr.Text(), dim.Render("default")
 		if text != pr.Default {
@@ -237,6 +253,9 @@ func (m *Model) settingsLines(w int) []string {
 		}
 		focus = len(lines)
 		lines = append(lines, ansi.Truncate(cursor(true, row+"  "+dim.Render("enter edits in $EDITOR · r r resets to the default")), w, "…"))
+		if miss := m.missing(text); text != pr.Default && len(miss) > 0 {
+			lines = append(lines, "    "+warn.Render("✗ no skill called "+strings.Join(miss, ", ")+": it counts as plain text"))
+		}
 		for l := range strings.SplitSeq(ansi.Wrap(cmp.Or(text, "(none) What you write here is added to the instruction of every Edit."), tw, ""), "\n") {
 			lines = append(lines, "    "+dim.Render(l))
 		}

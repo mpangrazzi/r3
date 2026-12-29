@@ -44,7 +44,7 @@ func runCodex(ctx context.Context, model string, j Job, out any) error {
 	}
 	prompt := fmt.Sprintf("Where this prompt says your working directory, it means the PR checkout at %s. %s\n\n%s", j.Dir, note, j.Prompt)
 	args := []string{"exec", "--skip-git-repo-check", "--ephemeral", "-c", "project_doc_max_bytes=0",
-		"--ignore-user-config", "--ignore-rules", "--disable", "apps", "--disable", "plugins", "--disable", "browser_use",
+		"--ignore-user-config", "-c", `cli_auth_credentials_store="auto"`, "--ignore-rules", "--disable", "apps", "--disable", "plugins", "--disable", "browser_use",
 		"--disable", "computer_use", "--disable", "image_generation", "-c", `web_search="disabled"`,
 		"--sandbox", sandbox, "--output-schema", schema, "-o", last}
 	if j.Kind == Edit {

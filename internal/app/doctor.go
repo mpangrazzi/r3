@@ -287,6 +287,10 @@ func checkClaudeLogin(c *DoctorCheck, label, also string) {
 	defer cancel()
 	in, err := agent.LoggedIn(ctx)
 	switch {
+	case agent.ClaudeTooOld(ctx):
+		c.Status = CheckWarn
+		c.Detail = label + " (too old for r3" + also + ")"
+		c.Fix = "claude update (or run with --no-llm)"
 	case err != nil:
 		c.Status = CheckWarn
 		c.Detail = label + " (found; could not check login with claude auth status: " + err.Error() + also + ")"

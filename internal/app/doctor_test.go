@@ -45,7 +45,7 @@ func TestRunDoctorAllPass(t *testing.T) {
 	setupDoctorEnv(t, map[string]string{
 		"git":    "echo 'git version 2.47.1'",
 		"gh":     "exit 0",
-		"claude": `echo '{"loggedIn":true,"authMethod":"claude.ai"}'`,
+		"claude": `case "$*" in --help) echo "--restricted";; *) echo '{"loggedIn":true,"authMethod":"claude.ai"}';; esac`,
 		"ruff":   "exit 0",
 	})
 	checks := RunDoctor(Options{})
@@ -132,6 +132,7 @@ func TestRunDoctorClaudeLogin(t *testing.T) {
 		detail, fix  string
 	}{
 		{"logged in", `[ "$*" = "auth status --json" ] && echo '{"loggedIn":true}'`, CheckOK, "claude/sonnet (logged in)", ""},
+		{"too old", `case "$*" in --help) echo "usage: claude [--print]";; *) echo '{"loggedIn":true}';; esac`, CheckWarn, "claude/sonnet (too old for r3)", "claude update (or run with --no-llm)"},
 		{"logged out", `[ "$*" = "auth status --json" ] && echo '{"loggedIn":false}'; exit 1`, CheckWarn, "claude/sonnet (not logged in)", "claude auth login (or run with --no-llm)"},
 		{"unknown", "exit 3", CheckWarn, "claude/sonnet (found; could not check login", ""},
 	} {

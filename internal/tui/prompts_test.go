@@ -220,3 +220,56 @@ func TestThePromptsFitEveryTerminalSize(t *testing.T) {
 		expect(t, s.Frame(), []string{"▶ Commit message", "Answer with one line"}, nil)
 	}
 }
+
+// Editing prompts in G must not cost a model run the Reviewer did not ask for.
+func TestNewSettingsRerunOnlyAnOverviewTheReviewerAskedFor(t *testing.T) {
+	h := apptest.New(t, sizes)
+	h.Reply("claude", overviewReply("Sizes widgets for the API"))
+	s := h.OpenMap("7", 140, 40)
+	s.Keys("G", "j", "l", "esc")
+	if n := overviewRuns(h); n != 0 {
+		t.Fatalf("closing G ran the model %d times", n)
+	}
+	expect(t, s.Frame(), []string{"settings saved"}, []string{"rerunning"})
+	s.Keys("g", "g", "G", "j", "l", "esc")
+	if n := overviewRuns(h); n != 2 {
+		t.Errorf("the Overview on show ran %d times, want again with the new effort", n)
+	}
+}
+
+func TestResettingTheGoalPromptTakesTwoPresses(t *testing.T) {
+	h := apptest.New(t, sizes)
+	if err := app.SaveSettings(app.Settings{GoalPrompt: "Say it in verse."}); err != nil {
+		t.Fatal(err)
+	}
+	s := h.Open("7", 140, 40)
+	s.Keys("G", "j", "j", "r")
+	expect(t, s.Frame(), []string{"Say it in verse.", "r again drops your text"}, nil)
+	s.Keys("r")
+	expect(t, s.Frame(), nil, []string{"Say it in verse."})
+}
+
+func TestAPromptSaysWhenItsSkillDoesNotExist(t *testing.T) {
+	h := apptest.New(t, sizes)
+	h.Reply("claude", apptest.Reply{Args: []string{"--no-session-persistence"}, Stdout: `{"type":"system","subtype":"init","skills":["bro"]}` + "\n"})
+	s := h.Open("7", 140, 60)
+	promptEditor(t, "Use /nosuch, then /bro.")
+	toPrompt(s, "Risks")
+	s.Keys("enter")
+	expect(t, s.Frame(), []string{"no skill called /nosuch: it counts as plain text", "write /name to use one of your skills"}, []string{"/nosuch, /bro:"})
+}
+
+func TestNoPromptFileIsMadeWithoutAnEditor(t *testing.T) {
+	h := apptest.New(t, sizes)
+	s := h.Open("7", 140, 40)
+	t.Setenv("EDITOR", "")
+	t.Setenv("VISUAL", "")
+	toPrompt(s, "Risks")
+	s.Keys("enter")
+	expect(t, s.Frame(), []string{"set $EDITOR to edit the Risks prompt"}, nil)
+	if p, err := store.State("prompts", "risks.md"); err != nil || fileExists(p) {
+		t.Errorf("r3 made a file it will delete: %v", err)
+	}
+}
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }

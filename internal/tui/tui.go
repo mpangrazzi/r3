@@ -291,6 +291,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.note = "editor: " + msg.err.Error()
 		}
+		if m.ov == settingsOverlay {
+			return m, m.checkPromptSkills()
+		}
 	case tea.KeyPressMsg:
 		if cmd, ok := m.viewKey(msg); ok {
 			return m, cmd

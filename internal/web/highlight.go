@@ -66,13 +66,9 @@ func (h *Highlighter) HighlightLines(file string, lines []analysis.Line) []strin
 	return out
 }
 
-// HighlightLine expands tabs to 4 spaces (shifting intraline word spans to
+// highlightLine expands tabs to 4 spaces (shifting intraline word spans to
 // match), applies Chroma token spans, wraps word-diff ranges in <mark class="wd">,
 // and HTML-escapes every emitted text segment.
-func (h *Highlighter) HighlightLine(file string, line analysis.Line) string {
-	return highlightLine(h.lexerFor(file), line)
-}
-
 func highlightLine(lx chroma.Lexer, line analysis.Line) string {
 	text := strings.TrimRight(line.Text, "\r\n")
 	words := line.Words

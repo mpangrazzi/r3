@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -21,6 +23,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
 
 	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/github"
@@ -81,6 +85,10 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 		printVersion(stdout)
 		return 0
 	}
+	if len(pos) == 1 && pos[0] == "learn" {
+		fmt.Fprintln(stderr, "r3: r3 learn takes no such flags. It uses the claude model and effort saved with G. Run: r3 learn")
+		return 2
+	}
 	o = tui.WithSettings(o)
 	if len(pos) == 1 && pos[0] == "doctor" {
 		checks := app.RunDoctor(o)
@@ -123,6 +131,28 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 }
 
 // runLearn is r3 learn, which writes the Reviewer's Review Skill, or forgets it.
+// wrapWriter breaks lines longer than width between words, and indents what
+// follows like the text of the line it belongs to.
+type wrapWriter struct {
+	w     io.Writer
+	width int
+}
+
+var hang = regexp.MustCompile(`^ *([-+>] |\d+\. )*`)
+
+func (w wrapWriter) Write(p []byte) (int, error) {
+	lines := strings.Split(string(p), "\n")
+	for i, l := range lines {
+		if ansi.StringWidth(l) > w.width {
+			head := hang.FindString(l)
+			body := ansi.Wordwrap(l[len(head):], w.width-len(head), "")
+			lines[i] = head + strings.ReplaceAll(body, "\n", "\n"+strings.Repeat(" ", len(head)))
+		}
+	}
+	_, err := io.WriteString(w.w, strings.Join(lines, "\n"))
+	return len(p), err
+}
+
 func runLearn(args []string, stdin *os.File, outIsTTY bool, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("r3 learn", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -149,6 +179,9 @@ func runLearn(args []string, stdin *os.File, outIsTTY bool, stdout, stderr io.Wr
 	if !isTTY(stdin) || !outIsTTY {
 		fmt.Fprintln(stderr, "r3 learn: it shows and asks before each step, so run it in a terminal")
 		return 1
+	}
+	if w, _, err := term.GetSize(os.Stdout.Fd()); err == nil && w > 20 {
+		stdout = wrapWriter{stdout, min(w, 100)}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -369,7 +402,13 @@ func checkUpdate(p *tea.Program, update chan<- string) {
 		return
 	}
 	note := fmt.Sprintf("r3 %s is out (you have %s)", latest, bi.Main.Version)
-	update <- note + "; to update:\n  curl -fsSL https://mpangrazzi.github.io/r3/install.sh | bash"
+	how := "curl -fsSL https://mpangrazzi.github.io/r3/install.sh | bash"
+	if exe, err := os.Executable(); err == nil {
+		if real, err := filepath.EvalSymlinks(exe); err == nil && strings.Contains(real, "/Cellar/") {
+			how = "brew update && brew upgrade r3"
+		}
+	}
+	update <- note + "; to update:\n  " + how
 	p.Send(tui.UpdateAvailable(latest))
 }
 

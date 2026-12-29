@@ -37,7 +37,7 @@ func TestValidateLoopbackAddr(t *testing.T) {
 
 func TestHighlightLineEscapesAndShiftsTabs(t *testing.T) {
 	hl := newHighlighter()
-	got := hl.HighlightLine("main.go", analysis.Line{
+	got := highlightLine(hl.lexerFor("main.go"), analysis.Line{
 		Kind:  '+',
 		New:   1,
 		Text:  "\tfmt.Println(\"<script>alert(1)</script>\")",
@@ -63,7 +63,7 @@ func TestHighlightLineEscapesAndShiftsTabs(t *testing.T) {
 func TestHighlightLineCRLF(t *testing.T) {
 	hl := newHighlighter()
 	for _, raw := range []string{"fmt.Println(\"hi\")\r", "x := 1\r\n", "\r", "\treturn x\r"} {
-		got := hl.HighlightLine("main.go", analysis.Line{
+		got := highlightLine(hl.lexerFor("main.go"), analysis.Line{
 			Kind:  '+',
 			New:   1,
 			Text:  raw,
@@ -78,13 +78,13 @@ func TestHighlightLineCRLF(t *testing.T) {
 func TestHighlighterExtensionCacheAndHighlightLines(t *testing.T) {
 	hl := newHighlighter()
 	for i := range maxCachedLexers + 100 {
-		_ = hl.HighlightLine("pkg/file"+strconv.Itoa(i)+".go", analysis.Line{Text: "var x = 1"})
+		_ = hl.HighlightLines("pkg/file"+strconv.Itoa(i)+".go", []analysis.Line{{Text: "var x = 1"}})[0]
 	}
-	_ = hl.HighlightLine("pkg/UPPER.GO", analysis.Line{Text: "var y = 2"})
-	_ = hl.HighlightLine("a/Makefile", analysis.Line{Text: "all:"})
-	_ = hl.HighlightLine("b/Makefile", analysis.Line{Text: "test:"})
-	_ = hl.HighlightLine("Dockerfile", analysis.Line{Text: "FROM scratch"})
-	_ = hl.HighlightLine(".gitignore", analysis.Line{Text: "*.log"})
+	_ = hl.HighlightLines("pkg/UPPER.GO", []analysis.Line{{Text: "var y = 2"}})[0]
+	_ = hl.HighlightLines("a/Makefile", []analysis.Line{{Text: "all:"}})[0]
+	_ = hl.HighlightLines("b/Makefile", []analysis.Line{{Text: "test:"}})[0]
+	_ = hl.HighlightLines("Dockerfile", []analysis.Line{{Text: "FROM scratch"}})[0]
+	_ = hl.HighlightLines(".gitignore", []analysis.Line{{Text: "*.log"}})[0]
 
 	hl.mu.Lock()
 	gotKeys := len(hl.lexers)
@@ -106,7 +106,7 @@ func TestHighlighterExtensionCacheAndHighlightLines(t *testing.T) {
 		t.Fatalf("len(HighlightLines) = %d, want %d", len(batch), len(lines))
 	}
 	for i, l := range lines {
-		want := hl.HighlightLine("main.go", l)
+		want := hl.HighlightLines("main.go", []analysis.Line{l})[0]
 		if batch[i] != want {
 			t.Errorf("line %d mismatch:\n got: %q\nwant: %q", i, batch[i], want)
 		}
@@ -679,7 +679,7 @@ func TestApproveRefusesSelfAuthoredPR(t *testing.T) {
 		t.Fatal(err)
 	}
 	baseURL, client := newTestServer(t, srv)
-	req, _ := http.NewRequest("POST", baseURL+"/api/pr/approve", strings.NewReader(`{"head_sha":"`+srv.currentHeadSHA()+`"}`))
+	req, _ := http.NewRequest("POST", baseURL+"/api/pr/approve", strings.NewReader(`{"head_sha":"`+srv.headSHALocked()+`"}`))
 	req.Header.Set("X-R3-Token", srv.Token())
 	resp, err := client.Do(req)
 	if err != nil {
@@ -828,7 +828,7 @@ func TestConcurrentSubmitAndDraftConflict(t *testing.T) {
 	if code := do("POST", "/api/pr/draft/comment", `{"index":-1,"path":"w.go","side":"RIGHT","line":2,"body":"Inline"}`); code != http.StatusOK {
 		t.Fatalf("seed draft = %d", code)
 	}
-	head := srv.currentHeadSHA()
+	head := srv.headSHALocked()
 	var wg sync.WaitGroup
 	var submitCode int
 	wg.Add(1)

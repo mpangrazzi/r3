@@ -110,7 +110,7 @@ var ErrNoClaude = errors.New("claude is not installed")
 var (
 	ErrNotLoggedIn      = errors.New("claude is not logged in. Fix: claude auth login")
 	errOldClaude        = errors.New("this claude is too old for r3. Fix: claude update")
-	errCodexNotLoggedIn = errors.New("codex is not logged in. Fix: codex login")
+	errCodexNotLoggedIn = errors.New("codex is not logged in. Fix: codex login (r3 does not use your ~/.codex/config.toml, so a provider set up only there does not count)")
 	errAgyNotLoggedIn   = errors.New("agy is not logged in. Fix: agy login")
 )
 
@@ -141,6 +141,15 @@ func LoggedIn(ctx context.Context) (bool, error) {
 		return false, cmp.Or(err, errors.New("no loggedIn in its output"))
 	}
 	return *st.LoggedIn, nil
+}
+
+// ClaudeTooOld reports whether claude lacks a flag every run needs. It is
+// false when claude does not say.
+func ClaudeTooOld(ctx context.Context) bool {
+	cmd := exec.CommandContext(ctx, "claude", "--help")
+	setProcessGroup(cmd)
+	out, err := cmd.Output()
+	return err == nil && len(out) > 0 && !bytes.Contains(out, []byte("--restricted"))
 }
 
 // Error is a run that ended without valid structured output.
@@ -276,10 +285,10 @@ func Run(ctx context.Context, j Job, out any) error {
 
 // loginSettings and pluginSettings are the keys of the user's settings.json
 // that a run still needs under --restricted, which ignores the file: how claude
-// logs in and reaches its API, and where its plugins' skills come from (those
+// logs in and reaches its API, the language it answers in, and where its plugins' skills come from (those
 // plugins' hooks come along). Permissions and the file's own hooks stay behind.
 var (
-	loginSettings  = []string{"env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "proxyAuthHelper", "modelOverrides"}
+	loginSettings  = []string{"env", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "proxyAuthHelper", "modelOverrides", "language"}
 	pluginSettings = []string{"enabledPlugins", "extraKnownMarketplaces"}
 )
 

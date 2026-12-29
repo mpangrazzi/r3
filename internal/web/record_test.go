@@ -50,7 +50,7 @@ func TestServeKeepsOriginsAndRecordsReviews(t *testing.T) {
 	}
 	post("/api/pr/draft/comment", `{"index":0,"path":"w.go","side":"RIGHT","line":3,"body":"Name X, please"}`)
 	post("/api/pr/draft/comment", `{"index":-1,"path":"w.go","side":"RIGHT","line":3,"body":"My words"}`)
-	head := srv.currentHeadSHA()
+	head := srv.headSHALocked()
 	if out := post("/api/pr/review/submit", `{"head_sha":"`+head+`","event":"COMMENT","summary":"ok"}`); out.Note != "" {
 		t.Errorf("note = %q", out.Note)
 	}

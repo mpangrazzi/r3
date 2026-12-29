@@ -85,7 +85,7 @@ var keyTable = sync.OnceValue(func() []keyDef {
 		{"M", "approve and merge", "M twice: approve, then merge by your default method, only if the head is still the one you see", (*Model).merge},
 		{"q", "quit", "quit (back to the inbox when opened from it)", nil},
 	}, append(append(insightKeys(), editKeys()...),
-		keyDef{"A", "agent sessions", "Presets and Agent Sessions: start a Preset on the PR as a background claude session, attach to it, draft comments from it", (*Model).openAgents})...)
+		keyDef{"A", "agent sessions", "Presets and Agent Sessions: start a Preset on the PR as a background claude session, attach to it, draft comments from it. The Preset mine reviews the way you do: run r3 learn to teach it", (*Model).openAgents})...)
 })
 
 // twice reports whether k is pressed a second time in a row, for a key that

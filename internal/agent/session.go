@@ -331,6 +331,7 @@ func skillsIn(text string, userOnly bool) []skill {
 				more, _ := filepath.Glob(filepath.Join(dir, "skills", "*", name, "SKILL.md"))
 				paths = append(paths, more...)
 			}
+			paths = append(paths, filepath.Join(claude, "commands", plugin, name+".md")) // or a command in a folder
 		} else {
 			paths = []string{filepath.Join(claude, "skills", ref, "SKILL.md"), filepath.Join(claude, "commands", ref+".md")}
 		}

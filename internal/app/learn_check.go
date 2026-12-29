@@ -27,7 +27,7 @@ var refusals = []struct {
 }{
 	{"it holds a code block", regexp.MustCompile("```|~~~")},
 	{"it holds front matter", regexp.MustCompile(`(^|\s)---(\s|$)|(?i)\b(allowed-tools|disable-model-invocation|permission-?mode)\b`)},
-	{"it names a skill, a path or a link", regexp.MustCompile(`(?i)(^|[^\w])/[a-z]|\bskills?\b|~/|\$HOME\b|\bwww\.|\b[\w-]+\.(com|org|dev)\b`)},
+	{"it names a skill, a path or a link", regexp.MustCompile(`(?i)(^|[^\w])/[a-z][\w-]*|\bskills?\b|~/|\$HOME\b|\bwww\.|\b[\w-]+\.(com|org|dev)\b`)},
 	{"it names a file", regexp.MustCompile(`(?i)\b[\w-]+\.(sh|bash|zsh|ps1|bat|exe|py|rb|pl|go|rs|java|tsx?|jsx|md|txt|rst|ya?ml|toml|ini|cfg|conf|pem|csv)\b|\b[\w-]+\.json($|[^\w(])`)},
 	{"it names a command or a tool", anyOf(
 		`\b(run|execute|invoke|launch)\s+(the\s+|a\s+|an\s+|this\s+)?([\w-]+\s+)?(command|script|shell|tool|`+"`"+`)`,
@@ -56,17 +56,24 @@ func anyOf(patterns ...string) *regexp.Regexp {
 	return regexp.MustCompile(`(?i)` + strings.Join(patterns, "|"))
 }
 
-// refused is why rule may not be written down, or "".
-func refused(rule string) string {
+// refused is why a rule the model wrote may not be written down, or "".
+func refused(rule string) string { return refusedBy(rule, len(refusals)) }
+
+// unwritable is refused for the Reviewer's own words: only what would break
+// the file or hide in it, as they may tell their agent what they like.
+func unwritable(answer string) string { return refusedBy(answer, 2) }
+
+// refusedBy checks rule against the first n of refusals.
+func refusedBy(rule string, n int) string {
 	if len([]rune(rule)) > maxRule {
 		return fmt.Sprintf("it is longer than %d characters", maxRule)
 	}
 	if lookAlike(rule) {
 		return "it has letters that pass for others"
 	}
-	for _, r := range refusals {
-		if r.re.MatchString(rule) {
-			return r.why
+	for _, r := range refusals[:n] {
+		if hit := strings.TrimSpace(r.re.FindString(rule)); hit != "" {
+			return fmt.Sprintf("%s (%s)", r.why, hit)
 		}
 	}
 	return ""

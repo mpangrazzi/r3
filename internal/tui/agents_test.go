@@ -597,8 +597,10 @@ func TestPresetMineSaysWhichReviewSkillItRuns(t *testing.T) {
 	h.Reply("claude", apptest.Reply{Args: []string{"agents"}, Stdout: "[]"})
 	h.Reply("claude", apptest.Reply{Args: []string{"--no-session-persistence"}, Stdout: `{"type":"system","subtype":"init","skills":["bro"]}` + "\n"})
 	s := h.Open("7", 140, 60)
-	s.Keys("A", "j", "enter")
-	expect(t, s.Frame(), []string{"PRESET MINE", "Run /r3-my-review", "✓ /r3-my-review", "The text of /r3-my-review", "standard Review Skill until you have your own"}, []string{"✗", "My rules"})
+	s.Keys("A", "j")
+	expect(t, s.Frame(), []string{"run r3 learn to make it yours"}, nil)
+	s.Keys("enter")
+	expect(t, s.Frame(), []string{"PRESET MINE", "Run /r3-my-review", "✓ /r3-my-review", "The text of /r3-my-review", "standard Review Skill for now", "Run r3 learn in a terminal"}, []string{"✗", "My rules"})
 
 	skill, err := agent.ReviewSkillFile()
 	if err != nil {
@@ -614,7 +616,9 @@ func TestPresetMineSaysWhichReviewSkillItRuns(t *testing.T) {
 		}
 	}
 	s.Keys("esc", "enter")
-	expect(t, s.Frame(), []string{"Ask for the Registry."}, []string{"✗", "until you have your own"})
+	expect(t, s.Frame(), []string{"Ask for the Registry."}, []string{"✗", "for now"})
+	s.Keys("esc")
+	expect(t, s.Frame(), []string{"reviews with your Review Skill"}, []string{"run r3 learn to make it yours"})
 }
 
 func TestAgentSessionsAreNotOfferedWhereTheyCannotRun(t *testing.T) {

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -43,20 +44,24 @@ type reviewState struct {
 	event      string // verdict being submitted
 	err        error
 	note       string
+	acting     string // "Approving" or "Merging" while GitHub answers Y or M, of any PR: nothing else is sent meanwhile
 }
 
-// submittedMsg is the end of a submit; note is app.Submit's.
+// submittedMsg is the end of a submit of the PR named by key; note is
+// app.Submit's.
 type submittedMsg struct {
+	key  string
 	note string
 	err  error
 }
 
-// actedMsg is the end of Y or M: note says what happened on GitHub, and
-// approved that the pending Review went with it.
+// actedMsg is the end of Y or M on the PR named by key: note says what
+// happened on GitHub, and sent is the pending Review that went with it, if any.
 type actedMsg struct {
-	note     string
-	approved bool
-	err      error
+	key  string
+	note string
+	sent *app.Draft
+	err  error
 }
 
 // sync loads the Draft of the PR on screen, resetting state when the PR changes.
@@ -65,7 +70,7 @@ func (m *Model) syncDraft() {
 	if m.rv.key == key {
 		return
 	}
-	m.rv = reviewState{key: key, edit: -1}
+	m.rv = reviewState{key: key, edit: -1, acting: m.rv.acting}
 	p, err := app.DraftPath(m.repo.Owner, m.repo.Name, m.pr.Number)
 	if err == nil {
 		m.rv.path = p
@@ -244,6 +249,9 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	if m.repo == nil {
 		return nil, false
 	}
+	if msg, ok := msg.(actedMsg); ok { // whatever is on screen by now
+		return m.acted(msg), true
+	}
 	if m.IsCommit() {
 		if k, ok := msg.(tea.KeyPressMsg); ok {
 			switch k.String() {
@@ -262,21 +270,10 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			rv.err = msg.err
 		}
 		return nil, true
-	case actedMsg:
-		m.disarm()
-		rv.phase = reading
-		var saveCmd tea.Cmd
-		if msg.approved {
-			rv.draft = app.Draft{}
-			saveCmd = m.saveDraft()
-		}
-		if msg.err != nil {
-			rv.err = msg.err
-			return saveCmd, true
-		}
-		rv.note = msg.note
-		return tea.Batch(saveCmd, m.loadThreads()), true
 	case submittedMsg:
+		if msg.key != rv.key { // app.Submit cleared that PR's Draft already
+			return nil, true
+		}
 		if msg.err != nil {
 			rv.phase, rv.err = reviewing, msg.err
 			return nil, true
@@ -361,9 +358,53 @@ func (m *Model) afterCompose() phase {
 	return reading
 }
 
+// acted ends a Y or M. The PR on screen may be another one by now, or have
+// Draft Comments the Reviewer wrote while GitHub was answering: those stay.
+func (m *Model) acted(msg actedMsg) tea.Cmd {
+	rv := &m.rv
+	rv.acting = ""
+	if msg.key != rv.key {
+		m.note = msg.note
+		if msg.err != nil {
+			m.note = msg.key + ": " + msg.err.Error()
+		}
+		return nil
+	}
+	m.disarm()
+	var save tea.Cmd
+	if msg.sent != nil {
+		left := app.Draft{Comments: slices.DeleteFunc(slices.Clone(rv.draft.Comments), func(c app.DraftComment) bool {
+			return slices.ContainsFunc(msg.sent.Comments, func(s app.DraftComment) bool { return reflect.DeepEqual(s, c) })
+		})}
+		if rv.edit >= 0 && rv.edit < len(rv.draft.Comments) { // -1 if it went: saving makes a new one
+			editing := rv.draft.Comments[rv.edit]
+			rv.edit = slices.IndexFunc(left.Comments, func(c app.DraftComment) bool { return reflect.DeepEqual(editing, c) })
+		}
+		rv.draft, rv.sel = left, clamp(rv.sel, 0, max(0, len(left.Comments)-1))
+		save = m.saveDraft()
+	}
+	if msg.err != nil {
+		rv.err = msg.err
+		return save
+	}
+	rv.note = msg.note
+	return tea.Batch(save, m.loadThreads())
+}
+
+// busyActing notes that GitHub has yet to answer an earlier Y or M.
+func (m *Model) busyActing() bool {
+	if m.rv.acting != "" {
+		m.note = m.rv.acting + ": wait for GitHub's answer first"
+	}
+	return m.rv.acting != ""
+}
+
 // approve approves the PR on GitHub, with the pending Review, on Y twice.
 func (m *Model) approve() tea.Cmd {
+	verb := fmt.Sprintf("Approving #%d", m.pr.Number)
 	switch {
+	case m.busyActing():
+		return nil
 	case m.IsCommit():
 		m.note = "read-only commit view: there is no PR to approve"
 		return nil
@@ -373,11 +414,16 @@ func (m *Model) approve() tea.Cmd {
 	case !m.twice("Y", fmt.Sprintf("approves #%d%s", m.pr.Number, m.withDrafts())):
 		return nil
 	}
-	m.rv.phase = submitting // so a second Y Y or M M cannot send it twice
+	m.rv.acting = verb
+	key := m.rv.key
 	r, pr, d, had := m.repo, m.pr, m.rv.draft, m.outcomes()
 	return func() tea.Msg {
 		note, err := app.Submit(r, pr, "APPROVE", d.Summary, d, had)
-		return actedMsg{fmt.Sprintf("Approved #%d%s", pr.Number, note), err == nil, err}
+		msg := actedMsg{key: key, note: fmt.Sprintf("Approved #%d%s", pr.Number, note), err: err}
+		if err == nil {
+			msg.sent = &d
+		}
+		return msg
 	}
 }
 
@@ -388,6 +434,10 @@ func (m *Model) merge() tea.Cmd {
 		m.note = "read-only commit view: there is no PR to merge"
 		return nil
 	}
+	if m.busyActing() {
+		return nil
+	}
+	verb := fmt.Sprintf("Merging #%d", m.pr.Number)
 	what := fmt.Sprintf("approves and merges #%d%s", m.pr.Number, m.withDrafts())
 	if m.pr.ViewerDidAuthor {
 		// No approval carries the pending Review, so it would stay behind.
@@ -400,14 +450,19 @@ func (m *Model) merge() tea.Cmd {
 	if !m.twice("M", what) {
 		return nil
 	}
-	m.rv.phase = submitting // so a second Y Y or M M cannot send it twice
+	m.rv.acting = verb
+	key := m.rv.key
 	r, pr, d, had := m.repo, m.pr, m.rv.draft, m.outcomes()
 	return func() tea.Msg {
 		approved, note, err := app.Merge(r, pr, d, had)
 		if err != nil {
 			err = fmt.Errorf("%w%s", err, note)
 		}
-		return actedMsg{fmt.Sprintf("Merged #%d%s", pr.Number, note), approved, err}
+		msg := actedMsg{key: key, note: fmt.Sprintf("Merged #%d%s", pr.Number, note), err: err}
+		if approved {
+			msg.sent = &d
+		}
+		return msg
 	}
 }
 
@@ -551,7 +606,9 @@ func (m *Model) reviewingKey(k string) (tea.Cmd, bool) {
 	case "o":
 		return m.openEditor(), true
 	case "s":
-		rv.phase, rv.err = choosing, nil
+		if !m.busyActing() {
+			rv.phase, rv.err = choosing, nil
+		}
 	}
 	return nil, true
 }
@@ -565,10 +622,10 @@ func (m *Model) summaryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		rv.phase, rv.err = submitting, nil
-		r, pr, event, d, had := m.repo, m.pr, rv.event, rv.draft, m.outcomes()
+		key, r, pr, event, d, had := rv.key, m.repo, m.pr, rv.event, rv.draft, m.outcomes()
 		return func() tea.Msg {
 			note, err := app.Submit(r, pr, event, body, d, had)
-			return submittedMsg{note, err}
+			return submittedMsg{key, note, err}
 		}, true
 	}
 	if _, cancel := rv.in.key(msg); cancel {
@@ -595,6 +652,8 @@ func (m *Model) reviewStatus() string {
 			return keycap("enter", "Save suggestion") + keycap("ctrl+j", "Newline") + keycap("esc", "Cancel")
 		}
 		return keycap("enter", "Save comment") + keycap("ctrl+j", "Newline") + keycap("esc", "Cancel")
+	case rv.acting != "":
+		return dim.Render(" " + m.spinFrame() + " " + rv.acting + "…")
 	}
 	return ""
 }

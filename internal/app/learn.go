@@ -427,7 +427,7 @@ func Learn(ctx context.Context, in io.Reader, out io.Writer, dir string, extra [
 		fmt.Fprintf(out, "Wrote %s\n", f.path)
 	}
 	fmt.Fprintln(out, "Edit it as you like.", howToRun(clone))
-	fmt.Fprintln(out, "Run r3 learn again any time for new Lessons.")
+	fmt.Fprintf(out, "Run r3 learn again later for new Lessons, once you have %d comments. Every version is kept in %s\n", minComments, changed[0].versions)
 	return rememberNames(repos)
 }
 
@@ -503,7 +503,7 @@ func propose(con console, skill *ruleFile, repos []learnRepo, o Options) (change
 	}
 
 	if len(past) < minComments {
-		fmt.Fprintf(out, "\nThat is too few to learn from: r3 needs %d. It sent nothing to claude.\n", minComments)
+		fmt.Fprintf(out, "\nThat is too few to learn from: r3 needs %d. It sent nothing to claude.\nIf you review in other repositories too, add them: r3 learn --repo owner/name\n", minComments)
 		if skill.now != "" {
 			fmt.Fprintf(out, "Your Review Skill stays as it is. You can edit it yourself: %s\n", skill.path)
 			return nil, nil
@@ -537,8 +537,7 @@ func propose(con console, skill *ruleFile, repos []learnRepo, o Options) (change
 		what = fmt.Sprintf("The %d oldest do not fit in one run, so r3 leaves them out. The other comments go", left)
 	}
 	fmt.Fprintf(out, `
-%s to claude (%s), under your own login. With them go the
-lines of code they are on, repository names, file paths, PR numbers, and your Review Skill and rules as they are now.
+%s to claude (%s), under your own login. With them go the lines of code they are on, repository names, file paths, PR numbers, and your Review Skill and rules as they are now.
 `, what, agent.ProviderLabel(model))
 	if ok, err := con.yes("Send them?"); err != nil || !ok {
 		if err == nil {
@@ -672,7 +671,7 @@ func diff(a, b string) string {
 	var b2 strings.Builder
 	write := func(mark string, lines []string) {
 		for _, l := range lines {
-			b2.WriteString(mark + l + "\n")
+			b2.WriteString(mark + strings.TrimPrefix(l, "- ") + "\n") // the bullet reads as a removal
 		}
 	}
 	write("  ", x[max(0, pre-2):pre])
@@ -704,7 +703,7 @@ func askInstead(con console, f *ruleFile) ([]*ruleFile, error) {
 				return nil, err
 			}
 			a = cmp.Or(oneLine(a), q.def)
-			if why := refused(a); why != "" {
+			if why := unwritable(a); why != "" {
 				fmt.Fprintf(con.out, "   r3 cannot write that down: %s. Try other words.\n", why)
 				continue
 			}

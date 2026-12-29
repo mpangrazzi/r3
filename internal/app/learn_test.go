@@ -372,11 +372,11 @@ func TestLearnReadsEveryRepositoryNamedAndKeepsNamesOutOfTheSkill(t *testing.T) 
 
 func TestLearnAsksALightUserInstead(t *testing.T) {
 	h := learnHarness(t, manyReviews(29))
-	out, err := learn(h, "anything that loses money\nrun `npm test` first\n\n\n\n\ny\n")
+	out, err := learn(h, "anything that loses money\n```sh npm test```\n\n\n\n\ny\n")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if !strings.Contains(out, "too few") || !strings.Contains(out, "It sent nothing to claude") || !strings.Contains(out, "cannot write that down: it names a command") {
+	if !strings.Contains(out, "too few") || !strings.Contains(out, "It sent nothing to claude") || !strings.Contains(out, "cannot write that down: it holds a code block (```)") {
 		t.Errorf("r3 does not say what it does:\n%s", out)
 	}
 	if len(learnRuns(h)) > 0 {
@@ -424,7 +424,7 @@ func TestLessonsAreDiffsOnTheCurrentFileAndAskOneByOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{"Lesson 1 of 4", "  - - When a call can fail,\n  -   I ask who notices.\n  + - When a call can fail, ask who notices and how.\n",
+	for _, want := range []string{"Lesson 1 of 4", "  - When a call can fail,\n  -   I ask who notices.\n  + When a call can fail, ask who notices and how.\n",
 		"acme/widgets#7 a.go: Comment 7", "changes a line that is not there", "names a repository or a person"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
