@@ -367,3 +367,50 @@ func TestAnApprovalOutlivesATripToTheInbox(t *testing.T) {
 		expect(t, s.Frame(), []string{want, "Requested from you"}, nil)
 	}
 }
+
+// What GitHub took leaves the Draft, on screen and on disk; the rest stays.
+func TestTheDraftAfterYAndM(t *testing.T) {
+	for _, tc := range []struct {
+		name, key                string
+		approveFails, mergeFails bool
+		want                     string
+		kept                     bool
+	}{
+		{"Y fails", "Y", true, false, "502", true},
+		{"M's approval fails", "M", true, false, "502", true},
+		{"M approves, the merge fails", "M", false, true, "502", false},
+		{"Y works", "Y", false, false, "Approved #7", false},
+	} {
+		h := apptest.New(t, widgets)
+		reply := func(fails bool, out string, args ...string) {
+			r := apptest.Reply{Args: args, Stdout: out}
+			if fails {
+				r = apptest.Reply{Args: args, Stderr: "HTTP 502: bad gateway", Code: 1}
+			}
+			h.Reply("gh", r)
+		}
+		reply(tc.approveFails, `{"id":55}`, "api", "repos/acme/widgets/pulls/7/reviews", "-X", "POST")
+		reply(false, "", "api", "repos/acme/widgets/pulls/7/reviews/55/events")
+		reply(tc.mergeFails, "", "pr", "merge")
+		s := inSizeGo(h)
+		twoDrafts(s)
+		s.Keys("esc", tc.key, tc.key)
+		shown := []string{tc.want}
+		if tc.kept {
+			shown = append(shown, "range")
+			expect(t, s.Frame(), shown, nil)
+		} else {
+			expect(t, s.Frame(), shown, []string{"✎ draft"})
+		}
+		if b, err := os.ReadFile(draftFile(h)); (err == nil && strings.Contains(string(b), "range")) != tc.kept {
+			t.Errorf("%s: draft on disk = %s, %v", tc.name, b, err)
+		}
+	}
+}
+
+func TestQAsksBeforeItCutsAnApprovalShort(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := inSizeGo(h)
+	s.Press("Y", "Y", "q")
+	expect(t, s.Frame(), []string{"q again quits before GitHub has answered"}, nil)
+}

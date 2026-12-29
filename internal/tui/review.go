@@ -58,6 +58,7 @@ type submittedMsg struct {
 // happened on GitHub, and sent is the pending Review that went with it, if any.
 type actedMsg struct {
 	key  string
+	path string // of that PR's Draft
 	note string
 	sent *app.Draft
 	err  error
@@ -362,14 +363,21 @@ func (m *Model) afterCompose() phase {
 func (m *Model) acted(msg actedMsg) tea.Cmd {
 	rv := &m.rv
 	delete(m.acting, msg.key)
-	if msg.key != rv.key || m.screen == inboxScreen { // app.Submit took what was sent out of that PR's Draft
+	m.disarm()
+	if msg.key != rv.key || m.screen == inboxScreen {
+		// app.Submit took what was sent out of the file, but a comment written
+		// after that, before the Reviewer left the PR, saved it all again.
+		if d, err := app.LoadDraft(msg.path); err == nil && msg.sent != nil && msg.path != "" {
+			if err := app.SaveDraft(msg.path, d.Without(*msg.sent)); err != nil && msg.err == nil {
+				msg.err = err
+			}
+		}
 		m.note = msg.note
 		if msg.err != nil {
 			m.note = msg.key + ": " + msg.err.Error()
 		}
 		return nil
 	}
-	m.disarm()
 	var save tea.Cmd
 	if msg.sent != nil {
 		left := rv.draft.Without(*msg.sent)
@@ -432,11 +440,11 @@ func (m *Model) approve() tea.Cmd {
 	case !m.twice("Y", fmt.Sprintf("approves #%d%s", m.pr.Number, m.withDrafts())):
 		return nil
 	}
-	key := m.startActing(verb)
+	key, path := m.startActing(verb), m.rv.path
 	r, pr, d, had := m.repo, m.pr, m.rv.draft, m.outcomes()
 	return func() tea.Msg {
 		note, err := app.Submit(r, pr, "APPROVE", d.Summary, d, had)
-		msg := actedMsg{key: key, note: fmt.Sprintf("Approved #%d%s", pr.Number, note), err: err}
+		msg := actedMsg{key: key, path: path, note: fmt.Sprintf("Approved #%d%s", pr.Number, note), err: err}
 		if err == nil {
 			msg.sent = &d
 		}
@@ -467,14 +475,14 @@ func (m *Model) merge() tea.Cmd {
 	if !m.twice("M", what) {
 		return nil
 	}
-	key := m.startActing(verb)
+	key, path := m.startActing(verb), m.rv.path
 	r, pr, d, had := m.repo, m.pr, m.rv.draft, m.outcomes()
 	return func() tea.Msg {
 		approved, note, err := app.Merge(r, pr, d, had)
 		if err != nil {
 			err = fmt.Errorf("%w%s", err, note)
 		}
-		msg := actedMsg{key: key, note: fmt.Sprintf("Merged #%d%s", pr.Number, note), err: err}
+		msg := actedMsg{key: key, path: path, note: fmt.Sprintf("Merged #%d%s", pr.Number, note), err: err}
 		if approved {
 			msg.sent = &d
 		}
@@ -647,6 +655,7 @@ func (m *Model) summaryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if _, cancel := rv.in.key(msg); cancel {
 		rv.draft.Summary = rv.in.text
 		rv.phase, rv.err = choosing, nil
+		return m.saveDraft(), true
 	}
 	return nil, true
 }

@@ -246,3 +246,22 @@ func TestInboxAgentsAfterQuitDoesNotLeakPresetsAndBlocksNew(t *testing.T) {
 		t.Fatal("n opened new-preset prompt in all-sessions mode")
 	}
 }
+
+// The Reviewer left the PR after a comment written late had saved the sent one
+// again: it must not go to GitHub with the next Review.
+func TestAnAnswerForAPRLeftBehindCleansItsDraft(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "1.json")
+	sent, late := app.DraftComment{Path: "a.go", Line: 1, Body: "sent"}, app.DraftComment{Path: "a.go", Line: 2, Body: "late"}
+	if err := app.SaveDraft(path, app.Draft{Comments: []app.DraftComment{sent, late}}); err != nil {
+		t.Fatal(err)
+	}
+	m := &Model{repo: &repo.Repo{Owner: "o", Name: "r", Dir: t.TempDir()}, pr: github.PR{Number: 2}, screen: reviewScreen, rv: reviewState{key: "o/r#2", edit: -1}, armed: "q", armedNote: "q again"}
+	m.reviewUpdate(actedMsg{key: "o/r#1", path: path, sent: &app.Draft{Comments: []app.DraftComment{sent}}, err: errors.New("merge failed")})
+	d, err := app.LoadDraft(path)
+	if err != nil || len(d.Comments) != 1 || d.Comments[0].Body != "late" {
+		t.Errorf("draft = %+v, %v", d, err)
+	}
+	if !strings.Contains(m.note, "merge failed") || m.armedNote != "" {
+		t.Errorf("the failure is hidden: note %q, armed %q", m.note, m.armedNote)
+	}
+}
