@@ -414,3 +414,39 @@ func TestQAsksBeforeItCutsAnApprovalShort(t *testing.T) {
 	s.Press("Y", "Y", "q")
 	expect(t, s.Frame(), []string{"q again quits before GitHub has answered"}, nil)
 }
+
+func TestACommentWrittenDuringYDoesNotBringTheSentOnesBack(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews", "-X", "POST"}, Stdout: `{"id":55}`})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews/55/events"}})
+	s := inSizeGo(h)
+	s.Keys("c")
+	typeText(s, "sent")
+	s.Keys("enter")
+	before, err := os.ReadFile(draftFile(h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Press("Y", "Y")
+	for s.Step() && len(reviewCalls(h)) < 2 {
+	}
+	// A save that began before GitHub answered lands now.
+	if err := os.WriteFile(draftFile(h), before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.Settle()
+	if b, err := os.ReadFile(draftFile(h)); err == nil {
+		t.Errorf("GitHub has the comment, and the Draft still does: %s", b)
+	}
+}
+
+func TestLeavingTheSummarySavesIt(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := inSizeGo(h)
+	s.Keys("P", "s", "c")
+	typeText(s, "Two questions.")
+	s.Keys("esc")
+	if b, err := os.ReadFile(draftFile(h)); err != nil || !strings.Contains(string(b), "Two questions.") {
+		t.Errorf("draft on disk = %s, %v", b, err)
+	}
+}
