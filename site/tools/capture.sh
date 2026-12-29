@@ -11,7 +11,8 @@
 # that cache aside for a moment; the "running" frame puts a sleeping stand-in for claude on
 # PATH, so r3 shows its real spinner without a model call.
 # learn.ansi is not captured here: it is a second r3 learn run, at 120 columns, against stand-ins
-# for gh and claude that print made-up comments and a made-up rule.
+# for gh and claude that print made-up comments and a made-up rule, with the HOME in its path
+# rewritten to /Users/rita.
 set -euo pipefail
 cmd=${1:?capture or fill}; OUT=${2:?output dir}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -28,7 +29,7 @@ if [ "$cmd" = fill ]; then
   done
   # The Goal section shows only the Goal rows of the before and after captures.
   fill ai-0-before goal-before --lines 3:7; fill ai-3-done goal-after --lines 3:7
-  fill codearea codearea; fill diff diff; fill prompts prompts; fill learn learn --lines 11:22
+  fill codearea codearea; fill diff diff; fill prompts prompts; fill learn learn --lines 11:26
   exit
 fi
 

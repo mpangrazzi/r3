@@ -31,7 +31,7 @@
       </ul>
     </nav>
     <div class="nav-end">
-      <a class="ver" href="https://github.com/mpangrazzi/r3/releases/latest">v0.16.0</a>
+      <a class="ver" href="https://github.com/mpangrazzi/r3/releases/latest">v0.16.1</a>
       <a class="btn btn-sm" href="https://github.com/mpangrazzi/r3">GitHub <span aria-hidden="true">↗</span></a>
       <a class="btn btn-sm btn-accent" href="#install">install</a>
     </div>
@@ -843,7 +843,7 @@
 </span><span style="color:#8394ff">╭─</span> <span style="color:#8394ff;font-weight:700">Analysis settings</span> <span style="color:#8394ff">──────────────────────────────────────────────────────────────────────────────────────</span> <span style="color:#909dbb">esc closes</span> <span style="color:#8394ff">╮
 <b class="v">│</b></span><span style="background:#191f2e">    </span><span style="color:#909dbb;background:#191f2e">to its Theme, for at most 30 Changes: those whose symbol and file alone do not say it. Omit the rest.</span><span style="background:#191f2e">            </span><span style="color:#252d44;background:#191f2e"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
 <b class="v">│</b></span><span style="background:#191f2e">                                                                                                                     </span><span style="color:#252d44;background:#191f2e"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
-<b class="v">│</b></span><span style="background:#191f2e"> </span><span style="color:#8394ff;background:#191f2e;font-weight:700">PROMPTS</span><span style="color:#909dbb;background:#191f2e">  what each Insight, Edit and commit message is asked to do</span><span style="background:#191f2e">                                                  </span><span style="color:#252d44;background:#191f2e"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
+<b class="v">│</b></span><span style="background:#191f2e"> </span><span style="color:#8394ff;background:#191f2e;font-weight:700">PROMPTS</span><span style="color:#909dbb;background:#191f2e">  for Insights, Edits and commits <i>·</i> /name uses your skill</span><span style="background:#191f2e">                                                    </span><span style="color:#252d44;background:#191f2e"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
 <b class="v">│</b></span><span style="background:#191f2e">  Explain         </span><span style="color:#909dbb;background:#191f2e">default</span><span style="background:#191f2e">  </span><span style="color:#909dbb;background:#191f2e">Explain what this code does and why it is part of this PR. Each Finding is one thing the <i>…</i></span><span style="color:#252d44;background:#191f2e"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
 <b class="v">│</b></span><span style="background:#191f2e">  Impact          </span><span style="color:#909dbb;background:#191f2e">default</span><span style="background:#191f2e">  </span><span style="color:#909dbb;background:#191f2e">List the callers and usages of the changed symbols (use Grep to find them) and say what c<i>…</i></span><span style="color:#252d44;background:#191f2e"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
 <b class="v">│</b></span><span style="color:#8394ff;background:#191f2e;font-weight:700"><i>▶</i> </span><span style="background:#191f2e;font-weight:700">Risks           </span><span style="color:#fbbf24;background:#191f2e;font-weight:700">changed</span><span style="background:#191f2e">  </span><span style="color:#909dbb;background:#191f2e">enter edits in $EDITOR <i>·</i> r r resets to the default</span><span style="background:#191f2e">                                        </span><span style="color:#252d44;background:#191f2e"><b class="v">│</b></span><span style="color:#8394ff"><b class="v">│</b>
@@ -872,27 +872,31 @@
         <div class="code"><pre><code><span class="pc">$</span> r3 learn</code></pre><button class="copy" type="button" data-copy="r3 learn" aria-label="Copy the r3 learn command">copy</button></div>
       </div>
       <div class="learn-copy">
-        <p><code>r3 learn</code> drafts your own Review Skill from the review comments you wrote on GitHub in the last 12 months. It asks before it sends them to claude, and again before it writes anything. You see your comments behind each rule. Run it again later, and it proposes Lessons: one change at a time, yours to accept or refuse.</p>
+        <p><code>r3 learn</code> drafts your own Review Skill from the review comments you wrote on GitHub in the last 12 months. It asks before it sends them to claude, and again before it writes anything. You see your comments behind each rule. Run it again once you have new comments, and it proposes Lessons: one change at a time, yours to accept or refuse. It learns from your GitHub comments only, not yet from the Findings you skip.</p>
         <p>With fewer than 30 comments, it starts from r3's standard Review Skill and five questions. The Preset <code>mine</code> reviews a PR with your skill.</p>
       </div>
     </div>
     <div class="reveal">
     <figure class="term">
       <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">r3 learn · example data</span><span></span></div>
-      <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:120; --rows:12" role="img" aria-label="r3 learn proposes a Lesson: it shows the rule about timeouts it would add to the Review Skill, the three review comments behind it, and asks whether to accept it."><!-- frame:learn -->Lesson 1 of 1, for .claude/skills/r3-my-review/SKILL.md:
+      <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:100; --rows:16" role="img" aria-label="r3 learn proposes a Lesson: it shows the rule about timeouts it would add to the Review Skill, the three review comments behind it, and asks whether to accept it."><!-- frame:learn -->Lesson 1 of 1, for this file:
+  /Users/rita/.claude/skills/r3-my-review/SKILL.md
 
 
-    - For a bug fix, look for a test that fails without the change, and ask for one if it is missing.
-  + - When code calls another service, look for a timeout, and ask what the user sees when it runs out.
+    For a bug fix, look for a test that fails without the change, and ask for one if it is missing.
+  + When code calls another service, look for a timeout, and ask what the user sees when it runs
+    out.
 
 Your comments behind it:
-    acme/shop#412 orders/refund.py: What happens to the order when this call times out? The user should not pay twice.
+    acme/shop#412 orders/refund.py: What happens to the order when this call times out? The user
+    should not pay twice.
     acme/shop#398 stock/sync.py: No timeout here. If the warehouse API hangs, so does the whole job.
-    acme/shop#377 mail/send.py: And if the mail server is slow? I would give this ten seconds, then retry later.
+    acme/shop#377 mail/send.py: And if the mail server is slow? I would give this ten seconds, then
+    retry later.
 
 Accept this Lesson? [y/N]<!-- /frame:learn --></pre></div>
     </figure>
-    <p class="caption">A Lesson from a later run. The output is r3's own, but the comments and the rule are made-up example data, and no model ran.</p>
+    <p class="caption">A Lesson from a later run. The output is r3's own, but the person, the comments and the rule are made-up example data, and no model ran.</p>
     </div>
     <div class="strip dev reveal">
       <h3>You always press the last key.</h3>
@@ -953,7 +957,7 @@ Accept this Lesson? [y/N]<!-- /frame:learn --></pre></div>
         <p class="eyebrow"><span>06</span> r3 serve</p>
         <h2 id="web-title">The same review, in your browser.</h2>
         <p><code>r3 serve</code> opens a local web UI with the same Goal, Code Areas and Changes. Reviewed marks and Draft Comments are shared with the terminal.</p>
-        <p>It listens only on your machine, and every request needs a random token made for that session.</p>
+        <p>It listens only on your machine, and every request for PR data needs a random token made for that session. Insights, Edits, Agent Sessions, prompts and <code>r3 learn</code> are in the terminal only.</p>
       </div>
       <figure class="browser">
         <div class="browser-bar">
@@ -1053,7 +1057,7 @@ Accept this Lesson? [y/N]<!-- /frame:learn --></pre></div>
     <div class="faq reveal">
       <details>
         <summary>Does opening a PR cost tokens?</summary>
-        <p>No. Opening a PR runs no model. The Overview runs only when you press <kbd>g</kbd> twice (or <strong>Map with AI</strong> in <code>r3 serve</code>), and it's cached, so the next time you open the PR it shows up at once and costs nothing.</p>
+        <p>No. Opening a PR runs no model. The Overview first runs when you press <kbd>g</kbd> twice (or <strong>Map with AI</strong> in <code>r3 serve</code>). It runs again if you then change the model or its prompts in <kbd>G</kbd>. It's cached, so the next time you open the PR it shows up at once and costs nothing.</p>
       </details>
       <details>
         <summary>Can I use r3 without an LLM?</summary>
