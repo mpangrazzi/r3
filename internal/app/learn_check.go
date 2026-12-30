@@ -14,6 +14,8 @@ import (
 const (
 	minEvidence = 3   // comments behind a rule, and PRs they come from
 	maxRule     = 300 // characters; the Reviewer must be able to read what they accept
+	maxGeneral  = 5   // changes to the Review Skill in one run: more make reviews long, not better
+	maxPerRepo  = 3   // and to the rules of each repository
 )
 
 // refusals are the plain ways to make a rule do more than judge code: a rule
@@ -254,9 +256,18 @@ func lessons(proposed []agent.ProposedRule, comments []agent.PastComment, repos 
 			why = append(why, fmt.Sprintf("fewer than %d comments from %d PRs are behind it: %s", minEvidence, minEvidence, short(cmp.Or(l.rule, l.replaces))))
 			continue
 		}
-		if !files[target].has(l.rule) {
-			byFile[target] = append(byFile[target], l)
+		most := maxGeneral
+		if target != "" {
+			most = maxPerRepo
 		}
+		if files[target].has(l.rule) {
+			continue
+		}
+		if len(byFile[target]) == most { // the strongest come first
+			why = append(why, fmt.Sprintf("r3 proposes at most %d at a time here, and this one came later: %s", most, short(cmp.Or(l.rule, l.replaces))))
+			continue
+		}
+		byFile[target] = append(byFile[target], l)
 	}
 	return byFile, why
 }

@@ -147,3 +147,19 @@ func TestTheReviewersOwnWordsAreTheirs(t *testing.T) {
 		t.Errorf("the reason does not name the word: %s", why)
 	}
 }
+
+func TestOneRunProposesFewRules(t *testing.T) {
+	var ps []agent.ProposedRule
+	var cs []agent.PastComment
+	for i := range 3 {
+		cs = append(cs, agent.PastComment{Repo: "o/a", PR: i})
+	}
+	for i := range 10 {
+		ps = append(ps, agent.ProposedRule{Rule: "Ask about limit number " + strings.Repeat("i", i+1) + ".", RepoSpecific: i%2 == 1, Evidence: []string{"c1", "c2", "c3"}})
+	}
+	ps = append(ps, ps[2], ps[4])
+	byFile, why := lessons(ps, cs, known("o/a"), nil, nil)
+	if len(byFile[""]) != maxGeneral || len(byFile["o/a"]) != maxPerRepo || len(why) != 4 || byFile[""][0].rule != ps[0].Rule {
+		t.Errorf("%d general, %d for o/a, left out %q", len(byFile[""]), len(byFile["o/a"]), why)
+	}
+}

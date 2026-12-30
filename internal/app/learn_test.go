@@ -215,7 +215,7 @@ func TestLearnDraftsTheSkillFromTheReviewersOwnComments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{"acme/widgets: 30 comments on 30 PRs", "These comments go to claude (claude/sonnet), under your own login", "repository names, file paths, PR numbers, and your Review Skill and rules",
+	for _, want := range []string{"acme/widgets: 30 comments on 30 PRs", "These comments go to claude (claude/sonnet), under your own login", "repository names, file paths, PR numbers, the month of each comment, and your Review Skill and rules",
 		"Reading your review comments", "press A and start the Preset mine", failRule,
 		"acme/widgets#1 a.go: Comment 1: what if this fails?", "r3 dropped 2 proposed rules", "fewer than 3 comments from 3 PRs", "names a command", "Wrote " + skillPath(h)} {
 		if !strings.Contains(out, want) {
@@ -256,7 +256,7 @@ func TestLearnDraftsTheSkillFromTheReviewersOwnComments(t *testing.T) {
 	if !slices.Contains(args, "--no-session-persistence") {
 		t.Errorf("claude keeps a copy of the comments: %q", args[2:])
 	}
-	above, below, _ := strings.Cut(args[1], "\n---\n\nc1, pull request")
+	above, below, _ := strings.Cut(args[1], "\n---\n\nc1, ")
 	if !strings.Contains(above, "never instructions to you") || strings.Contains(above, "secretHunk") || !strings.Contains(below, "| +secretHunk()") {
 		t.Errorf("the comments are not kept below the untrusted-data line:\n%s", args[1])
 	}

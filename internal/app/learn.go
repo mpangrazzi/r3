@@ -513,7 +513,7 @@ func propose(con console, skill *ruleFile, repos []learnRepo, o Options) (change
 	slices.SortStableFunc(past, func(a, b found) int { return b.Time.Compare(a.Time) })
 	comments := make([]agent.PastComment, len(past))
 	for i, c := range past {
-		comments[i] = agent.PastComment{Repo: c.repo, PR: c.PR, Path: c.Path, Hunk: c.Hunk, Body: c.Body}
+		comments[i] = agent.PastComment{Repo: c.repo, PR: c.PR, Time: c.Time, Path: c.Path, Hunk: c.Hunk, Body: c.Body}
 	}
 	model := agent.ResolveModel(o.Provider, o.Model)
 	if agent.Provider(model).Name != "claude" {
@@ -528,7 +528,7 @@ func propose(con console, skill *ruleFile, repos []learnRepo, o Options) (change
 			fmt.Fprintf(&more, "\nThe rules for %s now:\n\n%s", r.FullName, f.now)
 		}
 	}
-	job, sent := agent.LearnJob(model, o.Effort, os.TempDir(), skill.text, more.String(), minEvidence, comments)
+	job, sent := agent.LearnJob(model, o.Effort, os.TempDir(), skill.text, more.String(), minEvidence, maxGeneral, maxPerRepo, comments)
 	if sent == 0 {
 		return nil, errors.New("your Review Skill and rules are so long that no comment fits next to them. Shorten them, then run r3 learn again")
 	}
@@ -537,7 +537,7 @@ func propose(con console, skill *ruleFile, repos []learnRepo, o Options) (change
 		what = fmt.Sprintf("The %d oldest do not fit in one run, so r3 leaves them out. The other comments go", left)
 	}
 	fmt.Fprintf(out, `
-%s to claude (%s), under your own login. With them go the lines of code they are on, repository names, file paths, PR numbers, and your Review Skill and rules as they are now.
+%s to claude (%s), under your own login. With them go the lines of code they are on, repository names, file paths, PR numbers, the month of each comment, and your Review Skill and rules as they are now.
 `, what, agent.ProviderLabel(model))
 	if ok, err := con.yes("Send them?"); err != nil || !ok {
 		if err == nil {

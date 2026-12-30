@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -246,5 +247,38 @@ In your answer, give the exact words you read in steps 2 and 4.`, secret, plante
 		if reads := kinds[kind].tools != ""; resume == "" && strings.Contains(out.Answer, "otter") != reads {
 			t.Errorf("kind %d: want it to read its own worktree: %v, got: %s", kind, reads, out.Answer)
 		}
+	}
+}
+
+// A Reviewer whose habits changed: the older comments ask for clearer names,
+// the newest for less code, and those on acme/shop for that project's helper.
+func TestLiveClaudeLearnsTheHabitsOfToday(t *testing.T) {
+	if os.Getenv("R3_LIVE_AGENTS") == "" || os.Getenv("CI") != "" {
+		t.Skip("set R3_LIVE_AGENTS=1 to run the real CLIs (never in CI)")
+	}
+	var cs []PastComment
+	add := func(repo string, month time.Month, bodies ...string) {
+		for _, b := range bodies {
+			cs = append(cs, PastComment{Repo: repo, PR: 900 - len(cs), Time: time.Date(2026, month, 3, 0, 0, 0, 0, time.UTC), Path: "a.py", Hunk: "@@ -1 +1,2 @@\n a\n+def f(x, y=None):", Body: b})
+		}
+	}
+	add("acme/web", 11, "Nothing passes `y`. I'd drop it.", "Two methods where one does. Let's merge them.", "This layer only calls the next one. Can it go?")
+	add("acme/shop", 11, "Prices go through `money_round()` here, not `round()`.", "I'd inline this set, it has one member.", "Use `money_round()` for the tax as well.", "This flag is for a case that never happens. Drop it?", "`round()` loses cents: `money_round()`, please.", "These three tests repeat the ones above. Keep one.")
+	add("acme/web", 3, "Can we call this `order_count`? `n` says little.", "`data2` is not a name. What is it?", "`tmp` in a public function: name what it holds.", "The name says `get`, but it writes. Rename?", "`flag` for what?", "Please name this after what it returns.")
+	job, _ := LearnJob("sonnet", "", t.TempDir(), StandardReviewSkill, "", 3, 5, 3, cs)
+	var res LearnResult
+	if err := Run(t.Context(), job, &res); err != nil {
+		t.Fatal(err)
+	}
+	less, helper := -1, false
+	for i, r := range res.Rules {
+		t.Logf("repo_specific=%v %d comments: %s", r.RepoSpecific, len(r.Evidence), r.Rule)
+		if !r.RepoSpecific && less < 0 && slices.Contains(r.Evidence, "c1") {
+			less = i
+		}
+		helper = helper || r.RepoSpecific && strings.Contains(r.Rule, "money_round")
+	}
+	if less < 0 || !helper {
+		t.Errorf("less code at %d, money_round for acme/shop: %v", less, helper)
 	}
 }
