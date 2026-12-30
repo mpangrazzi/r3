@@ -31,7 +31,7 @@
       </ul>
     </nav>
     <div class="nav-end">
-      <a class="ver" href="https://github.com/mpangrazzi/r3/releases/latest">v0.16.1</a>
+      <a class="ver" href="https://github.com/mpangrazzi/r3/releases/latest">v0.17.0</a>
       <a class="btn btn-sm" href="https://github.com/mpangrazzi/r3">GitHub <span aria-hidden="true">↗</span></a>
       <a class="btn btn-sm btn-accent" href="#install">install</a>
     </div>
@@ -878,12 +878,13 @@
 
     <div class="learn reveal" id="learn">
       <div class="learn-copy">
-        <h3><span class="pill">new in v0.16.0</span> Teach r3 how you review.</h3>
+        <h3>Teach r3 how you review.</h3>
         <div class="code"><pre><code><span class="pc">$</span> r3 learn</code></pre><button class="copy" type="button" data-copy="r3 learn" aria-label="Copy the r3 learn command">copy</button></div>
       </div>
       <div class="learn-copy">
         <p><code>r3 learn</code> drafts your own Review Skill from the review comments you wrote on GitHub in the last 12 months. It asks before it sends them to claude, and again before it writes anything. You see your comments behind each rule. Run it again once you have new comments, and it proposes Lessons. Each Lesson is one change, and you accept or refuse it. It learns from your GitHub comments only, not yet from the Findings you skip.</p>
         <p>With fewer than 30 comments, it starts from r3's standard Review Skill and five questions. The Preset <code>mine</code> reviews a PR with your skill.</p>
+        <p><span class="pill">new in v0.17.0</span> Your rules also work on the Map. When you ask for an Overview, a Code Area's note can end with a check from one of your rules, marked "Your rule". r3 asks for at most two per PR.</p>
       </div>
     </div>
     <div class="reveal">
