@@ -35,11 +35,13 @@ You can rewrite what r3 asks a model to do. The files are in the [State root](#f
 | Edit: added to the instruction of every Edit, empty by default | `prompts/edit.md` | `G`, opens `$EDITOR` |
 | Commit message | `prompts/commit-message.md` | `G`, opens `$EDITOR` |
 | Presets | `presets/<name>.md`, or `.r3/presets/` in the repository | `A` |
-| Your Review Skill, which the Preset `mine` runs | `~/.claude/skills/r3-my-review/SKILL.md` | Any editor, or [`r3 learn`](usage.md#teach-r3-how-you-review) |
-| Your rules for one repository, which `mine` adds | `learn/<owner>/<repo>.md` | Any editor, or `r3 learn` |
+| Your Review Skill, which the Preset `mine` runs. The Overview gets the rules under `## My own rules` | `~/.claude/skills/r3-my-review/SKILL.md` | Any editor, or [`r3 learn`](usage.md#teach-r3-how-you-review) |
+| Your rules for one repository, which `mine` and the Overview add | `learn/<owner>/<repo>.md` | Any editor, or `r3 learn` |
 | Comment style, fix instructions | `comment-style.md`, `fix-instructions.md` | `A` |
 
 `G` marks each prompt you wrote as `changed`. Press `r` twice to drop yours and go back to the default. A missing or blank file, or one that says what the default says, means the default, so you still get later improvements to it.
+
+The Overview takes [your rules](usage.md#your-rules-on-the-map) as they are when it runs, and sends them to the provider that writes it. They are not part of its cache: after you change one, the cached Overview still shows until you press `g` twice.
 
 An Insight keeps its Findings per prompt. After you change one, the drawer no longer shows the Findings of the old prompt; run the Insight again. Go back to the old prompt and they return.
 

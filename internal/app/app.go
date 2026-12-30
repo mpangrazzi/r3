@@ -470,20 +470,37 @@ func WithSettings(o Options) Options {
 // ErrNotCached means RunOverview was asked for the cache only and found none.
 var ErrNotCached = errors.New("no cached Overview")
 
+// cachedOverview is an Overview on disk. Rules is a hash of the Reviewer's
+// rules it was written with, "" for none.
+type cachedOverview struct {
+	agent.OverviewResult
+	Rules string `json:"rules,omitempty"`
+}
+
 // RunOverview loads the cached Overview for wt's range, model, effort and the
-// Reviewer's prompts, or, when run is set, runs the model to produce it.
+// Reviewer's prompts, or, when run is set, runs the model to produce it. The
+// Reviewer's rules are not in the cache's key: one written with other rules
+// still shows, and only run replaces it.
 func RunOverview(ctx context.Context, r *analysis.Review, pr github.PR, wt repo.Worktree, owner, name, model, effort string, run bool) (OverviewOutput, error) {
 	s := LoadSettings()
-	job, omitted, total := agent.OverviewJob(r, agent.Context{Title: pr.Title, Body: pr.Body, Dir: wt.Path, Model: model, Effort: effort}, s.GoalPrompt, s.ThemesPrompt)
+	rules := OwnRules(owner, name)
+	job, omitted, total := agent.OverviewJob(r, agent.Context{Title: pr.Title, Body: pr.Body, Dir: wt.Path, Model: model, Effort: effort}, s.GoalPrompt, s.ThemesPrompt, rules)
 	out := OverviewOutput{Omitted: omitted, Total: total}
 	// Everything that shapes the answer except the digest, which wt's range fixes.
 	promptHead, _, _ := strings.Cut(job.Prompt, "\n---\n")
+	block, rulesHash := agent.RulesBlock(rules), ""
+	if block != "" {
+		promptHead = strings.Replace(promptHead, block, "", 1)
+		rulesHash = fmt.Sprintf("%.8x", sha256.Sum256([]byte(block)))
+	}
 	key := fmt.Sprintf("%s-%s-%.8x", wt.Base, wt.Head, sha256.Sum256([]byte(model+"\x00"+effort+"\x00"+promptHead)))
 	path, err := store.Cache("overview", owner, name, key+".json")
 	if err != nil {
 		return out, err
 	}
-	if store.ReadJSON(path, &out.Result) == nil {
+	var cached cachedOverview
+	if store.ReadJSON(path, &cached) == nil && (!run || cached.Rules == rulesHash) {
+		out.Result = cached.OverviewResult
 		return out, nil
 	}
 	if !run {
@@ -497,6 +514,6 @@ func RunOverview(ctx context.Context, r *analysis.Review, pr github.PR, wt repo.
 	if err := agent.Run(ctx, job, &out.Result); err != nil {
 		return out, err
 	}
-	store.WriteJSON(path, out.Result)
+	store.WriteJSON(path, cachedOverview{out.Result, rulesHash})
 	return out, nil
 }

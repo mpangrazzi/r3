@@ -987,9 +987,8 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 
 func (m *Model) themeOverview(t analysis.Theme, w int) []string {
 	p := currentPalette
-	w = max(20, w)
 	rail := cyanBoldSty.Render("┃")
-	textW := max(16, w-4)
+	textW := max(8, w-4) // the pane is 16 wide on a 40-column terminal
 	var out []string
 	out = append(out, fillSurface(rail+" "+cyanBoldSty.Render("CODE AREA")+"  "+bold.Render(t.Title), p.cardBG, w))
 	summary := app.ThemeSummary(m.review, m.nav.theme)
@@ -1025,7 +1024,7 @@ func (m *Model) themeOverview(t analysis.Theme, w int) []string {
 		out = append(out, bold.Render(c.Symbol)+"  "+stat+riskMark(c.Risk != "", "")+overBadge(c, w)+m.reviewedTag(c.ID),
 			"    "+dim.Render(c.File+" · "+c.Kind))
 		if c.Role != "" {
-			for wl := range strings.SplitSeq(lipgloss.Wrap(rich(c.Role, dim), max(16, w-4), ""), "\n") {
+			for wl := range strings.SplitSeq(lipgloss.Wrap(rich(c.Role, dim), textW, ""), "\n") {
 				out = append(out, "    "+wl)
 			}
 		}

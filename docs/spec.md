@@ -133,6 +133,7 @@ The deterministic structure appears at once. The LLM-written Overview (the Goal,
 85. As a Reviewer, I want `r3 learn` to draft my Review Skill from my own past review comments, each rule with at least three of them from three PRs behind it, and to propose later changes as Lessons I accept one by one, so that an agent reviews the way I do and I can read, edit and undo what it learned.
 86. As a Reviewer, I want r3 to say which repositories it reads and who receives my comments before it sends them, to write nothing without my yes, and `r3 learn --forget` to delete all it learned, so that I stay in control of it.
 87. As a Reviewer without enough comments or plugins, I want a standard Review Skill and five short questions, and a Preset `mine` that runs my Review Skill or the standard one, so that r3 is useful from the first PR.
+88. As a Reviewer, I want the Overview to apply my own rules, those of this repository first, and to end a Code Area's ⚑ note with `Your rule:` and the check to make when its diff gives a reason, so that a rule I accepted helps me on the Map without an extra run. A changed rule never hides a cached Overview or starts a run.
 
 ### Highlights
 
@@ -174,7 +175,7 @@ type Theme struct{ Title, Why string; Noise bool; ChangeIDs []string } // a Code
 type Review struct{ Goal string; Themes []Theme; Changes map[string]*Change }
 ```
 
-**Overview job** input is a digest: PR title and body, then per non-Noise Change its ID, symbol signature, file, kind, stats, Signals and first ~20 diff lines. A hard token cap drops the lowest-ranked Changes first and says so in the prompt. Each Change's digest heading is its ID alone. Output schema: `{goal: string, themes: [{title, why, change_ids: [string]}]}`, ordered by attention, with `change_ids` items an `enum` of the IDs the digest lists (the enum counts against the token cap). Post-processing enforces the partition: each entry's first word is its ID, unknown IDs are dropped, duplicates keep their first assignment, an unassigned Change joins the Code Area holding most of its directory siblings, and goes to "Other" only when no sibling was placed. Noise is appended last.
+**Overview job** input is the Reviewer's own rules, if any (at most 20, of up to 300 characters), and a digest: PR title and body, then per non-Noise Change its ID, symbol signature, file, kind, stats, Signals and first ~20 diff lines. A hard token cap drops the lowest-ranked Changes first and says so in the prompt. Each Change's digest heading is its ID alone. Output schema: `{goal: string, themes: [{title, why, change_ids: [string]}]}`, ordered by attention, with `change_ids` items an `enum` of the IDs the digest lists (the enum counts against the token cap). Post-processing enforces the partition: each entry's first word is its ID, unknown IDs are dropped, duplicates keep their first assignment, an unassigned Change joins the Code Area holding most of its directory siblings, and goes to "Other" only when no sibling was placed. Noise is appended last.
 
 **Thresholds** (built in for v1; repo config overrides deferred):
 

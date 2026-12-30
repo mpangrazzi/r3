@@ -16,7 +16,7 @@ Opening a PR runs no model. r3 shows the PR title and description, and groups Ch
 2. The **Code Areas**: Changes grouped by purpose, each with what to check.
 3. The **role** of each Change: one line on what it does for its Code Area.
 
-The first `g` says what the second starts, and any other key cancels it. You can keep reading the diff while the model works. r3 caches the Overview for that commit range, model, effort, and prompt, so the next time you open the PR it shows up at once and costs nothing. With `--no-llm`, or without `claude`, the status line says why there is no Goal, and `g` does nothing.
+The first `g` says what the second starts, and any other key cancels it. You can keep reading the diff while the model works. r3 caches the Overview for that commit range, model, effort, and prompt, so the next time you open the PR it shows up at once and costs nothing. If you have [rules of your own](#your-rules-on-the-map), the Overview applies them too. With `--no-llm`, or without `claude`, the status line says why there is no Goal, and `g` does nothing.
 
 In the Goal, Code Areas, Change roles and Findings, the model highlights a few words: **bold** for the key term, green for what is safe or verified, yellow for what needs a careful look, red for a bug, a breaking change or a security problem. A Finding turned into a Draft Comment or an Edit keeps the bold, which GitHub renders, and loses the colours.
 
@@ -132,6 +132,20 @@ r3 learn --repo acme/api --repo acme/web
 The file is r3's standard Review Skill with your rules at the end, in `~/.claude/skills/r3-my-review/SKILL.md`. Rules about one repository go to a file of their own that r3 keeps, and you approve that one too. r3 keeps a rule out of the skill when it names one of the repositories you learn from, its owner, or the author of a PR you commented on. It does not know other names, and lets common words such as `api` or `mark` pass, so check for names you do not want there.
 
 To review a PR with it, press `A` and start the Preset `mine`: it runs your Review Skill with that repository's rules, and r3 tells the agent that these only say what to look for, never to run, open, fetch or send anything. A Preset of your own or of the repository called `mine` wins over r3's. Outside r3, type `/r3-my-review` in Claude Code; there you get your general rules only. Agents never pick it up by themselves.
+
+### Your rules on the Map
+
+When you ask for an Overview, r3 sends your rules with it: those for this repository first, then the list items under `## My own rules` in your Review Skill, 20 at most. It leaves out a rule over 300 characters. When the diff of a Code Area gives a concrete reason to apply one, its ⚑ note ends with the check to make:
+
+```
+⚑ Check the new default. Your rule: nothing passes retries, can it go?
+```
+
+It shows on the Map, in the Diff and in `r3 serve`, and needs no extra run. The rules go to whichever provider writes the Overview, so with an HTTP provider, `codex` or `agy` they go there and not to `claude`. Rules for another repository are never sent.
+
+A changed rule does not hide an Overview you already have, and starts no run. Press `g` twice to have it written again with your rules as they are now; if they did not change, that costs nothing. `r3 serve` has no button to write an Overview again, so do that in the terminal.
+
+### More about your Review Skill
 
 For an example, see [the Review Skill of r3's author](../examples/review-skill/SKILL.md): the standard skill with twelve rules, eleven of them learned from past review comments. To try it, copy it to `~/.claude/skills/r3-my-review/SKILL.md`. `r3 learn` leaves a skill it did not write alone, so move the copy away before you let r3 learn write yours.
 

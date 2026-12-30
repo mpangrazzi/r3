@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/mpangrazzi/r3/internal/agent"
@@ -203,6 +204,45 @@ func RepoRules(r *repo.Repo, prompt string) string {
 	return "\n\n" + strings.TrimSpace(f.now)
 }
 
+const maxOwnRules = 20 // the Overview's prompt holds no more
+
+// OwnRules are the Reviewer's rules for the repository owner/name, then those
+// under "My own rules" in their Review Skill. A rule too long to show whole is
+// left out.
+func OwnRules(owner, name string) (rules []string) {
+	add := func(text string) {
+		lines := strings.Split(text, "\n")
+		for i := range lines {
+			if item, _ := bulletAt(lines, i); item != "" && utf8.RuneCountInString(item) <= maxRule && len(rules) < maxOwnRules {
+				rules = append(rules, item)
+			}
+		}
+	}
+	if f, err := openRepoRules(owner+"/"+name, 0); err == nil {
+		add(f.now)
+	}
+	if f, err := openSkill(); err == nil {
+		add(ownSection(f.now))
+	}
+	return rules
+}
+
+// ownSection is what skill holds under the heading of ownRules, up to the next
+// heading of its level or above.
+func ownSection(skill string) string {
+	heading, _, _ := strings.Cut(ownRules, "\n")
+	lines := strings.Split(skill, "\n")
+	from := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) == heading })
+	if from < 0 {
+		return ""
+	}
+	lines = lines[from+1:]
+	if to := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "# ") || strings.HasPrefix(l, "## ") }); to >= 0 {
+		lines = lines[:to]
+	}
+	return strings.Join(lines, "\n")
+}
+
 // lastVersion is what r3 last wrote to f, or "" if it never did.
 func (f *ruleFile) lastVersion() (string, error) {
 	es, err := os.ReadDir(f.versions)
@@ -294,20 +334,25 @@ func (l lesson) apply(text, section string) (_ string, ok bool) {
 // Reviewer may have wrapped, or -1.
 func findBullet(lines []string, text string) (from, to int) {
 	want := oneLine(strings.TrimPrefix(strings.TrimSpace(text), "- "))
-	for i, l := range lines {
-		item, ok := strings.CutPrefix(l, "- ")
-		if !ok {
-			continue
-		}
-		end := i + 1
-		for ; end < len(lines) && strings.HasPrefix(lines[end], " "); end++ {
-			item += " " + lines[end]
-		}
-		if oneLine(item) == want {
+	for i := range lines {
+		if item, end := bulletAt(lines, i); end > 0 && item == want {
 			return i, end
 		}
 	}
 	return -1, -1
+}
+
+// bulletAt is the list item that starts at lines[i], on one line, and the
+// line after it, or 0 when none starts there.
+func bulletAt(lines []string, i int) (item string, end int) {
+	item, ok := strings.CutPrefix(lines[i], "- ")
+	if !ok {
+		return "", 0
+	}
+	for end = i + 1; end < len(lines) && strings.HasPrefix(lines[end], " "); end++ {
+		item += " " + lines[end]
+	}
+	return oneLine(item), end
 }
 
 // has reports whether the list item text is in f, which may be nil.

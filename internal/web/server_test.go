@@ -1391,8 +1391,8 @@ func TestRefreshPicksUpOverviewCachedAfterLoad(t *testing.T) {
 
 	fakeBin := t.TempDir()
 	outFile := filepath.Join(fakeBin, "overview.json")
-	runs := filepath.Join(fakeBin, "runs")
-	script := "#!/bin/sh\necho run >> '" + runs + "'\n'" + catBin + "' '" + outFile + "'\n"
+	runs, args := filepath.Join(fakeBin, "runs"), filepath.Join(fakeBin, "args")
+	script := "#!/bin/sh\necho run >> '" + runs + "'\nprintf '%s ' \"$@\" > '" + args + "'\n'" + catBin + "' '" + outFile + "'\n"
 	if err := os.WriteFile(filepath.Join(fakeBin, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1437,11 +1437,20 @@ func TestRefreshPicksUpOverviewCachedAfterLoad(t *testing.T) {
 		changeID = id
 	}
 
+	// serve asks with the Reviewer's rules, and shows the note they led to.
+	rules, err := store.State("learn", apptest.Owner, apptest.Repo+".md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteFile(rules, []byte("- Ask why a limit is that number.\n")); err != nil {
+		t.Fatal(err)
+	}
+	why := "Short tokens now fail. Your rule: why 8 in Check?"
 	raw, _ := json.Marshal(map[string]any{
 		"subtype": "success",
 		"structured_output": map[string]any{
 			"goal":         "Tighten token length validation.",
-			"themes":       []map[string]any{{"title": "Token validation", "summary": "s", "why": "w", "change_ids": []string{changeID}}},
+			"themes":       []map[string]any{{"title": "Token validation", "summary": "s", "why": why, "change_ids": []string{changeID}}},
 			"connections":  []any{},
 			"change_roles": []map[string]any{{"id": changeID, "role": "Raises the minimum token length."}},
 		},
@@ -1459,6 +1468,12 @@ func TestRefreshPicksUpOverviewCachedAfterLoad(t *testing.T) {
 	st = waitFor(web, func(st stateDTO) bool { return st.OverviewReady }, "Refresh to pick up the cached Overview")
 	if len(st.Areas) != 1 || st.Areas[0].Title != "Token validation" {
 		t.Fatalf("expected cached Code Area after Refresh, got %#v", st.Areas)
+	}
+	if st.Areas[0].Why != why {
+		t.Errorf("why = %q, want %q", st.Areas[0].Why, why)
+	}
+	if b, _ := os.ReadFile(args); !strings.Contains(string(b), "\n- Ask why a limit is that number.\n") {
+		t.Errorf("serve's Overview was not told the rule: %s", b)
 	}
 	if b, _ := os.ReadFile(runs); strings.Count(string(b), "run") != 1 {
 		t.Fatalf("Refresh ran a model: claude ran %d times, want 1", strings.Count(string(b), "run"))

@@ -33,7 +33,7 @@ func TestDigestOfAThousandChangesStaysUnderTheCapAndSaysItIsTruncated(t *testing
 	r.Changes["id009-99"].Public = true           // ranked first though listed last
 	r.Changes["id000-01"].File = "pkg0/f_test.go" // ranked below every logic Change
 
-	j, _, _ := agent.OverviewJob(r, agent.Context{Title: "Big refactor", Body: strings.Repeat("why ", 50000), Dir: "/wt", Model: "sonnet"}, "", "")
+	j, _, _ := agent.OverviewJob(r, agent.Context{Title: "Big refactor", Body: strings.Repeat("why ", 50000), Dir: "/wt", Model: "sonnet"}, "", "", nil)
 	p := j.Prompt
 
 	if tokens := (len(p) + len(j.Schema)) / 4; tokens > agent.MaxDigestTokens {
@@ -90,11 +90,11 @@ func TestDigestJobReportsHowManyChangesDidNotFit(t *testing.T) {
 		th.ChangeIDs = append(th.ChangeIDs, c.ID)
 	}
 	r.Themes = []analysis.Theme{th}
-	_, omitted, total := agent.OverviewJob(r, agent.Context{Title: "t", Dir: "/wt", Model: "sonnet"}, "", "")
+	_, omitted, total := agent.OverviewJob(r, agent.Context{Title: "t", Dir: "/wt", Model: "sonnet"}, "", "", nil)
 	if total != 500 || omitted == 0 || omitted >= 500 {
 		t.Errorf("total, omitted = %d, %d", total, omitted)
 	}
-	if _, omitted, _ := agent.OverviewJob(&analysis.Review{Changes: map[string]*analysis.Change{}}, agent.Context{Title: "t", Dir: "/wt", Model: "sonnet"}, "", ""); omitted != 0 {
+	if _, omitted, _ := agent.OverviewJob(&analysis.Review{Changes: map[string]*analysis.Change{}}, agent.Context{Title: "t", Dir: "/wt", Model: "sonnet"}, "", "", nil); omitted != 0 {
 		t.Errorf("empty digest omits %d", omitted)
 	}
 }

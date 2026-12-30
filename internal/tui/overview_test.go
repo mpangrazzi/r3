@@ -10,8 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mpangrazzi/r3/internal/agent"
 	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/apptest"
+	"github.com/mpangrazzi/r3/internal/store"
 )
 
 // sizes has three non-Noise Changes in two directories, plus a lockfile.
@@ -384,4 +386,159 @@ func TestTheModelWritesTheGoalOnlyOnGTwice(t *testing.T) {
 	if n := overviewRuns(h); n != 1 {
 		t.Errorf("reopening ran the model again")
 	}
+}
+
+// writeSkill makes text the Reviewer's Review Skill.
+func writeSkill(t *testing.T, text string) {
+	t.Helper()
+	path, err := agent.ReviewSkillFile()
+	if err == nil {
+		err = store.WriteFile(path, []byte(text))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeRepoRules makes text the Reviewer's rules for the repository full.
+func writeRepoRules(t *testing.T, full, text string) {
+	t.Helper()
+	path, err := store.State("learn", full+".md")
+	if err == nil {
+		err = store.WriteFile(path, []byte(text))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func lastPrompt(h *apptest.Harness) string {
+	calls := h.Calls("claude")
+	return prompt(calls[len(calls)-1])
+}
+
+func TestTheOverviewIsToldTheReviewersRules(t *testing.T) {
+	h := apptest.New(t, sizes)
+	writeSkill(t, agent.StandardReviewSkill+"\n## My own rules\n\n- Ask who passes a new option.\n")
+	writeRepoRules(t, "acme/widgets", "# My rules for acme/widgets\n\n- Ask for a unit on every size.\n")
+	writeRepoRules(t, "acme/secret", "# My rules for acme/secret\n\n- Ask about the vault.\n")
+	h.Open("7", 120, 30).Keys("g", "g")
+
+	head, digest, _ := strings.Cut(lastPrompt(h), "\n---\n")
+	expect(t, head, []string{"- Ask for a unit on every size.\n- Ask who passes a new option.\n", "'Your rule: '"}, []string{"vault", "trace a real input"})
+	expect(t, digest, nil, []string{"unit on every size"})
+}
+
+func TestARuleChangeKeepsTheCachedOverviewUntilGTwice(t *testing.T) {
+	h := apptest.New(t, sizes)
+	open := func(goal string, runs int) *apptest.Screen {
+		t.Helper()
+		s := h.Open("7", 120, 30)
+		expect(t, s.Frame(), []string{"GOAL  " + goal}, nil)
+		if n := overviewRuns(h); n != runs {
+			t.Fatalf("opening the PR made it %d runs, want %d", n, runs)
+		}
+		return s
+	}
+	gg := func(s *apptest.Screen, goal string, runs int) {
+		t.Helper()
+		s.Keys("g", "g")
+		expect(t, s.Frame(), []string{"GOAL  " + goal}, nil)
+		if n := overviewRuns(h); n != runs {
+			t.Fatalf("g twice made it %d runs, want %d", n, runs)
+		}
+	}
+	h.Reply("claude", overviewReply("Without rules"))
+	gg(open("Add widget sizes", 0), "Without rules", 1)
+
+	writeRepoRules(t, "acme/widgets", "- Ask for a unit on every size.\n")
+	h.Reply("claude", overviewReply("With one rule"))
+	s := open("Without rules", 1)
+	gg(s, "With one rule", 2)
+	gg(s, "With one rule", 2) // the same rules: nothing new to ask
+
+	writeRepoRules(t, "acme/widgets", "")
+	h.Reply("claude", overviewReply("Without rules again"))
+	gg(open("With one rule", 2), "Without rules again", 3)
+}
+
+func TestWithoutRulesTheOverviewPromptAndCacheAreAsBefore(t *testing.T) {
+	h := apptest.New(t, sizes)
+	writeSkill(t, agent.StandardReviewSkill) // no section of the Reviewer's own
+	h.Reply("claude", overviewReply("Sizes widgets"))
+	h.Open("7", 120, 30).Keys("g", "g")
+	plain := lastPrompt(h)
+	expect(t, plain, []string{agent.HighlightRules + "Put every Change ID listed below"}, []string{"Your rule"})
+
+	cache, _ := os.UserCacheDir()
+	dir := filepath.Join(cache, "r3", "overview", "acme", "widgets")
+	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	if len(files) != 1 {
+		t.Fatalf("cached Overviews: %v", files)
+	}
+	if b, _ := os.ReadFile(files[0]); strings.Contains(string(b), "rules") {
+		t.Errorf("the cache names rules without any: %s", b)
+	}
+
+	writeRepoRules(t, "acme/widgets", "- Ask for a unit on every size.\n")
+	h.Open("7", 120, 30).Keys("g", "g")
+	if got := strings.Replace(lastPrompt(h), agent.RulesBlock([]string{"Ask for a unit on every size."}), "", 1); got != plain {
+		t.Errorf("the prompt differs in more than the rules:\n%s", got)
+	}
+	if again, _ := filepath.Glob(filepath.Join(dir, "*.json")); !slices.Equal(again, files) {
+		t.Errorf("rules changed the cache key: %v, was %v", again, files)
+	}
+}
+
+// flat is frame, or its right pane, without borders and line breaks, to find
+// text that wraps.
+func flat(frame string) string {
+	lines := strings.Split(frame, "\n")
+	for i, l := range lines {
+		if _, right, ok := strings.Cut(l, "││"); ok {
+			lines[i] = right
+		}
+	}
+	frame = strings.Join(lines, "\n")
+	return strings.Join(strings.FieldsFunc(frame, func(r rune) bool { return strings.ContainsRune(" \n│┃", r) }), " ")
+}
+
+func TestARuleNoteShowsOnTheMapAndInTheDiff(t *testing.T) {
+	h := apptest.New(t, sizes)
+	ids := changeIDs(t, h)
+	writeRepoRules(t, "acme/widgets", "- When nothing passes an option, ask if it can go.\n")
+	why := "Check the new default. Your rule: nothing passes retries, can it go?"
+	h.Reply("claude", overviewReply("Sizes", theme("Size API", why, ids["Small"], ids["Large"]), theme("Serving", "Exposes sizes", ids["Serve"])))
+	for _, w := range []int{40, 80} {
+		s := h.OpenMap("7", w, 40)
+		s.Keys("g", "g")
+		expect(t, lastPrompt(h), []string{"- When nothing passes an option, ask if it can go.\n"}, nil)
+		checkSize(t, "map", s.Frame(), w, 40)
+		expect(t, flat(s.Frame()), []string{"PR Map", "⚑ " + why}, nil)
+		s.Keys("enter")
+		checkSize(t, "diff", s.Frame(), w, 40)
+		expect(t, flat(s.Frame()), []string{"⚑ " + why}, nil)
+	}
+}
+
+func TestRuleNotesOfJoinedTestAreasBothShow(t *testing.T) {
+	h := apptest.New(t, apptest.PR{
+		Number: 7,
+		Base:   map[string]string{"a/a.go": "package a\n", "b/b.go": "package b\n"},
+		Head: map[string]string{
+			"a/a_test.go": "package a\n\nfunc TestA() {}\n",
+			"b/b_test.go": "package b\n\nfunc TestB() {}\n",
+		},
+	})
+	ids := changeIDs(t, h)
+	writeRepoRules(t, "acme/widgets", "- Ask what a test would catch.\n")
+	h.Reply("claude", overviewReply("Tests",
+		theme("Tests of a", "Covers a. Your rule: what would TestA catch?", ids["TestA"]),
+		theme("Tests of b", "Covers b. Your rule: what would TestB catch?", ids["TestB"])))
+	note := "⚑ Covers a. Your rule: what would TestA catch?; Covers b. Your rule: what would TestB catch?"
+	s := h.OpenMap("7", 40, 40)
+	s.Keys("g", "g")
+	expect(t, flat(s.Frame()), []string{"1 Code Area", note}, nil)
+	s.Keys("enter")
+	expect(t, flat(s.Frame()), []string{note}, nil)
 }

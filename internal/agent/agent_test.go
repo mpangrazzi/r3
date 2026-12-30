@@ -334,7 +334,7 @@ func TestAPromptThatLeavesNoRoomForTheChangesDoesNotRun(t *testing.T) {
 	c := Context{Repo: "acme/widgets", Model: "sonnet", Dir: home}
 	s := Scope{Changes: []*analysis.Change{{Symbol: "F", File: "a.go"}}}
 	long := strings.Repeat("y", 70<<10)
-	overview, _, _ := OverviewJob(&analysis.Review{}, c, long, "")
+	overview, _, _ := OverviewJob(&analysis.Review{}, c, long, "", nil)
 	for want, j := range map[string]Job{
 		"the Risks prompt is too long: 81 KiB with its skills, 64 KiB at most":          InsightJob(InsightDef{Name: "Risks", Task: "Run /one and /two."}, s, c, ""),
 		"the Edit prompt is too long: 70 KiB with its skills, 64 KiB at most":           EditJob(long, "x", s, c),

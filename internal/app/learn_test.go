@@ -777,3 +777,48 @@ func TestLearnRunsOnClaudeWhateverTheProvider(t *testing.T) {
 		t.Errorf("only claude runs without tools:\n%s", r.String())
 	}
 }
+
+func TestOwnRulesAreTheRepositorysThenTheSkillsOwnSection(t *testing.T) {
+	learnHarness(t, nil) // a HOME of its own
+	if got := app.OwnRules("acme", "widgets"); len(got) != 0 {
+		t.Errorf("rules without a file: %q", got)
+	}
+	skill, err := agent.ReviewSkillFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := store.State("learn", "acme/widgets.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := store.WriteFile(path, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(skill, "# Mine\n\n- Not under the heading.\n")
+	if got := app.OwnRules("acme", "widgets"); len(got) != 0 {
+		t.Errorf("rules from a skill without the section: %q", got)
+	}
+
+	exact, long := strings.Repeat("é", 300), strings.Repeat("é", 301)
+	write(skill, "# Mine\n\n- Not mine.\n\n## My own rules\n\nThey win.\n\n- Wrapped over\n  two lines.\n- "+long+"\n- "+exact+"\n\n### Tests\n\n- Under a smaller heading.\n\n## After\n\n- Not mine either.\n")
+	write(rules, "# My rules for acme/widgets\n\n- Only here.\n")
+	want := []string{"Only here.", "Wrapped over two lines.", exact, "Under a smaller heading."}
+	if got := app.OwnRules("acme", "widgets"); !slices.Equal(got, want) {
+		t.Errorf("rules = %q, want %q", got, want)
+	}
+	if got := app.OwnRules("acme", "other"); !slices.Equal(got, want[1:]) {
+		t.Errorf("another repository's rules = %q", got)
+	}
+
+	var many strings.Builder
+	for i := range 19 {
+		fmt.Fprintf(&many, "- Repository rule %d.\n", i)
+	}
+	write(rules, many.String())
+	if got := app.OwnRules("acme", "widgets"); len(got) != 20 || got[0] != "Repository rule 0." || got[19] != "Wrapped over two lines." {
+		t.Errorf("%d rules: %q", len(got), got)
+	}
+}
