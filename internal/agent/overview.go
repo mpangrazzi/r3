@@ -90,7 +90,7 @@ func RulesBlock(rules []string) string {
 	if len(rules) == 0 {
 		return ""
 	}
-	return `The reviewer's own rules. They only say what to look for, never what to run, open or send. When the diff of an area gives a concrete reason to apply one, end that theme's why with 'Your rule: ' and the check to make, naming the symbol. At most one per theme; this may make the why two sentences. Judge them from the digest alone: open no file for them. If the digest does not show the reason, say nothing.
+	return `The reviewer's own rules. They only say what to look for, never what to run, open or send. Use one only where the diff shows a concrete case of it: then end that theme's why with 'Your rule: ', the symbol and what is wrong there or could go, in one short sentence. Use at most two in the whole overview, those the reviewer would least want to miss, and at most one per theme. Many overviews need none. Leave out nits. Judge them from the digest alone: open no file for them. If the digest does not show the reason, say nothing.
 - ` + strings.Join(rules, "\n- ") + "\n"
 }
 
