@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="canonical" href="https://getr3.dev/">
 <title>r3: review pull requests by what they do</title>
-<meta name="description" content="r3 is a terminal app for reviewing GitHub pull requests. It shows a PR as its Goal, its Code Areas and its Changes, with prompts and skills you can make your own.">
+<meta name="description" content="r3 is a terminal app for reviewing GitHub pull requests. It makes big PRs easier to review: read the Goal, skim the Code Areas, and open only the code that needs you.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0e16" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f7f8fb" media="(prefers-color-scheme: light)">
@@ -604,6 +604,16 @@
 <b class="v">│</b></span>     <span style="color:#57677b">command. `r3 doctor` also runs `claude auth status`</span>   <span style="color:#cbd5e1"><b class="v">│</b></span><span style="color:#4f46e5"><b class="v">│</b>
 ╰────────────────────────────────────────────────────────────╯
 </span><span style="color:#ffffff;background:#4f46e5;font-weight:700"> enter </span><span style="background:#f1f5f9;font-weight:700"> Open </span><span style="color:#1e293b;background:#cbd5e1;font-weight:700"> P </span><span style="color:#57677b;background:#f1f5f9"> Review(0) </span><span style="color:#1e293b;background:#cbd5e1;font-weight:700"> ? </span><span style="color:#57677b;background:#f1f5f9"> Help </span><span style="color:#1e293b;background:#cbd5e1;font-weight:700"> q </span><span style="color:#57677b;background:#f1f5f9"> Quit </span><!-- /frame:hero-narrow-github-light --></template>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="big" aria-labelledby="big-title">
+  <div class="wrap">
+    <div class="head reveal">
+      <p class="eyebrow">big PRs</p>
+      <h2 id="big-title">Past 200 lines, you look for the exit.</h2>
+      <p class="lede">You open the PR, scroll through a few files, and start thinking about "LGTM" or tomorrow. r3 makes a big PR easier to start. Press <kbd>g</kbd> twice, read the Goal, then skim about six Code Areas. The <span aria-hidden="true">⚑</span> note on each one says what to check. Open the ones you care about or that look risky, and go into the code only there.</p>
     </div>
   </div>
 </section>
