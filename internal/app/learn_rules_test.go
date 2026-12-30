@@ -163,3 +163,16 @@ func TestOneRunProposesFewRules(t *testing.T) {
 		t.Errorf("%d general, %d for o/a, left out %q", len(byFile[""]), len(byFile["o/a"]), why)
 	}
 }
+
+func TestReplacingARuleLeavesNoneOfItBehind(t *testing.T) {
+	for _, rest := range []string{"unless it is docs.", "\tunless it is docs."} {
+		text := "- Ask for a test\n" + rest + "\n- Next.\n"
+		got, ok := lesson{rule: failing, replaces: "- Ask for a test unless it is docs."}.apply(text, "")
+		if !ok || got != "- "+failing+"\n- Next.\n" {
+			t.Errorf("%v %q", ok, got)
+		}
+		if got, ok := (lesson{replaces: "- Ask for a test"}).apply(text, ""); ok {
+			t.Errorf("half a rule was removed: %q", got)
+		}
+	}
+}

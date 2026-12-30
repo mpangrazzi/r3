@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -206,6 +207,9 @@ func RepoRules(r *repo.Repo, prompt string) string {
 
 const maxOwnRules = 20 // the Overview's prompt holds no more
 
+// htmlComment is one, or all that follows one that starts a line and never ends.
+var htmlComment = regexp.MustCompile(`(?sm)<!--.*?-->|^[ \t]*<!--.*`)
+
 // OwnRules are the Reviewer's rules for the repository owner/name, then those
 // under "My own rules" in their Review Skill. A rule too long to show whole is
 // left out.
@@ -219,10 +223,10 @@ func OwnRules(owner, name string) (rules []string) {
 		}
 	}
 	if f, err := openRepoRules(owner+"/"+name, 0); err == nil {
-		add(f.now)
+		add(htmlComment.ReplaceAllString(f.now, ""))
 	}
 	if f, err := openSkill(); err == nil {
-		add(ownSection(f.now))
+		add(ownSection(htmlComment.ReplaceAllString(f.now, "")))
 	}
 	return rules
 }
@@ -335,22 +339,36 @@ func (l lesson) apply(text, section string) (_ string, ok bool) {
 func findBullet(lines []string, text string) (from, to int) {
 	want := oneLine(strings.TrimPrefix(strings.TrimSpace(text), "- "))
 	for i := range lines {
-		if item, end := bulletAt(lines, i); end > 0 && item == want {
+		if item, end := bulletAt(lines, i); strings.HasPrefix(lines[i], "- ") && item == want {
 			return i, end
 		}
 	}
 	return -1, -1
 }
 
+// newBlock starts a line that Markdown never reads as more of the item above.
+var newBlock = regexp.MustCompile("^(#{1,6}(\\s|$)|[-*+]\\s|1[.)]\\s|>|<!--|```|~~~|(-{3,}|\\*{3,}|_{3,})\\s*$)")
+
 // bulletAt is the list item that starts at lines[i], on one line, and the
-// line after it, or 0 when none starts there.
+// line after it, or 0 when none starts there. As in Markdown, the item goes on
+// over indented lines, also after a blank one, and over plain text right below.
 func bulletAt(lines []string, i int) (item string, end int) {
-	item, ok := strings.CutPrefix(lines[i], "- ")
-	if !ok {
+	l := lines[i]
+	if !strings.HasPrefix(l, "- ") && !strings.HasPrefix(l, "* ") {
 		return "", 0
 	}
-	for end = i + 1; end < len(lines) && strings.HasPrefix(lines[end], " "); end++ {
-		item += " " + lines[end]
+	item, end = l[2:], i+1
+	for j := end; j < len(lines); j++ {
+		l := lines[j]
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		indented := l[0] == ' ' || l[0] == '\t'
+		if !indented && (j > end || newBlock.MatchString(l)) {
+			break
+		}
+		item += " " + l
+		end = j + 1
 	}
 	return oneLine(item), end
 }

@@ -41,8 +41,9 @@ type overviewMsg struct {
 
 // startOverview overlays the Goal and Themes on the symbol-level Review,
 // from the cache when this head was seen before, else, when run is set,
-// from the model. Opening a PR does not run it: g twice does.
-func (m *Model) startOverview(run bool) tea.Cmd {
+// from the model. Opening a PR does not run it: g twice does. A cached one
+// written with other rules counts, unless sameRules is set.
+func (m *Model) startOverview(run, sameRules bool) tea.Cmd {
 	m.stopOverview()
 	m.llm.off, m.llm.ask = false, false
 	if m.llm.opts.NoLLM {
@@ -60,6 +61,11 @@ func (m *Model) startOverview(run bool) tea.Cmd {
 	}
 	r, pr, wt, owner, name, model, effort := m.review, m.pr, m.wt, m.repo.Owner, m.repo.Name, m.modelSpec(), m.llm.opts.Effort
 	return func() tea.Msg {
+		if run && !sameRules {
+			if out, err := app.RunOverview(ctx, r, pr, wt, owner, name, model, effort, false); err == nil {
+				return overviewMsg{review: r, out: out}
+			}
+		}
 		out, err := app.RunOverview(ctx, r, pr, wt, owner, name, model, effort, run)
 		return overviewMsg{review: r, out: out, err: err}
 	}
@@ -73,7 +79,7 @@ func (m *Model) writeOverview() tea.Cmd {
 	if !m.twice("g", "has "+agent.ProviderLabel(m.modelSpec())+" write the Overview in 3 levels: the PR's Goal, its Code Areas and each Change's role") {
 		return nil
 	}
-	return m.startOverview(true)
+	return m.startOverview(true, true)
 }
 
 func (m *Model) modelSpec() string {

@@ -822,3 +822,32 @@ func TestOwnRulesAreTheRepositorysThenTheSkillsOwnSection(t *testing.T) {
 		t.Errorf("%d rules: %q", len(got), got)
 	}
 }
+
+func TestAHandEditedRuleIsReadWhole(t *testing.T) {
+	learnHarness(t, nil) // a HOME of its own
+	path, err := store.State("learn", "acme/widgets.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join([]string{
+		"<!-- a note", "- Not a rule.", "-->",
+		"- Ask for a test", "unless it is docs.",
+		"* Ask for a limit", "\tunless it is **one** row.", "",
+		"- Ask why `<!--` is there", "#12 has the reason.", "",
+		"  Not in fixtures.",
+		"- Ask for a name", "  - not for loops", "",
+		"A closing remark.",
+		"- Last one.", "# Notes",
+		"<!-- never closed", "- Not a rule either.",
+	}, "\n")
+	want := []string{"Ask for a test unless it is docs.", "Ask for a limit unless it is **one** row.",
+		"Ask why `<!--` is there #12 has the reason. Not in fixtures.", "Ask for a name - not for loops", "Last one."}
+	for _, text := range []string{text, strings.ReplaceAll(text, "\n", "\r\n")} {
+		if err := store.WriteFile(path, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+		if got := app.OwnRules("acme", "widgets"); !slices.Equal(got, want) {
+			t.Errorf("rules = %q\nwant %q", got, want)
+		}
+	}
+}

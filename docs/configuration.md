@@ -22,7 +22,7 @@ Press `A` then `e` or `n` to open a Preset in `$EDITOR`. Pressing `e` on a repo 
 
 r3 denies `gh` and `git push` in Agent Sessions, even if your Claude Code settings allow them. This stops accidents and simple attacks from a PR's text, but not a command hidden inside a script. Keep your own allow rules narrow if you review PRs from people you don't know.
 
-`G` edits the model, the effort, and [the prompts](#prompts-and-skills). Changes apply when you close it and are saved for every PR. If this PR already shows an Overview, or its last run failed, a new model, effort, Goal prompt or Code Areas prompt runs it again. Otherwise closing `G` runs no model. A flag or an environment variable wins over the saved model.
+`G` edits the model, the effort, and [the prompts](#prompts-and-skills). Changes apply when you close it and are saved for every PR. If this PR already shows an Overview, or its last run failed, a new model, effort, Goal prompt or Code Areas prompt runs it again, unless one is cached for those settings. Otherwise closing `G` runs no model. A flag or an environment variable wins over the saved model.
 
 ## Prompts and skills
 

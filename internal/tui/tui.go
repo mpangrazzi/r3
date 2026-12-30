@@ -267,7 +267,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.replaceReview(msg.review)
 			saveCmd := m.loadReviewed()
 			if m.review != nil && len(m.review.Themes) > 0 {
-				return m, tea.Batch(saveCmd, m.startOverview(false))
+				return m, tea.Batch(saveCmd, m.startOverview(false, false))
 			}
 			return m, saveCmd
 		}

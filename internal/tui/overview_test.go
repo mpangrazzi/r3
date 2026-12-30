@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -541,4 +542,59 @@ func TestRuleNotesOfJoinedTestAreasBothShow(t *testing.T) {
 	expect(t, flat(s.Frame()), []string{"1 Code Area", note}, nil)
 	s.Keys("enter")
 	expect(t, flat(s.Frame()), []string{note}, nil)
+}
+
+func TestAnotherModelInGShowsItsCachedOverviewAfterARuleChange(t *testing.T) {
+	h := apptest.New(t, sizes)
+	h.Reply("claude", overviewReply("From sonnet"))
+	s := h.Open("7", 120, 40)
+	s.Keys("g", "g")
+	h.Reply("claude", overviewReply("From opus"))
+	s.Keys("G", "right", "esc")
+	expect(t, s.Frame(), []string{"GOAL  From opus"}, nil)
+
+	writeRepoRules(t, "acme/widgets", "- Ask for a unit on every size.\n")
+	h.Reply("claude", overviewReply("With the rule"))
+	s.Keys("G", "left", "esc")
+	expect(t, s.Frame(), []string{"GOAL  From sonnet"}, nil)
+	if n := overviewRuns(h); n != 2 {
+		t.Errorf("closing G made it %d runs, want 2", n)
+	}
+	s.Keys("g", "g")
+	expect(t, s.Frame(), []string{"GOAL  With the rule"}, nil)
+}
+
+func TestACachedOverviewKeepsItsCountsAfterARuleChange(t *testing.T) {
+	var src strings.Builder
+	src.WriteString("package widget\n")
+	for i := range 80 {
+		fmt.Fprintf(&src, "\nfunc F%d() {\n%s}\n", i, strings.Repeat("\t_ = \""+strings.Repeat("x", 140)+"\"\n", 18))
+	}
+	h := apptest.New(t, apptest.PR{Number: 7, Base: map[string]string{"widget/a.go": "package widget\n"}, Head: map[string]string{"widget/a.go": src.String()}})
+	h.Reply("claude", overviewReply("Many"))
+	saw := regexp.MustCompile(`Overview saw \d+ of \d+ Changes`)
+	s := h.Open("7", 160, 30)
+	s.Keys("g", "g")
+	was := saw.FindString(s.Frame())
+	if was == "" {
+		t.Fatalf("the digest was not cut:\n%s", s.Frame())
+	}
+	writeRepoRules(t, "acme/widgets", strings.Repeat("- "+strings.Repeat("Ask ", 70)+"\n", 20))
+	if got := saw.FindString(h.Open("7", 160, 30).Frame()); got != was {
+		t.Errorf("the cached Overview says %q, was %q", got, was)
+	}
+
+	// A file from before r3 kept the counts: they are worked out.
+	cache, _ := os.UserCacheDir()
+	files, _ := filepath.Glob(filepath.Join(cache, "r3", "overview", "acme", "widgets", "*.json"))
+	if len(files) != 1 {
+		t.Fatalf("cached Overviews: %v", files)
+	}
+	if err := os.WriteFile(files[0], []byte(`{"goal":"Many","themes":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeRepoRules(t, "acme/widgets", "")
+	if got := saw.FindString(h.Open("7", 160, 30).Frame()); got != was {
+		t.Errorf("an old file says %q, want %q", got, was)
+	}
 }

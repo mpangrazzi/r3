@@ -164,7 +164,7 @@ func (m *Model) applySettings() tea.Cmd {
 	saved.GoalPrompt, saved.ThemesPrompt = p.s.GoalPrompt, p.s.ThemesPrompt
 	if err := app.SaveSettings(saved); err != nil {
 		m.note = "settings not saved: " + err.Error()
-		return m.startOverview(!m.llm.ask)
+		return m.startOverview(!m.llm.ask, false)
 	}
 	if m.llm.opts.NoLLM {
 		m.note = "settings saved; they apply without --no-llm"
@@ -172,10 +172,10 @@ func (m *Model) applySettings() tea.Cmd {
 	}
 	if m.llm.ask {
 		m.note = "settings saved"
-		return m.startOverview(false) // these settings may have one cached
+		return m.startOverview(false, false) // these settings may have one cached
 	}
 	m.note = "settings saved; rerunning the Goal and Code Areas with " + agent.ProviderLabel(m.modelSpec())
-	return m.startOverview(true)
+	return m.startOverview(true, false)
 }
 
 func (m *Model) settingsLines(w int) []string {

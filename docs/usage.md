@@ -135,7 +135,7 @@ To review a PR with it, press `A` and start the Preset `mine`: it runs your Revi
 
 ### Your rules on the Map
 
-When you ask for an Overview, r3 sends your rules with it: those for this repository first, then the list items under `## My own rules` in your Review Skill, 20 at most. It leaves out a rule over 300 characters. When the diff of a Code Area gives a concrete reason to apply one, its ⚑ note ends with the check to make:
+When you ask for an Overview, r3 sends your rules with it: those for this repository first, then those under `## My own rules` in your Review Skill, up to the next heading of that size or larger, 20 at most. A rule is a list item that starts a line with `- ` or `* `, with the lines that continue it: indented lines, and plain text right below. An item further in is part of the rule above it. r3 leaves out HTML comments, numbered lists, other text, and a rule over 300 characters. When the diff of a Code Area gives a concrete reason to apply one, its ⚑ note ends with the check to make:
 
 ```
 ⚑ Check the new default. Your rule: nothing passes retries, can it go?
@@ -143,7 +143,7 @@ When you ask for an Overview, r3 sends your rules with it: those for this reposi
 
 It shows on the Map, in the Diff and in `r3 serve`, and needs no extra run. The rules go to whichever provider writes the Overview, so with an HTTP provider, `codex` or `agy` they go there and not to `claude`. Rules for another repository are never sent.
 
-A changed rule does not hide an Overview you already have, and starts no run. Press `g` twice to have it written again with your rules as they are now; if they did not change, that costs nothing. `r3 serve` has no button to write an Overview again, so do that in the terminal.
+A changed rule does not hide an Overview you already have, and starts no run. Press `g` twice to have it written again with your rules as they are now; if they did not change, that costs nothing. Closing `G` with other settings shows the Overview cached for them, if there is one, whatever rules it was written with. `r3 serve` has no button to write an Overview again: do that in the terminal, then reopen the PR in the browser, because Refresh keeps the old one.
 
 ### More about your Review Skill
 

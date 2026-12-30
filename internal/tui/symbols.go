@@ -26,7 +26,7 @@ func (m *Model) symbolsLoaded(msg symbolsMsg) tea.Cmd {
 	if len(m.review.Themes) == 0 {
 		return saveCmd
 	}
-	return tea.Batch(saveCmd, m.startOverview(false))
+	return tea.Batch(saveCmd, m.startOverview(false, false))
 }
 
 const noWords = "\x1b[49m"

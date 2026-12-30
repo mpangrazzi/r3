@@ -471,10 +471,13 @@ func WithSettings(o Options) Options {
 var ErrNotCached = errors.New("no cached Overview")
 
 // cachedOverview is an Overview on disk. Rules is a hash of the Reviewer's
-// rules it was written with, "" for none.
+// rules it was written with, "" for none. Omitted and Total are those of its
+// digest; a file from before r3 kept them has no Total.
 type cachedOverview struct {
 	agent.OverviewResult
-	Rules string `json:"rules,omitempty"`
+	Rules   string `json:"rules,omitempty"`
+	Omitted int    `json:"omitted,omitempty"`
+	Total   int    `json:"total,omitempty"`
 }
 
 // RunOverview loads the cached Overview for wt's range, model, effort and the
@@ -501,6 +504,9 @@ func RunOverview(ctx context.Context, r *analysis.Review, pr github.PR, wt repo.
 	var cached cachedOverview
 	if store.ReadJSON(path, &cached) == nil && (!run || cached.Rules == rulesHash) {
 		out.Result = cached.OverviewResult
+		if cached.Total > 0 {
+			out.Omitted, out.Total = cached.Omitted, cached.Total
+		}
 		return out, nil
 	}
 	if !run {
@@ -514,6 +520,6 @@ func RunOverview(ctx context.Context, r *analysis.Review, pr github.PR, wt repo.
 	if err := agent.Run(ctx, job, &out.Result); err != nil {
 		return out, err
 	}
-	store.WriteJSON(path, cachedOverview{out.Result, rulesHash})
+	store.WriteJSON(path, cachedOverview{out.Result, rulesHash, omitted, total})
 	return out, nil
 }
