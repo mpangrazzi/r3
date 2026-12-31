@@ -172,3 +172,15 @@ func TestNextThreadStopsOnEachThreadReadyToReply(t *testing.T) {
 	s.Keys("k", "k", "k", "k", "k", "k", "k", "k", "k", "k", "r")
 	expect(t, s.Frame(), []string{"no thread here"}, nil)
 }
+
+func TestATypedReplyAsksBeforeItGoes(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("gh", threads(node("T1", "widget/size.go", "RIGHT", 8, false, false, "first")))
+	s := h.Open("7", 120, 40)
+	s.Keys(">", "r")
+	typeText(s, "precious")
+	s.Keys("esc")
+	expect(t, s.Frame(), []string{"esc again throws away what you typed", "precious"}, nil)
+	s.Keys("esc")
+	expect(t, s.Frame(), nil, []string{"precious"})
+}

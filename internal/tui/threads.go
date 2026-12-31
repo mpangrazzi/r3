@@ -86,7 +86,11 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		}
 	case tea.KeyPressMsg:
 		if th.reply.on {
-			if msg.String() == "ctrl+c" {
+			k := msg.String()
+			if (k == "ctrl+c" || k == "esc") && th.reply.typed() && !m.twice(k, dropsWords) {
+				return nil, true
+			}
+			if k == "ctrl+c" {
 				return nil, false
 			}
 			submit, cancel := th.reply.key(msg)

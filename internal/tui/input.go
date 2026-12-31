@@ -14,6 +14,7 @@ import (
 type input struct {
 	on         bool
 	text       string
+	was        string // the text it opened with
 	back       int
 	multi      bool // allow inserting newlines via ctrl+j / alt+enter / shift+enter
 	allowEmpty bool // allow submitting empty text on enter
@@ -88,6 +89,9 @@ func (in *input) key(msg tea.KeyPressMsg) (submit, cancel bool) {
 	}
 	return false, false
 }
+
+// typed reports whether in holds words it did not open with.
+func (in *input) typed() bool { return in.text != in.was && strings.TrimSpace(in.text) != "" }
 
 func (in *input) withCursor() string {
 	rs := []rune(in.text)

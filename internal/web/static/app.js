@@ -601,6 +601,14 @@
     return Boolean(ui.inlineDraft || ui.inlineReply);
   }
 
+  // typedWords reports whether closing the open editor would lose something.
+  function typedWords() {
+    const d = ui.inlineDraft;
+    if (d) return Boolean(d.codeTyped || (d.body || '').trim() && d.body !== (d.was || ''));
+    if (ui.inlineReply) return Boolean(ui.inlineReplyBody.trim());
+    return ui.drawerEditIdx >= 0 && Boolean(ui.drawerCodeTyped || ui.drawerEditBody.trim() && ui.drawerEditBody !== ui.drawerEditWas);
+  }
+
   function cancelInlineEdit() {
     ui.inlineDraft = null;
     ui.inlineReply = null;
@@ -1059,6 +1067,13 @@
       els.keybar.className = 'keybar is-armed';
       const against = approvalNotes(st).map((n) => ' · ' + n).join('');
       els.keybar.appendChild(el('span', { text: `Press Y again to approve #${st.pr ? st.pr.number : ''} on GitHub (any other key cancels)${against}` }));
+      return;
+    }
+    if (ui.armedKey === 'Escape' || ui.armedKey === 'x') {
+      els.keybar.className = 'keybar is-armed';
+      els.keybar.appendChild(el('span', { text: ui.armedKey === 'x'
+        ? 'Press x again to delete the selected Draft Comment (any other key cancels)'
+        : 'Press Escape again to throw away what you typed' }));
       return;
     }
     if (ui.armedKey === 'X') {
@@ -2944,7 +2959,7 @@
       rows: 2,
       value: d.suggestion || '',
       placeholder: 'Replacement code for this line...',
-      oninput: (ev) => { d.suggestion = ev.target.value; },
+      oninput: (ev) => { d.suggestion = ev.target.value; d.codeTyped = true; },
       onkeydown: onModEnter,
     });
     const sugWrap = el('div', { hidden: !d.useSuggestion },
@@ -3198,6 +3213,7 @@
     if (!d) return;
     ui.drawerSelectedIdx = idx;
     ui.drawerEditIdx = idx;
+    ui.drawerCodeTyped = false;
     ui.drawerEditBody = ui.drawerEditWas = d.body || '';
     ui.drawerEditSuggestion = d.suggestion !== undefined && d.suggestion !== null ? d.suggestion : '';
     ui.drawerEditUseSuggestion = d.suggestion !== undefined && d.suggestion !== null;
@@ -3302,7 +3318,7 @@
           rows: 2,
           value: ui.drawerEditSuggestion || '',
           placeholder: 'Replacement code for this line...',
-          oninput: (ev) => { ui.drawerEditSuggestion = ev.target.value; },
+          oninput: (ev) => { ui.drawerEditSuggestion = ev.target.value; ui.drawerCodeTyped = true; },
           onkeydown: onEditKeydown,
         });
         const sugWrap = el('div', { hidden: !ui.drawerEditUseSuggestion },
@@ -3839,7 +3855,15 @@
       if (ev.key === 'i') els.about.close();
       return;
     }
+    if (ui.armedKey === 'Escape' && ev.key !== 'Escape') clearArmedKey(); // typing goes on
     if (ev.key === 'Escape') {
+      if (typedWords() && !ui.helpOpen) {
+        if (ui.armedKey !== 'Escape') {
+          armKey('Escape');
+          return;
+        }
+        clearArmedKey();
+      }
       if (ui.armedKey) {
         disarmKey();
         if (ui.state) renderTopbar(ui.state);
@@ -3942,6 +3966,11 @@
       }
       if (ev.key === 'x' && count > 0) {
         ev.preventDefault();
+        if (ui.armedKey !== 'x') {
+          armKey('x');
+          return;
+        }
+        clearArmedKey();
         deleteDraftComment(ui.drawerSelectedIdx);
         return;
       }
@@ -4495,7 +4524,7 @@
     els.btnHelp.addEventListener('click', () => setHelpOpen(!ui.helpOpen));
     els.btnCloseHelp.addEventListener('click', () => setHelpOpen(false));
     els.overlayScrim.addEventListener('click', () => {
-      if (ui.drawerOpen) setDrawerOpen(false);
+      if (ui.drawerOpen && !typedWords()) setDrawerOpen(false);
       if (ui.helpOpen) setHelpOpen(false);
     });
     els.btnDismissNotice.addEventListener('click', () => {
@@ -4548,6 +4577,7 @@
     });
     els.btnSubmitReview.addEventListener('click', submitReview);
     document.addEventListener('keydown', handleKeydown);
+    window.addEventListener('beforeunload', (ev) => { if (typedWords()) ev.preventDefault(); });
     window.addEventListener('pagehide', () => {
       if (ui.sse) {
         ui.sse.close();

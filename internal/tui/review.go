@@ -364,6 +364,9 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		rv.note = ""
 		rv.err = nil
 		k := msg.String()
+		if (k == "ctrl+c" || k == "esc" && rv.phase != summarising) && m.typed() && !m.twice(k, dropsWords) {
+			return nil, true
+		}
 		if k == "ctrl+c" {
 			return nil, false
 		}
@@ -383,7 +386,7 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 					rv.phase, rv.fromReview = reviewing, false
 					return nil, true
 				}
-				rv.in = input{on: true, text: rv.target.Body, multi: true, allowEmpty: true}
+				rv.in = input{on: true, text: rv.target.Body, was: rv.target.Body, multi: true, allowEmpty: true}
 				rv.phase = composing
 			}
 			return nil, true
@@ -410,7 +413,7 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			case k == "esc":
 				rv.phase = reviewing
 			case ev != "":
-				rv.event, rv.phase, rv.in, rv.err = ev, summarising, input{on: true, text: rv.draft.Summary, multi: true}, nil
+				rv.event, rv.phase, rv.in, rv.err = ev, summarising, input{on: true, text: rv.draft.Summary, was: rv.draft.Summary, multi: true}, nil
 			}
 			return nil, true
 		case summarising:
@@ -420,6 +423,24 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		}
 	}
 	return nil, false
+}
+
+const dropsWords = "throws away what you typed"
+
+// typed reports whether leaving the comment, suggestion or summary being
+// written would lose something. A suggestion's code is typed before its note.
+func (m *Model) typed() bool {
+	rv := &m.rv
+	switch rv.phase {
+	case composing:
+		if s := rv.target.Suggestion; s != nil && (rv.edit < 0 || rv.draft.Comments[rv.edit].Suggestion != s) {
+			return true
+		}
+	case suggesting, summarising:
+	default:
+		return false
+	}
+	return rv.in.typed()
 }
 
 func (m *Model) afterCompose() phase {
@@ -641,7 +662,7 @@ func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 		if rv.phase == reading && at.draft >= 0 && at.draft < len(rv.draft.Comments) {
 			d := rv.draft.Comments[at.draft]
 			rv.target, rv.edit, rv.fromReview = d, at.draft, false
-			rv.in = input{on: true, text: d.Body, multi: true, allowEmpty: d.Suggestion != nil}
+			rv.in = input{on: true, text: d.Body, was: d.Body, multi: true, allowEmpty: d.Suggestion != nil}
 			rv.phase, rv.err = composing, nil
 			return nil, true
 		}
@@ -671,7 +692,7 @@ func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 				orig = *d.Suggestion
 			}
 			rv.target, rv.edit, rv.fromReview = d, at.draft, false
-			rv.in = input{on: true, text: orig, multi: true, allowEmpty: true}
+			rv.in = input{on: true, text: orig, was: orig, multi: true, allowEmpty: true}
 			rv.phase, rv.err = suggesting, nil
 			return nil, true
 		}
@@ -686,7 +707,7 @@ func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 		}
 		t.Head, t.Base = m.reviewWT.Head, m.reviewWT.Base
 		rv.target, rv.edit, rv.fromReview = t, -1, false
-		rv.in = input{on: true, text: orig, multi: true, allowEmpty: true}
+		rv.in = input{on: true, text: orig, was: orig, multi: true, allowEmpty: true}
 		rv.phase, rv.err = suggesting, nil
 	case rv.phase == reading && k == "X":
 		if at := m.cursorAt(); at.draft >= 0 && at.draft < len(rv.draft.Comments) {
@@ -720,7 +741,7 @@ func (m *Model) reviewingKey(k string) (tea.Cmd, bool) {
 		if n > 0 {
 			d := rv.draft.Comments[rv.sel]
 			rv.target, rv.edit, rv.fromReview = d, rv.sel, true
-			rv.in = input{on: true, text: d.Body, multi: true, allowEmpty: d.Suggestion != nil}
+			rv.in = input{on: true, text: d.Body, was: d.Body, multi: true, allowEmpty: d.Suggestion != nil}
 			rv.phase = composing
 		}
 	case "S":
@@ -735,11 +756,11 @@ func (m *Model) reviewingKey(k string) (tea.Cmd, bool) {
 				orig = *d.Suggestion
 			}
 			rv.target, rv.edit, rv.fromReview = d, rv.sel, true
-			rv.in = input{on: true, text: orig, multi: true, allowEmpty: true}
+			rv.in = input{on: true, text: orig, was: orig, multi: true, allowEmpty: true}
 			rv.phase, rv.err = suggesting, nil
 		}
 	case "x":
-		if n > 0 {
+		if n > 0 && m.twice("x", "deletes this Draft Comment") {
 			rv.draft.Comments = slices.Delete(slices.Clone(rv.draft.Comments), rv.sel, rv.sel+1)
 			m.saveDraft()
 			return nil, true

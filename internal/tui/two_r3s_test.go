@@ -28,7 +28,7 @@ func TestTwoR3sOnOnePRKeepEachOthersDraftComments(t *testing.T) {
 	// announced is not what a second one would send, so it asks again.
 	a.Keys("Y")
 	expect(t, a.Frame(), []string{"with 2 Draft Comments"}, nil)
-	b.Keys("j", "x")
+	b.Keys("j", "x", "x")
 	b.Keys("esc")
 	a.Keys("Y")
 	expect(t, a.Frame(), []string{"Y again approves #7 with 1 Draft Comment"}, []string{"from a"})

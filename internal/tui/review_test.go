@@ -134,7 +134,7 @@ func TestPendingScreenEditsAndDeletes(t *testing.T) {
 	twoDrafts(s)
 	s.Keys("P", "e", "!", "enter")
 	expect(t, s.Frame(), []string{"one!"}, nil)
-	s.Keys("x")
+	s.Keys("x", "x")
 	f := s.Frame()
 	expect(t, f, []string{"1 Draft Comment", "range"}, []string{"1 Draft Comments", "1 drafts", "one!"})
 	b, _ := os.ReadFile(draftFile(h))
@@ -471,4 +471,55 @@ func TestAnApprovalShowsAnUnsentSummaryFirst(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What the Reviewer typed goes only on a second press.
+func TestTypedWordsAskBeforeTheyGo(t *testing.T) {
+	const asks = "again throws away what you typed"
+	for _, tc := range []struct {
+		name string
+		open []string
+	}{
+		{"comment", []string{"c"}},
+		{"suggestion", []string{"S"}},
+		{"summary", []string{"P", "s", "a"}},
+	} {
+		for _, k := range []string{"esc", "ctrl+c"} {
+			if tc.name == "summary" && k == "esc" {
+				continue // it saves the summary
+			}
+			t.Run(tc.name+" "+k, func(t *testing.T) {
+				s := inSizeGo(apptest.New(t, widgets))
+				s.Keys(tc.open...)
+				typeText(s, "precious")
+				s.Keys(k)
+				expect(t, s.Frame(), []string{k + " " + asks, "precious"}, nil)
+				typeText(s, " words") // any other key goes on typing
+				s.Keys(k)
+				expect(t, s.Frame(), []string{k + " " + asks, "precious words"}, nil)
+			})
+		}
+	}
+
+	s := inSizeGo(apptest.New(t, widgets))
+	s.Keys("c", "esc")
+	expect(t, s.Frame(), nil, []string{asks}) // nothing to lose
+	s.Keys("c")
+	typeText(s, "precious")
+	s.Keys("esc", "esc")
+	expect(t, s.Frame(), nil, []string{"precious", asks})
+	s.Keys("S", "enter", "esc") // the new code is typed, its note is not
+	expect(t, s.Frame(), []string{"esc " + asks}, nil)
+}
+
+func TestDeletingInThePendingReviewAsksFirst(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := inSizeGo(h)
+	twoDrafts(s)
+	s.Keys("P", "x")
+	expect(t, s.Frame(), []string{"x again deletes this Draft Comment", "one", "range"}, nil)
+	s.Keys("j", "x")
+	expect(t, s.Frame(), []string{"2 Draft Comments", "range"}, nil)
+	s.Keys("x")
+	expect(t, s.Frame(), []string{"1 Draft Comment"}, []string{"range"})
 }
