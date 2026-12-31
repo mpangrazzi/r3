@@ -1376,25 +1376,20 @@
         for: 'open-target-input',
         text: ui.state && ui.state.repo
           ? 'Pick an open PR or local commit below, or paste any GitHub PR URL to review without cloning.'
-          : 'No local git clone detected in the launch directory. Paste any GitHub PR URL or owner/repo#N to review it directly.',
+          : 'r3 runs outside a clone, so these are the PRs of every repository. Pick one, or paste any GitHub PR URL or owner/repo#N.',
       }),
       openForm,
       ui.openError ? el('div', { class: 'open-error', id: errorId, role: 'alert', text: ui.openError }) : null
     ));
 
     const data = ui.inboxData;
-    if (!data && (ui.inboxLoading || (ui.state && ui.state.repo))) {
+    if (!data) {
       inner.appendChild(el('div', { class: 'boot-inner' },
         el('div', { class: 'skeleton skeleton-row' }),
         el('div', { class: 'skeleton skeleton-row' }),
         el('div', { class: 'skeleton skeleton-row' }),
         el('div', { class: 'skeleton skeleton-row' })
       ));
-      els.viewInbox.appendChild(inner);
-      return;
-    }
-
-    if (!data || !data.has_repo) {
       els.viewInbox.appendChild(inner);
       return;
     }
@@ -1503,7 +1498,7 @@
     let totalItems = 0;
     const filteredSections = [];
     for (const sec of (data.sections || [])) {
-      const items = (sec.items || []).filter((it) => !q || fuzzyMatch(q, `#${it.number} ${it.title} @${it.author} ${it.status} ${it.is_bot ? 'bot' : ''}`));
+      const items = (sec.items || []).filter((it) => !q || fuzzyMatch(q, `${it.repo}#${it.number} ${it.title} @${it.author} ${it.status} ${it.is_bot ? 'bot' : ''}`));
       if (items.length === 0) continue;
       totalItems += items.length;
       filteredSections.push({ sec, items });
@@ -1516,7 +1511,7 @@
       const list = el('div', { class: 'inbox-list' });
       for (const it of items) {
         const idx = flatIdx++;
-        const targetStr = String(it.number);
+        const targetStr = it.repo ? `${it.repo}#${it.number}` : String(it.number);
         const busy = ui.openingTarget === targetStr;
         const statusPill = it.status ? el('span', {
           class: 'pill ' + (it.status === 'approved' ? 'pill-add' : it.status === 'changes req' ? 'pill-risk' : it.status === 'draft' ? '' : 'pill-info'),
@@ -1532,7 +1527,7 @@
         },
         el('div', { class: 'inbox-row-main' },
           el('div', { class: 'inbox-row-top' },
-            el('span', { class: 'inbox-num', text: '#' + it.number }),
+            el('span', { class: 'inbox-num', text: `${it.repo}#${it.number}` }),
             el('span', { class: 'inbox-title', text: it.title }),
             statusPill,
             it.is_bot ? el('span', { class: 'pill', text: 'bot' }) : null

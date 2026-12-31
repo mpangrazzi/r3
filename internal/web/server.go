@@ -81,6 +81,7 @@ type Server struct {
 	submitting     bool
 	threads        []github.Thread
 	gs             github.Status
+	everywhere     bool   // the Inbox is of every repository: r3 serve started outside a clone
 	wtMaking       string // the head whose worktree is being made, or ""
 	wtErr          string // why wt has no Path
 	errText        string
@@ -147,6 +148,8 @@ func New(dir, target string, opts app.Options) (*Server, error) {
 	if r, err := app.OpenRepo(dir); err == nil {
 		s.repo = r
 		s.goBG(func() { app.Prune(r, 0) })
+	} else {
+		s.everywhere = true
 	}
 	return s, nil
 }
@@ -1375,6 +1378,7 @@ func buildSplitRows(lines []lineDTO) []splitRowDTO {
 }
 
 type inboxItemDTO struct {
+	Repo      string       `json:"repo"` // "" for the Inbox's own
 	Number    int          `json:"number"`
 	Title     string       `json:"title"`
 	Author    string       `json:"author"`
@@ -1413,16 +1417,9 @@ func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	rp := s.repo
 	s.mu.RUnlock()
-	if rp == nil {
-		writeJSON(w, http.StatusOK, inboxDTO{
-			Sections: []inboxSectionDTO{},
-			Commits:  []commitDTO{},
-		})
-		return
-	}
 	out := inboxDTO{
-		HasRepo:  true,
-		Bare:     rp.Bare,
+		HasRepo:  rp != nil,
+		Bare:     rp == nil || rp.Bare,
 		Sections: []inboxSectionDTO{},
 		Commits:  []commitDTO{},
 	}
@@ -1434,6 +1431,7 @@ func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
 			items := make([]inboxItemDTO, 0, len(sec.Items))
 			for _, it := range sec.Items {
 				dto := inboxItemDTO{
+					Repo:      it.Repo,
 					Number:    it.Number,
 					Title:     it.Title,
 					Author:    it.Author,
@@ -1455,7 +1453,7 @@ func (s *Server) handleGetInbox(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	if !rp.Bare {
+	if !out.Bare {
 		if commits, err := rp.RecentCommits(20); err == nil {
 			for _, c := range commits {
 				out.Commits = append(out.Commits, commitDTO{
@@ -1500,6 +1498,9 @@ func (s *Server) handleShowInbox(w http.ResponseWriter, r *http.Request) {
 	}
 	s.gen++
 	s.screen = screenInbox
+	if s.everywhere {
+		s.repo = nil
+	}
 	s.pr = github.PR{}
 	s.wt = repo.Worktree{}
 	s.review = nil

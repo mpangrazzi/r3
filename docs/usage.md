@@ -49,7 +49,7 @@ Press `x` to mark that Change as reviewed and `n` to move to `Pipeline.stream`. 
 
 ## Open a review
 
-Run r3 inside a clone of the repository, or pass a PR URL, `owner/repo#N`, or `doctor` from any directory:
+Run r3 inside a clone of the repository, or, from any directory, run it alone or pass a PR URL, `owner/repo#N`, or `doctor`:
 
 ```sh
 r3                                        # inbox: PRs waiting on you or your teams, and your own PRs
@@ -64,6 +64,8 @@ r3 --version                              # print r3's version
 ```
 
 If you pass a PR URL or `owner/repo#N` outside a matching clone, r3 fetches the PR into a cached bare clone under the Cache root. Inside a matching clone, r3 reuses your clone.
+
+Outside a clone, the inbox lists the PRs of every repository you can see: those that ask for your review or your teams', and your own, up to 100 each. It has no local commits, Agent Sessions or Reviewed progress, because those belong to one clone.
 
 In the inbox, `tab` switches to local commits and `ctrl+a` opens every PR's Agent Sessions (shown only when they can run). Bot PRs carry a `[bot]` tag. The `+N -M` size goes from dim through amber to bold red as the PR grows, so big PRs stand out.
 

@@ -163,7 +163,7 @@ func (m *Model) Init() tea.Cmd {
 		return tea.Batch(func() tea.Msg { return checkedOutMsg{wt: wt} }, m.ensureSpinner())
 	}
 	var pruned tea.Cmd
-	if m.inbox == nil { // else the Inbox pruned at launch
+	if m.inbox == nil || m.inbox.dir != "" { // else the Inbox pruned at launch
 		r, keep := m.repo, m.pr.Number
 		pruned = func() tea.Msg { app.Prune(r, keep); return nil }
 	}

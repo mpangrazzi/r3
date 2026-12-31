@@ -157,3 +157,27 @@ func TestThePageShowsTheDiffWithoutAWorktree(t *testing.T) {
 		t.Errorf("overview with a worktree = %d", code)
 	}
 }
+
+func TestOutsideACloneTheInboxListsEveryRepository(t *testing.T) {
+	h := apptest.New(t, sized)
+	h.Reachable()
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "graphql", "-f", "direct=is:pr is:open archived:false user-review-requested:@me"},
+		Stdout: `{"data":{"direct":{"nodes":[{"number":7,"title":"Sizes","repository":{"nameWithOwner":"acme/widgets"}}]},"team":{"nodes":[]},"mine":{"nodes":[]}}}`})
+	p := openPage(t, t.TempDir(), "")
+	check := func() {
+		t.Helper()
+		var in inboxDTO
+		p.call("GET", "/api/inbox", "", &in)
+		if in.HasRepo || in.Error != "" || len(in.Sections) != 1 || in.Sections[0].Items[0].Repo != "acme/widgets" || in.Sections[0].Items[0].Number != 7 {
+			t.Errorf("inbox = %+v", in)
+		}
+	}
+	check()
+	var st stateDTO
+	if code := p.call("POST", "/api/open", `{"target":"acme/widgets#7"}`, &st); code != http.StatusOK || st.Repo != "acme/widgets" {
+		t.Fatalf("open = %d %+v", code, st)
+	}
+	p.wait("the PR", func(st stateDTO) bool { return !st.Parsing && !st.MakingWorktree })
+	p.call("POST", "/api/inbox/show", "{}", &st)
+	check() // back to every repository, not the one of the PR opened last
+}

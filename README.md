@@ -66,7 +66,7 @@ Run `r3 doctor` from any directory to check your setup.
 
 ## Quick start
 
-Run r3 inside a clone, or pass a PR URL or `owner/repo#N` from any directory:
+Run r3 inside a clone, or from any directory for the PRs of every repository, a PR URL, or `owner/repo#N`:
 
 ```sh
 r3                                        # inbox: PRs waiting on you or your teams, and your own PRs

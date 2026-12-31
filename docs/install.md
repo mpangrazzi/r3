@@ -72,7 +72,7 @@ Run `r3 doctor` from any directory to check your setup. It verifies these items:
 
 r3 needs:
 
-- `git`. Opening a PR by URL or `owner/repo#N` works from any directory without a local clone, through a cached bare clone. The inbox, PR numbers, and local commits need a local clone with its `origin` on github.com. r3 never changes your clone's working tree or current branch.
+- `git`. Opening a PR by URL or `owner/repo#N` works from any directory without a local clone, through a cached bare clone. The inbox works anywhere too, and in a clone lists that repository. PR numbers and local commits need a local clone with its `origin` on github.com. r3 never changes your clone's working tree or current branch.
 - [`gh`](https://cli.github.com), logged in with `gh auth login`. r3 makes every GitHub call through `gh`, so it uses the same account.
 - An agent CLI, logged in, for the LLM features: [`claude`](https://code.claude.com) (the default) or `codex`, which can both make Edits, or `agy`. You can skip it: use an [HTTP provider](configuration.md#llm-providers), or run with `--no-llm` to keep the view without the LLM features.
 

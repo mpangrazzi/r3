@@ -127,11 +127,7 @@ func TestOpensAPRByURL(t *testing.T) {
 
 func TestOpensAPRByURLAndShorthandWithoutLocalClone(t *testing.T) {
 	h := apptest.New(t, widgets)
-	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
-	if err := os.WriteFile(gitconfig, []byte("[url \"file://"+filepath.Dir(h.Clone)+"/\"]\n\tinsteadOf = https://github.com/\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+	h.Reachable()
 
 	cache, err := os.UserCacheDir()
 	if err != nil {

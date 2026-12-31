@@ -24,6 +24,7 @@ The deterministic structure appears at once. The LLM-written Overview (the Goal,
 
 1. As a Reviewer, I want to run `r3 <number|url|owner/repo#number>`, so that a PR opens without visiting GitHub. Outside a matching clone, a URL or `owner/repo#number` opens through a cached bare clone. `r3 <commit>` (a SHA or a range) opens local commits the same way, read-only.
 2. As a Reviewer, I want to run `r3` with no arguments and see an inbox with sections for "Requested from you", "Requested from your teams" and "Your PRs", so that I can pick what to review next. A second tab (`tab`) lists recent local commits.
+91. As a Reviewer, I want `r3` outside a clone to list the PRs that wait for me, and mine, in every repository, so that I can start from anywhere. It has no local commits, Agent Sessions or Reviewed progress.
 3. As a Reviewer, I want to fuzzy-filter the inbox, so that I can jump to a PR by title, author or number.
 4. As a Reviewer, I want the PR's structure on screen within 200 ms of opening a PR whose head is already fetched, so that the tool never feels slower than my thoughts.
 5. As a Reviewer, I want PR metadata and a progress indicator while the head commit is fetched for the first time, so that a cold open on a big repo isn't a blank screen.

@@ -352,6 +352,15 @@ func (h *Harness) FailWorktree(fail bool) {
 	}
 }
 
+// Reachable lets r3 clone the fixture repository from github.com, as it does
+// for a PR opened outside a clone.
+func (h *Harness) Reachable() {
+	h.t.Helper()
+	p := filepath.Join(h.fakes, "gitconfig")
+	must(h.t, os.WriteFile(p, []byte("[url \"file://"+filepath.Dir(h.Clone)+"/\"]\n\tinsteadOf = https://github.com/\n"), 0o644))
+	h.t.Setenv("GIT_CONFIG_GLOBAL", p)
+}
+
 // GitCalls returns r3's git invocations so far, each as its space-joined args.
 func (h *Harness) GitCalls() []string {
 	h.t.Helper()
@@ -442,8 +451,11 @@ func (h *Harness) StartIn(dir, arg string, w, ht int) (*Screen, error) {
 }
 
 // StartInbox opens r3 with no arguments in the clone, without settling.
-func (h *Harness) StartInbox(w, ht int) *Screen {
-	m, err := tui.OpenInbox(h.Clone, tui.WithSettings(h.Options))
+func (h *Harness) StartInbox(w, ht int) *Screen { return h.StartInboxIn(h.Clone, w, ht) }
+
+// StartInboxIn is StartInbox with r3 run from dir instead of the clone.
+func (h *Harness) StartInboxIn(dir string, w, ht int) *Screen {
+	m, err := tui.OpenInbox(dir, tui.WithSettings(h.Options))
 	if err != nil {
 		h.t.Fatal(err)
 	}
