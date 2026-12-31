@@ -216,9 +216,12 @@ func (r *Repo) worktreePath(number int) (string, error) {
 	return store.Cache("worktrees", r.Owner, r.Name, strconv.Itoa(number))
 }
 
-// Diff is the PR's diff in git's patch format, base to head.
+// Diff is the PR's diff in git's patch format, base to head, as GitHub shows
+// it: diff-tree ignores the Reviewer's diff settings (context lines, say),
+// and the few it reads are pinned here.
 func (r *Repo) Diff(w Worktree) (string, error) {
-	return gitRaw(r.Dir, "diff", "--no-color", "--no-ext-diff", "--find-renames",
+	return gitRaw(r.Dir, "-c", "diff.suppressBlankEmpty=false", "-c", "diff.renameLimit=1000",
+		"diff-tree", "-r", "-p", "--full-index", "--no-textconv", "--no-color", "--no-ext-diff", "--find-renames",
 		"--src-prefix=a/", "--dst-prefix=b/", w.Base, w.Head)
 }
 

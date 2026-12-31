@@ -58,9 +58,9 @@ func TestFixesMatchesGitShowForTextEmptyAndBinaryCommits(t *testing.T) {
 	sha3 := strings.TrimSpace(run("rev-parse", "HEAD"))
 
 	want := []repo.Fix{
-		{Subject: "Fix 1: update text", Patch: run("show", "--format=", "--binary", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", sha1)},
-		{Subject: "Fix 2: empty note", Patch: run("show", "--format=", "--binary", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", sha2)},
-		{Subject: "Fix 3: add binary", Patch: run("show", "--format=", "--binary", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", sha3)},
+		{Subject: "Fix 1: update text", Patch: run("show", "--format=", "--binary", "-U3", "--no-textconv", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", sha1)},
+		{Subject: "Fix 2: empty note", Patch: run("show", "--format=", "--binary", "-U3", "--no-textconv", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", sha2)},
+		{Subject: "Fix 3: add binary", Patch: run("show", "--format=", "--binary", "-U3", "--no-textconv", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", sha3)},
 	}
 	got, err := repo.Fixes(dir)
 	if err != nil {

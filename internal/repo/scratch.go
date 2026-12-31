@@ -58,7 +58,7 @@ func (r *Repo) ScratchDiff(s Scratch) (string, error) {
 	if _, err := stageAll(s.Path); err != nil {
 		return "", err
 	}
-	return gitRaw(s.Path, "diff", "--cached", "--binary", "--no-color", "--no-ext-diff",
+	return gitRaw(s.Path, "diff", "--cached", "--binary", "-U3", "--no-textconv", "--no-color", "--no-ext-diff",
 		"--src-prefix=a/", "--dst-prefix=b/", s.Base)
 }
 
@@ -100,7 +100,7 @@ func applyBoth(dir, patch string, flags ...string) error {
 // Pending is every accepted Edit the PR worktree holds and no Commit has
 // taken yet, as one patch: after a restart, what an earlier session left.
 func (r *Repo) Pending(w Worktree) (string, error) {
-	return gitRaw(w.Path, "diff", "--cached", "--binary", "--no-color", "--no-ext-diff",
+	return gitRaw(w.Path, "diff", "--cached", "--binary", "-U3", "--no-textconv", "--no-color", "--no-ext-diff",
 		"--src-prefix=a/", "--dst-prefix=b/", "HEAD")
 }
 

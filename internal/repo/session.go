@@ -86,7 +86,7 @@ type Fix struct{ Subject, Patch string }
 func Fixes(dir string) ([]Fix, error) {
 	const marker = "\x00R3FIX\x00"
 	args := append([]string{
-		"log", "-p", "--reverse", "--binary", "--no-color", "--no-ext-diff",
+		"log", "-p", "--reverse", "--binary", "-U3", "--no-textconv", "--no-color", "--no-ext-diff",
 		"--src-prefix=a/", "--dst-prefix=b/",
 		"--format=%x00R3FIX%x00%s%x00",
 	}, notShared...)
