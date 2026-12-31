@@ -564,7 +564,7 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 	}
 	for key, c := range byKey {
 		isHunk := hunkName[key] != ""
-		if spaced && c.Kind == "modified" && c.Mode == "" && !worded[key] {
+		if spaced && c.Kind == "modified" && !worded[key] {
 			c.Noise = whitespace
 		}
 		if !isHunk {
@@ -576,7 +576,7 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 		} else {
 			c.ID = contentID(c, "") // a hunk's position is not part of its identity
 		}
-		c.Place = placeOf(c)
+		c.Place = placeOf(c) + c.Mode // not in the ID, which cached Insights are stored under
 	}
 	return out
 }

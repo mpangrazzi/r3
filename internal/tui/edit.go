@@ -556,7 +556,7 @@ func (m *Model) findingComment() tea.Cmd {
 	t, _ := m.targetFor(at, at)
 	o := m.originOf(f)
 	t.Origin = &o
-	m.rv.target, m.rv.edit, m.rv.in, m.rv.phase, m.rv.err = t, -1, input{on: true, text: o.Text, multi: true}, composing, nil
+	m.rv.target, m.rv.edit, m.rv.in, m.rv.phase, m.rv.err = t, -1, input{on: true, text: o.Text, was: o.Text, multi: true}, composing, nil
 	return nil
 }
 

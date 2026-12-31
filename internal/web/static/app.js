@@ -604,9 +604,30 @@
   // typedWords reports whether closing the open editor would lose something.
   function typedWords() {
     const d = ui.inlineDraft;
-    if (d) return Boolean(d.codeTyped || (d.body || '').trim() && d.body !== (d.was || ''));
-    if (ui.inlineReply) return Boolean(ui.inlineReplyBody.trim());
+    if (d && (d.codeTyped || (d.body || '').trim() && d.body !== (d.was || ''))) return true;
+    if (ui.inlineReply && ui.inlineReplyBody.trim()) return true;
     return ui.drawerEditIdx >= 0 && Boolean(ui.drawerCodeTyped || ui.drawerEditBody.trim() && ui.drawerEditBody !== ui.drawerEditWas);
+  }
+
+  // keepsWords stops a click or key that would close an editor with words in it.
+  function keepsWords() {
+    if (!typedWords()) return false;
+    showToast('Save or cancel what you typed first');
+    return true;
+  }
+
+  function closeDrawer() {
+    if (!keepsWords()) setDrawerOpen(false);
+  }
+
+  // deleteOnSecondClick arms a Delete button on its first click.
+  function deleteOnSecondClick(btn, index) {
+    if (btn.dataset.armed) {
+      deleteDraftComment(index);
+      return;
+    }
+    btn.dataset.armed = '1';
+    btn.textContent = 'Really delete?';
   }
 
   function cancelInlineEdit() {
@@ -1931,6 +1952,7 @@
   }
 
   function jumpToChange(areaIdx, changeId, focusMode) {
+    if (keepsWords()) return;
     clearArmedKey();
     ui.prTab = 'diff';
     ui.diffFocus = focusMode || 'tree';
@@ -2875,7 +2897,7 @@
           el('button', {
             type: 'button',
             class: 'btn btn-danger btn-sm',
-            onclick: () => deleteDraftComment(d.index),
+            onclick: (ev) => deleteOnSecondClick(ev.currentTarget, d.index),
           }, 'Delete')
         )
       ),
@@ -2885,6 +2907,7 @@
   }
 
   function openInlineComposer(draft) {
+    if (keepsWords()) return;
     ui.inlineReply = null;
     ui.inlineReplyBody = '';
     ui.visualAnchor = null;
@@ -3030,6 +3053,7 @@
             type: 'button',
             class: 'btn btn-flat btn-sm',
             onclick: () => {
+              if (keepsWords()) return;
               ui.inlineDraft = null;
               ui.inlineReply = replying ? null : t.id;
               ui.inlineReplyBody = '';
@@ -3211,7 +3235,7 @@
 
   function startDrawerEdit(idx) {
     const d = ui.draft.comments[idx];
-    if (!d) return;
+    if (!d || keepsWords()) return;
     ui.drawerSelectedIdx = idx;
     ui.drawerEditIdx = idx;
     ui.drawerCodeTyped = false;
@@ -3386,7 +3410,7 @@
             el('button', {
               type: 'button',
               class: 'btn btn-danger btn-sm',
-              onclick: (ev) => { ev.stopPropagation(); deleteDraftComment(idx); },
+              onclick: (ev) => { ev.stopPropagation(); deleteOnSecondClick(ev.currentTarget, idx); },
             }, 'Delete')
           )
         ),
@@ -3422,6 +3446,7 @@
         continue;
       }
     }
+    if (keepsWords()) return;
     setDrawerOpen(false);
     const areaIdx = areaOfChange(matchedChange.id);
     const targetArea = (st.areas || []).find((a) => a.index === areaIdx);
@@ -3982,7 +4007,7 @@
       }
       if (ev.key === 'P' || ev.key === 'p') {
         ev.preventDefault();
-        setDrawerOpen(false);
+        closeDrawer();
         return;
       }
       return;
@@ -4218,6 +4243,7 @@
         const th = threadAtCursor();
         if (th) {
           ev.preventDefault();
+          if (keepsWords()) return;
           ui.inlineDraft = null;
           ui.inlineReply = th.id;
           ui.inlineReplyBody = '';
@@ -4518,14 +4544,14 @@
       }
       render();
     });
-    els.btnReview.addEventListener('click', () => setDrawerOpen(!ui.drawerOpen));
-    els.btnCloseDrawer.addEventListener('click', () => setDrawerOpen(false));
+    els.btnReview.addEventListener('click', () => (ui.drawerOpen ? closeDrawer() : setDrawerOpen(true)));
+    els.btnCloseDrawer.addEventListener('click', closeDrawer);
     els.btnApprove.addEventListener('click', handleApproveAction);
     els.btnTheme.addEventListener('click', toggleColorMode);
     els.btnHelp.addEventListener('click', () => setHelpOpen(!ui.helpOpen));
     els.btnCloseHelp.addEventListener('click', () => setHelpOpen(false));
     els.overlayScrim.addEventListener('click', () => {
-      if (ui.drawerOpen && !typedWords()) setDrawerOpen(false);
+      if (ui.drawerOpen) closeDrawer();
       if (ui.helpOpen) setHelpOpen(false);
     });
     els.btnDismissNotice.addEventListener('click', () => {

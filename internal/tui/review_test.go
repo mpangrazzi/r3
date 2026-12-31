@@ -2,12 +2,14 @@ package tui_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/apptest"
 )
@@ -522,4 +524,61 @@ func TestDeletingInThePendingReviewAsksFirst(t *testing.T) {
 	expect(t, s.Frame(), []string{"2 Draft Comments", "range"}, nil)
 	s.Keys("x")
 	expect(t, s.Frame(), []string{"1 Draft Comment"}, []string{"range"})
+}
+
+func TestTheSummaryToReadIsOnScreen(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("7", 120, 14)
+	s.Keys("l", "l")
+	for range 14 {
+		s.Keys("c")
+		typeText(s, "note")
+		s.Keys("enter")
+	}
+	s.Keys("P", "s", "r")
+	typeText(s, "do not merge this")
+	s.Keys("esc", "esc")
+	for range 14 {
+		s.Keys("j")
+	}
+	s.Keys("esc")
+	s.Keys("Y")
+	expect(t, s.Frame(), []string{"do not merge this", "read it, then s submits it"}, nil)
+}
+
+func TestAPasteAfterEscAsksAgain(t *testing.T) {
+	s := inSizeGo(apptest.New(t, widgets))
+	s.Keys("c", "a", "esc")
+	s.Send(tea.PasteMsg{Content: "precious"})
+	s.Keys("esc")
+	expect(t, s.Frame(), []string{"precious", "esc again throws away what you typed"}, nil)
+}
+
+// An approval already on GitHub is not posted again to merge, and a merge whose
+// answer got lost is asked about.
+func TestMergeApprovesOnceAndAsksWhatBecameOfIt(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		h := apptest.New(t, widgets)
+		canSubmit(h)
+		h.Reply("gh", apptest.Reply{Args: []string{"pr", "merge"}, Code: 1, Stderr: "unexpected EOF"})
+		h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews/55"}, Stdout: `{"id":55,"state":"APPROVED"}`})
+		h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7", "--jq", ".merged"}, Stdout: fmt.Sprintln(merged)})
+		s := inSizeGo(h)
+		s.Keys("M", "M")
+		if merged {
+			expect(t, s.Frame(), []string{"Merged #7"}, []string{"not merged"})
+			continue
+		}
+		expect(t, s.Frame(), []string{"Approved #7, but not merged"}, nil)
+		s.Keys("M", "M")
+		n := 0
+		for _, c := range reviewCalls(h) {
+			if strings.HasSuffix(c.Args[1], "/events") {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("approved %d times, want once", n)
+		}
+	}
 }

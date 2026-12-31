@@ -311,7 +311,9 @@ func SuggestionBlock(c DraftComment) string {
 // approved says d reached GitHub, even when the merge then failed; note and
 // had are as in Submit.
 func Merge(r *repo.Repo, pr github.PR, d Draft, had []FindingOutcome) (approved bool, note string, err error) {
-	if !pr.ViewerDidAuthor {
+	if len(d.Comments) == 0 && strings.TrimSpace(d.Summary) == "" && approvedHere(r, pr) {
+		approved = true
+	} else if !pr.ViewerDidAuthor {
 		if note, err = Submit(r, pr, "APPROVE", d.Summary, d, had); err != nil {
 			return false, "", err
 		}

@@ -212,6 +212,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() != m.armed {
 			m.disarm() // any other key disarms a twice key
 		}
+	case tea.PasteMsg:
+		m.disarm() // so does more text
 	case tea.MouseClickMsg:
 		return m, m.handleMouseClick(msg)
 	case tea.MouseMotionMsg:
@@ -1270,5 +1272,5 @@ func wrap(s string, w int) []string {
 // noiseSummary is the one line a Noise Change shows instead of its diff.
 func noiseSummary(c *analysis.Change) string {
 	add, del := c.Stat()
-	return fmt.Sprintf("%s · %s · %s +%d -%d", visible(c.File), c.Noise, c.Kind, add, del)
+	return fmt.Sprintf("%s · %s · %s +%d -%d", visible(c.File), c.Noise, c.What(), add, del)
 }

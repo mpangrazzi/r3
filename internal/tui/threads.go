@@ -65,15 +65,21 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			th.all = msg.ts
 			m.invalidateThreads()
 		}
-		th.err = msg.err
+		if msg.err != nil || !th.reply.on { // else why the reply failed stays
+			th.err = msg.err
+		}
 		return nil, true
 	case mutatedMsg:
 		if !m.showing(msg.key) {
 			return nil, true
 		}
 		th.err = msg.err
+		if msg.err != nil && msg.reply { // keep the typed text, and show the thread as GitHub has it
+			th.err = fmt.Errorf("the reply may be on GitHub: look at the thread before you send it again (%w)", msg.err)
+			return m.loadThreads(), true
+		}
 		if msg.err != nil {
-			return nil, true // keep the typed text so it can be retried
+			return nil, true
 		}
 		if msg.reply {
 			th.reply = input{}

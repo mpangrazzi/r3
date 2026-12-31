@@ -97,12 +97,13 @@ func TestOnlyASubmitRecordsAndADraftKeepsItsOriginOverARestart(t *testing.T) {
 func TestTheRecordSaysWhatBecameOfAgentSessionFindings(t *testing.T) {
 	h := apptest.New(t, widgets)
 	canSubmit(h)
-	h.Reply("gh", apptest.Reply{Args: []string{"pr", "merge"}})
 	s, _ := sessionFindings(t, h)
 	s.Keys("enter", "e")
 	typeText(s, " Please.")
-	s.Keys("enter", "c", "c", "S", "esc", "M", "M")
-	expect(t, s.Frame(), []string{"Merged #7"}, []string{"could not record"})
+	s.Keys("enter", "c", "c", "S", "esc", "M")
+	expect(t, s.Frame(), []string{"Overall the change is small.", "read it, then s submits it"}, nil)
+	s.Keys("s", "a", "enter")
+	expect(t, s.Frame(), []string{"Review submitted"}, []string{"could not record"})
 
 	r := lastRecord(t, 1)
 	became(t, r, map[string]string{"This matters: 99 is a magic number. Name it.": app.Edited, "Package doc is missing.": app.Commented})
@@ -175,7 +176,7 @@ func TestAnEditFromAFindingIsFixedUnlessItIsDiscarded(t *testing.T) {
 		did  string
 	}{
 		{"Suggestion", []string{"D", "enter", "esc"}, app.Fixed},
-		{"Suggestion deleted before submitting", []string{"D", "enter", "P", "x", "esc", "esc"}, app.Skipped},
+		{"Suggestion deleted before submitting", []string{"D", "enter", "P", "x", "x", "esc", "esc"}, app.Skipped},
 		{"Commit", []string{"D", "tab", "enter", "enter", "esc"}, app.Fixed},
 		{"discarded", []string{"D", "X", "X", "esc"}, app.Skipped},
 		{"not accepted yet", nil, app.Marked},

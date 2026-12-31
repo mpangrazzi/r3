@@ -65,11 +65,11 @@ var keyTable = sync.OnceValue(func() []keyDef {
 		{"g", "write the Overview", "g twice: the model writes the Overview in 3 levels (the PR's Goal, its Code Areas, each Change's role); opening a PR only loads it from the cache", (*Model).writeOverview},
 		{"G", "analysis settings", "model, effort, and the prompts for the Goal, Code Areas, Insights, Edits and commit messages; saved for every PR", (*Model).openSettings},
 		{"o", "open in editor", "open the current line in $EDITOR in the PR worktree", (*Model).openEditor},
-		{"x", "mark reviewed", "toggle the Reviewed mark of the Change (delete a Draft Comment in the pending review)", (*Model).toggleReviewed},
+		{"x", "mark reviewed", "toggle the Reviewed mark of the Change (x twice: delete a Draft Comment in the pending review)", (*Model).toggleReviewed},
 		{"c", "comment", "in code: add or edit a Draft Comment on the line or selected range", nil},
 		{"S", "suggest change", "in code: suggest a replacement for the line or selected range (RIGHT side)", nil},
 		{"v", "select range", "in code: start a line range; j/k extend, c comments, S suggests, esc cancels", nil},
-		{"P", "pending review", "the pending review: e edit, S suggestion, x delete, m move one that lost its line to the summary, s submit", nil},
+		{"P", "pending review", "the pending review: e edit, S suggestion, x twice delete, m move one that lost its line to the summary, s submit", nil},
 		{"r/R", "reply / resolve", "in code, on a thread: r reply, R resolve or unresolve", nil},
 		{"n", "next unreviewed", "next unreviewed Change (n/N step search hits while a search is kept)", (*Model).nextUnreviewed},
 		{"N", "previous unreviewed", "previous unreviewed Change", (*Model).prevUnreviewed},
@@ -84,7 +84,7 @@ var keyTable = sync.OnceValue(func() []keyDef {
 			return nil
 		}},
 		{"", "signals", "explain this Change's Signals (palette)", func(m *Model) tea.Cmd { m.openSignals(); return nil }},
-		{"Y", "approve", "Y twice: approve the PR on GitHub, with the pending Review's Draft Comments", (*Model).approve},
+		{"Y", "approve", "Y twice: approve the PR on GitHub, with the pending Review's Draft Comments; with a summary, read it first", (*Model).approve},
 		{"M", "approve and merge", "M twice: approve, then merge by your default method, only if the head is still the one you see", (*Model).merge},
 		{"q", "quit", "quit (back to the inbox when opened from it)", nil},
 	}, append(append(insightKeys(), editKeys()...),
@@ -92,7 +92,7 @@ var keyTable = sync.OnceValue(func() []keyDef {
 })
 
 // twice reports whether k is pressed a second time in a row, for a key that
-// costs money or acts on GitHub. The first press says what the second does.
+// costs money, acts on GitHub or throws words away. The first press says what the second does.
 func (m *Model) twice(k, what string) bool {
 	if m.armed == k {
 		m.disarm()

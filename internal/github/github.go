@@ -186,6 +186,11 @@ func MergePR(owner, repo string, number int, headSHA, method string) error {
 		flag = "--merge"
 	}
 	_, err := gh("pr", "merge", strconv.Itoa(number), "-R", owner+"/"+repo, flag, "--match-head-commit", headSHA)
+	if err != nil { // or only the answer got lost
+		if out, serr := gh("api", fmt.Sprintf("repos/%s/%s/pulls/%d", owner, repo, number), "--jq", ".merged"); serr == nil && strings.TrimSpace(string(out)) == "true" {
+			return nil
+		}
+	}
 	return err
 }
 

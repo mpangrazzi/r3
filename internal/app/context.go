@@ -115,7 +115,7 @@ func NoiseFiles(r *analysis.Review, t analysis.Theme) []NoiseFile {
 			continue
 		}
 		idx[c.File] = len(out)
-		out = append(out, NoiseFile{File: c.File, Noise: c.Noise, Kind: c.Kind, Add: add, Del: del})
+		out = append(out, NoiseFile{File: c.File, Noise: c.Noise, Kind: c.What(), Add: add, Del: del})
 	}
 	return out
 }

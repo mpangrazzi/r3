@@ -72,7 +72,7 @@ func TestSubmitAsksGitHubWhatBecameOfAReviewWithNoAnswer(t *testing.T) {
 	}{
 		{"it went out", "APPROVED", false, ""},
 		{"it did not", "PENDING", true, "unexpected EOF"},
-		{"no way to know", "", false, "look at the PR on GitHub before you submit again"},
+		{"no way to know", "", false, "look at the PR there before you submit again"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := apptest.New(t, apptest.PR{Number: 7, Base: map[string]string{"a.go": "package a\n"}, Head: map[string]string{"a.go": "package b\n"}})
@@ -99,5 +99,38 @@ func TestSubmitAsksGitHubWhatBecameOfAReviewWithNoAnswer(t *testing.T) {
 				t.Errorf("the Draft must go only with the Review: %v", serr)
 			}
 		})
+	}
+}
+
+// After "no way to know", the next submit first asks about the earlier Review.
+func TestSubmitDoesNotRepeatAReviewThatWentOutAfterAll(t *testing.T) {
+	const reviews = "repos/acme/widgets/pulls/8/reviews"
+	h := apptest.New(t, apptest.PR{Number: 8, Base: map[string]string{"a.go": "package a\n"}, Head: map[string]string{"a.go": "package b\n"}})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", reviews, "-X", "POST"}, Stdout: `{"id":56}`})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", reviews + "/56/events"}, Code: 1, Stderr: "unexpected EOF"})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", reviews + "/56"}, Code: 1, Stderr: "connection refused"})
+	submit := func() error {
+		_, err := app.Submit(&repo.Repo{Owner: "acme", Name: "widgets"}, github.PR{Number: 8, HeadSHA: "abc"}, "COMMENT", "ok", app.Draft{}, nil)
+		return err
+	}
+	if err := submit(); err == nil {
+		t.Fatal("the first submit must fail")
+	}
+	h.Reply("gh", apptest.Reply{Args: []string{"api", reviews + "/56"}, Stdout: `{"id":56,"state":"COMMENTED"}`})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", reviews + "/56/events"}})
+	if err := submit(); err == nil || !strings.Contains(err.Error(), "is on GitHub after all") {
+		t.Errorf("second submit = %v", err)
+	}
+	n := 0
+	for _, c := range h.Calls("gh") {
+		if len(c.Args) > 1 && c.Args[1] == reviews+"/56/events" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("sent %d times, want 1", n)
+	}
+	if err := submit(); err != nil { // the Reviewer has been told
+		t.Errorf("third submit = %v", err)
 	}
 }

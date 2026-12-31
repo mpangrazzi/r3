@@ -632,7 +632,7 @@ func (m *Model) withDrafts() string {
 
 // openReview shows the pending Review, where s submits it.
 func (m *Model) openReview() {
-	m.rv.phase, m.rv.sel, m.rv.err, m.rv.fromReview = reviewing, 0, nil, false
+	m.rv.phase, m.rv.sel, m.rv.top, m.rv.err, m.rv.fromReview = reviewing, 0, 0, nil, false
 	m.saveDraft()
 }
 

@@ -66,6 +66,9 @@ type Change struct {
 	Unnamed bool
 }
 
+// newMode is how the Mode of a permission change begins.
+const newMode = "mode "
+
 // What is c's Kind, with its Mode if there is something to say.
 func (c *Change) What() string {
 	if c.Mode == "" {
@@ -82,7 +85,7 @@ func fileMode(f *gitdiff.File) string {
 	case f.IsNew || f.IsDelete || f.NewMode == 0 || f.NewMode == f.OldMode:
 		return ""
 	}
-	return fmt.Sprintf("mode %o → %o", f.OldMode&0o777, f.NewMode&0o777)
+	return fmt.Sprintf(newMode+"%o → %o", f.OldMode&0o777, f.NewMode&0o777)
 }
 
 // Stat counts c's added and deleted lines.
@@ -336,9 +339,6 @@ func contentID(c *Change, identity string) string {
 	buf = append(buf, 0)
 	buf = append(buf, identity...)
 	buf = append(buf, 0)
-	if c.Mode != "" {
-		buf = append(append(buf, c.Mode...), 0)
-	}
 	h.Write(buf)
 	for _, l := range c.Lines {
 		if l.Kind != ' ' {

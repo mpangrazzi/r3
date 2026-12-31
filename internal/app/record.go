@@ -224,6 +224,22 @@ func plainText(s string) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
+// approvedHere reports whether the Reviewer's last Review from r3 approved pr
+// at its head and still stands, so that a merge need not approve it again.
+func approvedHere(r *repo.Repo, pr github.PR) bool {
+	path, err := store.State("record", r.Owner, r.Name, strconv.Itoa(pr.Number)+".json")
+	var p prRecord
+	if err != nil || store.ReadJSON(path, &p) != nil || len(p.Reviews) == 0 {
+		return false
+	}
+	last := p.Reviews[len(p.Reviews)-1]
+	if last.Verdict != "APPROVE" || last.HeadSHA != pr.HeadSHA {
+		return false
+	}
+	state, err := github.ReviewState(r.Owner, r.Name, pr.Number, last.ReviewID)
+	return err == nil && state == "APPROVED"
+}
+
 // updateRecord changes PR n's record file with f, under a lock, so that two r3
 // processes do not lose each other's Reviews. It leaves a file it cannot read
 // alone.
