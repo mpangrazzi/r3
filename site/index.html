@@ -6,6 +6,16 @@
 <link rel="canonical" href="https://getr3.dev/">
 <title>r3: review pull requests by what they do</title>
 <meta name="description" content="r3 is a terminal app for reviewing GitHub pull requests. It makes big PRs easier to review: read the Goal, skim the Code Areas, and open only the code that needs you.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="r3">
+<meta property="og:url" content="https://getr3.dev/">
+<meta property="og:title" content="r3: review pull requests by what they do">
+<meta property="og:description" content="A terminal app for reviewing GitHub pull requests. Read the Goal, skim the Code Areas, and open only the code that needs you.">
+<meta property="og:image" content="https://getr3.dev/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="660">
+<meta property="og:image:alt" content="r3's PR Map: a pull request's Changes grouped into Code Areas, with its Goal on top">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0e16" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f7f8fb" media="(prefers-color-scheme: light)">
@@ -942,7 +952,7 @@ Accept this Lesson? [y/N]<!-- /frame:learn --></pre></div>
     <div class="providers reveal">
       <div class="providers-copy">
         <h3>Use the agent you already have.</h3>
-        <p>By default r3 runs every LLM job with <code>claude -p</code>, kept apart from the PR's own Claude config. <code>codex</code> and <code>agy</code> work with your own login too, and HTTP providers can write the Overview and most Insights. r3 sends the PR's code to a third-party service only when you pick that provider.</p>
+        <p>By default r3 runs every LLM job with <code>claude -p</code>, kept apart from the PR's own Claude config. <code>codex</code> and <code>agy</code> work with your own login too, and HTTP providers can write the Overview and most Insights. Opening a PR sends nothing to a model. The Overview, the Insights a model runs, and Edits send code to your provider: Anthropic by default, through <code>claude</code>. Agent Sessions always run on <code>claude</code>.</p>
         <p class="small"><code>--provider</code>: claude, codex, agy, anthropic, openai, deepseek, openrouter, ollama, openai-compat</p>
       </div>
       <div class="table-wrap" tabindex="0" role="region" aria-label="What each provider can do">
@@ -1076,7 +1086,11 @@ Accept this Lesson? [y/N]<!-- /frame:learn --></pre></div>
       </details>
       <details>
         <summary>Does my code leave my machine?</summary>
-        <p>r3 itself runs locally and reads the PR through git and <code>gh</code>. The LLM features send the code to whichever agent or provider you pick: <code>claude</code> by default, or <code>codex</code>, <code>agy</code>, or an HTTP provider such as <code>ollama</code>, which can run on your machine. <code>r3 learn</code> sends your past review comments, and the lines of code they are on, to <code>claude</code>, after you say yes.</p>
+        <p>Not when you open a PR. r3 runs locally and reads the PR through git and <code>gh</code>. The LLM features send the code to whichever agent or provider you pick: <code>claude</code> (Anthropic) by default, or <code>codex</code>, <code>agy</code>, or an HTTP provider such as <code>ollama</code>, which can run on your machine. <code>r3 learn</code> sends your past review comments, and the lines of code they are on, to <code>claude</code>, after you say yes.</p>
+      </details>
+      <details>
+        <summary>Other tools group a PR's changes too. What differs in r3?</summary>
+        <p>Copilot, Devin and CodeRabbit also group or summarize the changes of a PR. r3 is open source and runs on your machine, with the model you choose or none. You mark each function, method or type as reviewed, and the mark holds after a force-push as long as that code did not change. r3 doesn't review for you: it never submits a Review by itself.</p>
       </details>
       <details>
         <summary>Which languages get symbol-level Changes?</summary>
