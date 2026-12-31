@@ -265,3 +265,29 @@ func TestAnAnswerForAPRLeftBehindCleansItsDraft(t *testing.T) {
 		t.Errorf("the failure is hidden: note %q, armed %q", m.note, m.armedNote)
 	}
 }
+
+// What r3 asked GitHub or git for one PR can arrive once the Reviewer is on
+// another, or back in the Inbox: it must not change what they see now.
+func TestAnAnswerForAPRLeftBehindDoesNotChangeTheOneOnScreen(t *testing.T) {
+	left, leftWT := github.PR{Number: 7, Title: "left behind", HeadSHA: "h7"}, repo.Worktree{Path: "/wt/7", Head: "h7"}
+	for name, msg := range map[string]tea.Msg{
+		"refresh":        refreshedMsg{n: 7, pr: left, wt: leftWT},
+		"failed refresh": refreshedMsg{n: 7, err: errors.New("offline")},
+		"checkout":       checkedOutMsg{n: 7, wt: leftWT},
+		"threads":        threadsMsg{n: 7, ts: []github.Thread{{ID: "T7"}}},
+		"failed threads": threadsMsg{n: 7, err: errors.New("offline")},
+		"reply":          mutatedMsg{n: 7, reply: true},
+	} {
+		for _, screen := range []screen{reviewScreen, inboxScreen} {
+			m := &Model{repo: &repo.Repo{Owner: "o", Name: "r", Dir: t.TempDir()}, pr: github.PR{Number: 8, Title: "on screen"}, wt: repo.Worktree{Path: "/wt/8", Head: "h8"},
+				screen: screen, rv: reviewState{key: "o/r#8", edit: -1}, th: threadState{reply: input{on: true, text: "typing"}}}
+			if screen == inboxScreen {
+				m.pr.Number, m.inbox = 7, &inboxState{} // the PR last open is still in the Model
+			}
+			_, cmd := m.Update(msg)
+			if m.pr.Title != "on screen" || m.wt.Head != "h8" || m.note != "" || m.err != nil || m.th.all != nil || m.th.err != nil || m.th.reply.text != "typing" || cmd != nil {
+				t.Errorf("%s on screen %d changed the Model: pr %+v, wt %+v, note %q, threads %+v", name, screen, m.pr, m.wt, m.note, m.th)
+			}
+		}
+	}
+}

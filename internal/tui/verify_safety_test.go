@@ -475,15 +475,15 @@ func stepVerify(env *verifyEnv, m *Model, g *verifyGhost, act verifyAction) (inv
 	case actDraftSavedErr:
 		msg = draftSavedMsg{err: verifyErrDraft}
 	case actThreadsErr:
-		msg = threadsMsg{err: verifyErrThreads}
+		msg = threadsMsg{n: m.pr.Number, err: verifyErrThreads}
 	case actNoteMsg:
 		msg = noteMsg("background update")
 	case actRefreshSame:
-		msg = refreshedMsg{pr: m.pr, wt: m.wt}
+		msg = refreshedMsg{n: m.pr.Number, pr: m.pr, wt: m.wt}
 	case actRefreshMoved:
-		msg = refreshedMsg{pr: env.pr1h2, wt: env.wt1h2}
+		msg = refreshedMsg{n: env.pr1h2.Number, pr: env.pr1h2, wt: env.wt1h2}
 	case actRefreshErr:
-		msg = refreshedMsg{err: verifyErrOffline}
+		msg = refreshedMsg{n: m.pr.Number, err: verifyErrOffline}
 	case actSessionsDone:
 		msg = sessionsMsg{s: map[int][]app.AgentSession{
 			1: {{Session: agent.Session{ID: "s1", State: "done"}, PR: 1, Preset: "review"}},

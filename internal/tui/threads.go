@@ -30,13 +30,16 @@ func (m *Model) invalidateThreads() {
 	m.codeCache.valid = false
 }
 
+// threadsMsg is the review threads of PR n.
 type threadsMsg struct {
+	n   int
 	ts  []github.Thread
 	err error
 }
 
-// mutatedMsg reports a finished reply or resolve; err is nil on success.
+// mutatedMsg reports a finished reply or resolve on PR n; err is nil on success.
 type mutatedMsg struct {
+	n     int
 	err   error
 	reply bool
 }
@@ -45,7 +48,7 @@ func (m *Model) loadThreads() tea.Cmd {
 	owner, name, n := m.repo.Owner, m.repo.Name, m.pr.Number
 	return func() tea.Msg {
 		ts, err := github.FetchThreads(owner, name, n)
-		return threadsMsg{ts, err}
+		return threadsMsg{n, ts, err}
 	}
 }
 
@@ -55,6 +58,9 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	th := &m.th
 	switch msg := msg.(type) {
 	case threadsMsg:
+		if !m.showing(msg.n) {
+			return nil, true
+		}
 		if msg.err == nil {
 			th.all = msg.ts
 			m.invalidateThreads()
@@ -62,6 +68,9 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		th.err = msg.err
 		return nil, true
 	case mutatedMsg:
+		if !m.showing(msg.n) {
+			return nil, true
+		}
 		th.err = msg.err
 		if msg.err != nil {
 			return nil, true // keep the typed text so it can be retried
@@ -85,8 +94,8 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			case cancel:
 				th.reply, th.err = input{}, nil
 			case submit:
-				id, body := th.target, th.reply.text
-				return func() tea.Msg { return mutatedMsg{github.ReplyToThread(id, body), true} }, true
+				n, id, body := m.pr.Number, th.target, th.reply.text
+				return func() tea.Msg { return mutatedMsg{n, github.ReplyToThread(id, body), true} }, true
 			}
 			return nil, true
 		}
@@ -104,8 +113,8 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			th.reply, th.target, th.err = input{on: true}, t.ID, nil
 			return nil, true
 		}
-		id, resolved := t.ID, !t.Resolved
-		return func() tea.Msg { return mutatedMsg{github.SetResolved(id, resolved), false} }, true
+		n, id, resolved := m.pr.Number, t.ID, !t.Resolved
+		return func() tea.Msg { return mutatedMsg{n, github.SetResolved(id, resolved), false} }, true
 	}
 	return nil, false
 }

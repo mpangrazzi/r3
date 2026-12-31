@@ -10,12 +10,17 @@ import (
 	"github.com/mpangrazzi/r3/internal/repo"
 )
 
-// refreshedMsg is GitHub's view of a PR painted from the cache.
+// refreshedMsg is GitHub's view of PR n, painted from the cache.
 type refreshedMsg struct {
+	n   int
 	pr  github.PR
 	wt  repo.Worktree
 	err error
 }
+
+// showing reports whether PR n is on screen: what was asked for a PR the
+// Reviewer has left since must not change the one they see now.
+func (m *Model) showing(n int) bool { return m.screen == reviewScreen && m.pr.Number == n }
 
 // refresh checks gh, rereads the PR's metadata and fetches its head, all at
 // once, after a PR was painted from the cache.
@@ -23,13 +28,16 @@ func (m *Model) refresh() tea.Cmd {
 	r, pr, wt := m.repo, m.pr, m.wt
 	return func() tea.Msg {
 		nextPR, wt, err := app.RefreshPR(r, pr, wt)
-		return refreshedMsg{pr: nextPR, wt: wt, err: err}
+		return refreshedMsg{n: pr.Number, pr: nextPR, wt: wt, err: err}
 	}
 }
 
 // refreshed takes GitHub's view in. When the head moved, the Review is
 // reloaded in place, keeping the cursor where it can.
 func (m *Model) refreshed(msg refreshedMsg) tea.Cmd {
+	if !m.showing(msg.n) {
+		return nil
+	}
 	m.disarm()
 	if msg.err != nil {
 		m.note = "Showing the PR as last opened: " + msg.err.Error()

@@ -135,8 +135,9 @@ func Open(dir, arg string, o Options) (*Model, error) {
 	}, nil
 }
 
-// checkedOutMsg says the PR's worktree is ready, at wt.
+// checkedOutMsg says PR n's worktree is ready, at wt.
 type checkedOutMsg struct {
+	n   int
 	wt  repo.Worktree
 	err error
 }
@@ -163,12 +164,13 @@ func (m *Model) Init() tea.Cmd {
 		pruned = func() tea.Msg { app.Prune(r, keep); return nil }
 	}
 	if wt := m.wt; wt.Path != "" { // from the cache: paint it, then ask GitHub
-		return tea.Batch(func() tea.Msg { return checkedOutMsg{wt: wt} }, m.loadThreads(), m.refresh(), pruned, m.ensureSpinner())
+		n := m.pr.Number
+		return tea.Batch(func() tea.Msg { return checkedOutMsg{n: n, wt: wt} }, m.loadThreads(), m.refresh(), pruned, m.ensureSpinner())
 	}
 	r, pr := m.repo, m.pr
 	return tea.Batch(m.loadThreads(), func() tea.Msg {
 		wt, err := app.CheckoutPR(r, pr)
-		return checkedOutMsg{wt, err}
+		return checkedOutMsg{pr.Number, wt, err}
 	}, pruned, m.ensureSpinner())
 }
 
@@ -247,6 +249,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case spinTickMsg:
 		return m, m.handleSpinTick()
 	case checkedOutMsg:
+		if !m.showing(msg.n) {
+			return m, nil
+		}
 		if m.wt, m.err, m.note = msg.wt, msg.err, cmp.Or(msg.wt.Note, m.note); m.err == nil {
 			if m.ag.p.pr.Number == m.pr.Number {
 				baseChanged := m.ag.p.wt.Base != msg.wt.Base
