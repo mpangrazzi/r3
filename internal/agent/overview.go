@@ -194,6 +194,23 @@ func entry(c *analysis.Change) string {
 	return b.String()
 }
 
+// Usable reports whether g says something about r: a Theme with one of r's
+// Changes, or a Goal alone. A small model can answer in the right shape with
+// nothing in it, or with IDs that are not r's.
+func (g OverviewResult) Usable(r *analysis.Review) bool {
+	if len(g.Themes) == 0 {
+		return strings.TrimSpace(g.Goal) != ""
+	}
+	for _, t := range g.Themes {
+		for _, raw := range t.ChangeIDs {
+			if f := strings.Fields(raw); len(f) > 0 && r.Changes[f[0]] != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Apply overlays g on r as a partition of r's Changes: each ID is the first
 // word of its entry, unknown and Noise IDs are dropped, a repeated ID stays in its first Theme, Changes g left out join
 // the Theme holding most of their directory siblings (else "Other"), and r's

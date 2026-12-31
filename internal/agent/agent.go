@@ -110,6 +110,7 @@ var ErrNoClaude = errors.New("claude is not installed")
 var (
 	ErrNotLoggedIn      = errors.New("claude is not logged in. Fix: claude auth login")
 	errOldClaude        = errors.New("this claude is too old for r3. Fix: claude update")
+	errNotTrusted       = errors.New("Claude Code does not trust this clone yet. Fix: run claude in it once, and say yes")
 	errCodexNotLoggedIn = errors.New("codex is not logged in. Fix: codex login (r3 does not use your ~/.codex/config.toml, so a provider set up only there does not count)")
 	errAgyNotLoggedIn   = errors.New("agy is not logged in. Fix: agy login")
 )

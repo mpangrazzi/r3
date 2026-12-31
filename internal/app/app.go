@@ -546,6 +546,9 @@ func RunOverview(ctx context.Context, r *analysis.Review, pr github.PR, wt repo.
 	if err := agent.Run(ctx, job, &out.Result); err != nil {
 		return out, err
 	}
+	if !out.Result.Usable(r) {
+		return OverviewOutput{Omitted: out.Omitted, Total: total}, errors.New("the model's answer names none of the PR's Changes. Fix: use a larger model (G)")
+	}
 	// A Change the digest had no room for says so, also when this is read from the cache.
 	for _, id := range unseen {
 		out.Result.ChangeRoles = append(out.Result.ChangeRoles, agent.OverviewRole{ID: id, Role: "Not seen by the model"})

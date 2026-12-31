@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
 	"github.com/mpangrazzi/r3/internal/proc"
@@ -237,14 +238,47 @@ func (r *Repo) AddWorktree(number int, w Worktree) (Worktree, error) {
 
 // checkoutDetached creates or updates a detached worktree at path pointing to rev.
 func (r *Repo) checkoutDetached(path, rev string) error {
-	if _, err := os.Stat(path); err == nil {
-		_, err = git(path, "checkout", "--quiet", "--detach", rev)
+	if _, err := os.Stat(path); err != nil {
+		if _, err := git(r.Dir, "worktree", "prune"); err != nil {
+			return err
+		}
+		_, err := git(r.Dir, "worktree", "add", "--quiet", "--detach", path, rev)
+		if err == nil {
+			return nil
+		}
+		if _, serr := os.Stat(path); serr != nil {
+			return err
+		}
+	}
+	// Another r3 opening the same PR may still be making the folder.
+	var err error
+	for i := range 10 {
+		if i > 0 {
+			time.Sleep(300 * time.Millisecond)
+		}
+		if err = r.moveWorktree(path, rev); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+// moveWorktree puts the worktree at path on rev.
+func (r *Repo) moveWorktree(path, rev string) error {
+	// Without its own .git, git would act on a repository above path.
+	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
 		return err
 	}
-	if _, err := git(r.Dir, "worktree", "prune"); err != nil {
+	_, err := git(path, "checkout", "--quiet", "--detach", rev)
+	if err == nil {
+		return nil
+	}
+	// The folder may be another clone's, one PR having one folder: bring it
+	// the commit only r has.
+	if _, ferr := git(path, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", r.Dir, rev); ferr != nil {
 		return err
 	}
-	_, err := git(r.Dir, "worktree", "add", "--quiet", "--detach", path, rev)
+	_, err = git(path, "checkout", "--quiet", "--detach", rev)
 	return err
 }
 

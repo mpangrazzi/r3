@@ -127,6 +127,17 @@ func TestAgentSessionRunsThePresetIsolatedInItsOwnWorktree(t *testing.T) {
 	}
 }
 
+// claude names the session's worktree, which r3 has removed by then.
+func TestACloneClaudeDoesNotTrustSaysWhatToDo(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1}) // no Overview
+	h.Reply("claude", apptest.Reply{Args: []string{"agents"}, Stdout: "[]"})
+	h.Reply("claude", apptest.Reply{Args: []string{"--bg"}, Code: 1, Stderr: "Workspace not trusted. Run `claude` in /x/.claude/worktrees/r3-pr7 first"})
+	s := h.Open("7", 140, 40)
+	s.Keys("A", "enter", "enter", "y")
+	expect(t, s.Frame(), []string{"not started: Claude Code does not trust this clone yet. Fix: run claude in it once"}, []string{"worktrees/r3"})
+}
+
 func TestALoggedOutClaudeStartsNoAgentSessionAndSaysHowToLogIn(t *testing.T) {
 	h := apptest.New(t, widgets)
 	h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1}) // no Overview

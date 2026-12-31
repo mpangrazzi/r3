@@ -82,6 +82,9 @@ func background(dir string, args ...string) (string, error) {
 			return id, nil
 		}
 	}
+	if strings.Contains(string(out), "not trusted") { // it names dir, which is gone by the time this shows
+		return "", errNotTrusted
+	}
 	return "", outErr("claude --bg", out, err)
 }
 

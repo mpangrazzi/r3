@@ -214,6 +214,12 @@ func TestDeterministicViewStaysWhenTheOverviewCannotRun(t *testing.T) {
 		{"a failed run", func(h *apptest.Harness) {
 			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1, Stdout: `{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["too many turns"]}`})
 		}, []string{"g", "g"}, "Goal and Code Areas failed: claude: error_max_turns: too many turns"},
+		{"IDs that are not the PR's", func(h *apptest.Harness) {
+			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Stdout: `{"type":"result","subtype":"success","is_error":false,"structured_output":{"goal":"G","themes":[{"title":"T","summary":"","why":"","change_ids":["step_1"]}]}}`})
+		}, []string{"g", "g"}, "Goal and Code Areas failed: the model's answer names none of the PR's Changes. Fix: use a larger model"},
+		{"an empty answer", func(h *apptest.Harness) {
+			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Stdout: `{"type":"result","subtype":"success","is_error":false,"structured_output":{"goal":"","themes":[]}}`})
+		}, []string{"g", "g"}, "Goal and Code Areas failed: the model's answer names none of the PR's Changes. Fix: use a larger model"},
 		{"claude logged out", func(h *apptest.Harness) {
 			h.Reply("claude", apptest.Reply{Args: []string{"-p"}, Code: 1, Stdout: `{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}`})
 		}, []string{"g", "g"}, "Goal and Code Areas failed: claude is not logged in. Fix: claude auth login"},
