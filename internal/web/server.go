@@ -609,6 +609,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/pr/overview", s.handleOverview)
 	mux.HandleFunc("POST /api/pr/reviewed", s.handleReviewed)
 	mux.HandleFunc("GET /api/pr/draft", s.handleGetDraft)
+	mux.HandleFunc("GET /api/pr/about", s.handleAbout)
 	mux.HandleFunc("POST /api/pr/draft/comment", s.handleSaveDraftComment)
 	mux.HandleFunc("DELETE /api/pr/draft/comment", s.handleDeleteDraftComment)
 	mux.HandleFunc("PUT /api/pr/draft/summary", s.handleSaveDraftSummary)
@@ -1090,6 +1091,22 @@ type threadDTO struct {
 	Comments  []commentDTO `json:"comments"`
 }
 
+func toThreadDTO(t *github.Thread, lineIdx int) threadDTO {
+	cs := make([]commentDTO, len(t.Comments))
+	for i, cm := range t.Comments {
+		cs[i] = commentDTO{Author: cm.Author, Body: cm.Body}
+	}
+	return threadDTO{
+		ID:        t.ID,
+		Line:      t.Line,
+		Side:      t.Side,
+		Resolved:  t.Resolved,
+		Outdated:  t.Outdated,
+		LineIndex: lineIdx,
+		Comments:  cs,
+	}
+}
+
 type draftItemDTO struct {
 	Index      int     `json:"index"`
 	Path       string  `json:"path"`
@@ -1192,19 +1209,7 @@ func (s *Server) handleGetChange(w http.ResponseWriter, r *http.Request) {
 	tp := app.PlaceThreads(rev, threads, c)
 	outThreads := make([]threadDTO, 0, tp.Count())
 	appendThread := func(lineIdx int, t *github.Thread) {
-		cs := make([]commentDTO, len(t.Comments))
-		for i, cm := range t.Comments {
-			cs[i] = commentDTO{Author: cm.Author, Body: cm.Body}
-		}
-		outThreads = append(outThreads, threadDTO{
-			ID:        t.ID,
-			Line:      t.Line,
-			Side:      t.Side,
-			Resolved:  t.Resolved,
-			Outdated:  t.Outdated,
-			LineIndex: lineIdx,
-			Comments:  cs,
-		})
+		outThreads = append(outThreads, toThreadDTO(t, lineIdx))
 	}
 	for i := range c.Lines {
 		for _, t := range tp.At[i] {

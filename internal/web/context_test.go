@@ -93,3 +93,36 @@ func TestStateCarriesTheStatusAndWhatIsUnread(t *testing.T) {
 		t.Errorf("a failed status query: %d %+v %q", code, st.Status, st.Error)
 	}
 }
+
+func TestAboutHasTheConversationAndTheThreadsOutsideTheDiff(t *testing.T) {
+	pr := sized
+	pr.Body = "Why it is so.\n<!-- hint -->"
+	h := apptest.New(t, pr)
+	graphql := []string{"api", "graphql"}
+	h.Reply("gh", apptest.Reply{Args: graphql, Has: "reviewThreads(", Stdout: `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
+		{"id":"T1","path":"old.md","diffSide":"RIGHT","line":3,"comments":{"nodes":[{"author":{"login":"alice"},"body":"wrong now"}]}},
+		{"id":"T2","path":"w.go","diffSide":"RIGHT","line":4,"comments":{"nodes":[{"author":{"login":"alice"},"body":"in the diff"}]}}]}}}}}`})
+	h.Reply("gh", apptest.Reply{Args: graphql, Has: "comments(last:100)", Stdout: `{"data":{"repository":{"pullRequest":{
+		"comments":{"totalCount":101,"nodes":[{"author":{"login":"bob"},"body":"Later.","createdAt":"2026-01-03T00:00:00Z"}]},
+		"reviews":{"totalCount":1,"nodes":[{"author":{"login":"carol"},"body":"","state":"APPROVED","submittedAt":"2026-01-02T00:00:00Z"}]}}}}}`})
+	p := openPage(t, h.Clone, "7")
+	p.wait("the threads", func(st stateDTO) bool { return !st.Parsing && st.ThreadsCount == 2 })
+
+	var a aboutDTO
+	p.call("GET", "/api/pr/about", "", &a)
+	if a.Description != "Why it is so." || a.Omitted != 100 || a.Error != "" {
+		t.Errorf("about = %+v", a)
+	}
+	if len(a.Remarks) != 2 || a.Remarks[0].Author != "carol" || a.Remarks[0].Verdict != "approved" || a.Remarks[1].Body != "Later." {
+		t.Errorf("remarks = %+v", a.Remarks)
+	}
+	if len(a.Threads) != 1 || a.Threads[0].Path != "old.md" || a.Threads[0].Comments[0].Body != "wrong now" {
+		t.Errorf("threads = %+v", a.Threads)
+	}
+
+	h.Reply("gh", apptest.Reply{Args: graphql, Has: "comments(last:100)", Code: 1, Stderr: "HTTP 502"})
+	a = aboutDTO{}
+	if code := p.call("GET", "/api/pr/about", "", &a); code != http.StatusOK || !strings.Contains(a.Error, "HTTP 502") || len(a.Threads) != 1 {
+		t.Errorf("a failed conversation hides the rest: %d %+v", code, a)
+	}
+}

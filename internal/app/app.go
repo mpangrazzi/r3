@@ -91,25 +91,7 @@ func ParsePRArg(r *repo.Repo, arg string) (int, error) {
 // GitHub PR description, skipping HTML template comments, markdown headings,
 // badges, and checklist boilerplate.
 func PRDescriptionSummary(body string) string {
-	if strings.Contains(body, "<!--") {
-		var clean strings.Builder
-		clean.Grow(len(body))
-		for rest := body; rest != ""; {
-			start := strings.Index(rest, "<!--")
-			if start < 0 {
-				clean.WriteString(rest)
-				break
-			}
-			clean.WriteString(rest[:start])
-			after := rest[start+4:]
-			_, after0, ok := strings.Cut(after, "-->")
-			if !ok {
-				break
-			}
-			rest = after0
-		}
-		body = clean.String()
-	}
+	body = WithoutHTMLComments(body)
 	var para []string
 	for raw := range strings.SplitSeq(body, "\n") {
 		line := strings.TrimSpace(raw)
@@ -138,6 +120,32 @@ func PRDescriptionSummary(body string) string {
 		}
 	}
 	return out
+}
+
+// WithoutHTMLComments drops what GitHub does not show either: a template's
+// hints, and the state bots keep in their comments. ponytail: one in a code
+// block goes too; parse Markdown if that hides something.
+func WithoutHTMLComments(body string) string {
+	if !strings.Contains(body, "<!--") {
+		return body
+	}
+	var clean strings.Builder
+	clean.Grow(len(body))
+	for rest := body; rest != ""; {
+		start := strings.Index(rest, "<!--")
+		if start < 0 {
+			clean.WriteString(rest)
+			break
+		}
+		clean.WriteString(rest[:start])
+		after := rest[start+4:]
+		_, after0, ok := strings.Cut(after, "-->")
+		if !ok {
+			break
+		}
+		rest = after0
+	}
+	return clean.String()
 }
 
 // DefaultGoal builds a deterministic PR goal from title and description when

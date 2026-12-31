@@ -98,6 +98,7 @@ type Model struct {
 	ins          insightState
 	ed           editState
 	ag           agentsState // Agent Sessions: see agents.go
+	ab           aboutState  // About: see about.go
 	spinIdx      int
 	spinning     bool
 	treeY        int   // top terminal Y of the Theme tree content
@@ -280,6 +281,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.key == m.prKey() {
 			m.gs = msg.st
 		}
+	case aboutMsg:
+		m.aboutLoaded(msg)
 	case refreshedMsg:
 		return m, m.refreshed(msg)
 	case symbolsMsg:
@@ -492,7 +495,7 @@ func (m *Model) resetForPR(pr github.PR, wt repo.Worktree) tea.Cmd {
 	m.disarm()
 	m.screen = reviewScreen
 	m.th = threadState{}
-	m.gs = github.Status{}
+	m.gs, m.ab = github.Status{}, aboutState{}
 	m.invalidateThreads()
 	m.rv = reviewState{edit: -1}
 	m.rd = reviewedState{}

@@ -33,6 +33,7 @@ const Owner, Repo, HeadRef = "acme", "widgets", "feature"
 type PR struct {
 	Number        int
 	Title, Author string
+	Body          string
 	// Fork makes the head branch live in another repository, stranger's;
 	// OrgFork makes an organization own it.
 	Fork, OrgFork bool
@@ -208,7 +209,7 @@ func New(t testing.TB, pr PR) *Harness {
 		h.perm = "READ"
 	}
 	h.meta = map[string]any{
-		"number": pr.Number, "title": pr.Title, "body": "", "maintainerCanModify": pr.MaintainerCanModify, "viewerDidAuthor": pr.Mine,
+		"number": pr.Number, "title": pr.Title, "body": pr.Body, "maintainerCanModify": pr.MaintainerCanModify, "viewerDidAuthor": pr.Mine,
 		"author":    map[string]any{"login": pr.Author},
 		"additions": adds, "deletions": dels, "changedFiles": files,
 		"baseRefName": "main", "headRefName": HeadRef, "headRefOid": headSHA, "isCrossRepository": pr.Fork,

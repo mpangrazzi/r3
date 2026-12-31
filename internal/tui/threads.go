@@ -207,6 +207,9 @@ func (m *Model) nextThread() tea.Cmd {
 	hs := app.UnresolvedSpots(m.review, m.th.all)
 	if len(hs) == 0 {
 		m.note = "no unresolved threads"
+		if n := len(slices.DeleteFunc(app.UnplacedThreads(m.review, m.th.all), func(t github.Thread) bool { return t.Resolved })); n > 0 {
+			m.note += fmt.Sprintf(" in the diff · %d on files outside it: i", n)
+		}
 		return nil
 	}
 	line := -1

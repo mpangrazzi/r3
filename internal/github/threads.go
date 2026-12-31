@@ -21,18 +21,40 @@ type Thread struct {
 	Comments           []Comment
 }
 
-const threadsQuery = `query($owner:String!,$repo:String!,$number:Int!){
+const threadsQuery = `query($owner:String!,$repo:String!,$number:Int!,$after:String){
 repository(owner:$owner,name:$repo){pullRequest(number:$number){
-reviewThreads(first:100){nodes{id isResolved isOutdated line originalLine diffSide path
+reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated line originalLine diffSide path
 comments(first:100){nodes{author{login} body}}}}}}}`
 
 // FetchThreads reads the PR's review threads with their resolved state, which
-// REST cannot give. ponytail: first 100 threads of 100 comments; page when a PR exceeds that.
+// REST cannot give. ponytail: the first 100 comments of a thread; page them too
+// when a thread exceeds that.
 func FetchThreads(owner, repo string, number int) ([]Thread, error) {
+	ts := []Thread{}
+	for after := ""; ; {
+		page, next, err := fetchThreads(owner, repo, number, after)
+		if err != nil {
+			return nil, err
+		}
+		ts = append(ts, page...)
+		if next == "" || next == after {
+			return ts, nil
+		}
+		after = next
+	}
+}
+
+// fetchThreads reads the page of threads after the cursor after, "" for the
+// first, and returns the cursor of the next page, "" for none.
+func fetchThreads(owner, repo string, number int, after string) (ts []Thread, next string, err error) {
 	var data struct {
 		Repository struct {
 			PullRequest struct {
 				ReviewThreads struct {
+					PageInfo struct {
+						HasNextPage bool
+						EndCursor   string
+					}
 					Nodes []struct {
 						ID, Path, DiffSide     string
 						IsResolved, IsOutdated bool
@@ -48,12 +70,18 @@ func FetchThreads(owner, repo string, number int) ([]Thread, error) {
 			}
 		}
 	}
-	if err := graphqlInto(threadsQuery, &data, "parsing review threads", "-f", "owner="+owner, "-f", "repo="+repo, "-F", "number="+strconv.Itoa(number)); err != nil {
-		return nil, err
+	vars := []string{"-f", "owner=" + owner, "-f", "repo=" + repo, "-F", "number=" + strconv.Itoa(number)}
+	if after != "" {
+		vars = append(vars, "-f", "after="+after)
 	}
-	nodes := data.Repository.PullRequest.ReviewThreads.Nodes
-	ts := make([]Thread, 0, len(nodes))
-	for _, n := range nodes {
+	if err := graphqlInto(threadsQuery, &data, "parsing review threads", vars...); err != nil {
+		return nil, "", err
+	}
+	rt := data.Repository.PullRequest.ReviewThreads
+	if rt.PageInfo.HasNextPage {
+		next = rt.PageInfo.EndCursor
+	}
+	for _, n := range rt.Nodes {
 		t := Thread{
 			ID:       n.ID,
 			Path:     n.Path,
@@ -73,7 +101,7 @@ func FetchThreads(owner, repo string, number int) ([]Thread, error) {
 		}
 		ts = append(ts, t)
 	}
-	return ts, nil
+	return ts, next, nil
 }
 
 // ReplyToThread adds a comment to an existing review thread.

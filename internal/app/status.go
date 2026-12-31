@@ -37,3 +37,18 @@ func StatusFlags(st github.Status, head, base, refresh string) []StatusFlag {
 	}
 	return out
 }
+
+// VerdictLabel words the verdict of a Review someone submitted, "" for a comment.
+func VerdictLabel(state string) string {
+	switch state {
+	case "APPROVED":
+		return "approved"
+	case "CHANGES_REQUESTED":
+		return "requested changes"
+	case "COMMENTED":
+		return "reviewed"
+	case "DISMISSED":
+		return "review dismissed"
+	}
+	return ""
+}

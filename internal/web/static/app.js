@@ -969,6 +969,41 @@
     renderKeybar();
   }
 
+  // openAbout shows the PR's description, its conversation and the threads the
+  // diff has no place for, to read only.
+  async function openAbout() {
+    const text = (s) => el('p', { class: 'about-text', text: s });
+    const title = (s) => el('h3', { class: 'elsewhere-title', text: s });
+    els.aboutBody.replaceChildren(text('Loading...'));
+    els.about.showModal();
+    try {
+      const a = await api('/api/pr/about');
+      els.aboutBody.replaceChildren(title('Description'), text(a.description || 'none'));
+      if (ui.state && ui.state.is_commit) return;
+      els.aboutBody.append(title('Conversation'));
+      if (a.error) els.aboutBody.append(text('Could not read it: ' + a.error));
+      if (a.omitted > 0) els.aboutBody.append(text(`${a.omitted} older not shown: read them on GitHub`));
+      if (!a.error && a.remarks.length === 0) els.aboutBody.append(text('none'));
+      for (const m of a.remarks) {
+        els.aboutBody.append(el('div', { class: 'thread-comment' },
+          el('span', { class: 'inline-card-author', text: ['@' + m.author, m.verdict, formatRelative(m.at)].filter(Boolean).join(' · ') }),
+          m.body ? text(m.body) : null
+        ));
+      }
+      if (a.threads.length > 0) els.aboutBody.append(title('Review threads on files outside the diff'));
+      for (const t of a.threads) {
+        const where = [t.line ? `${t.path}:${t.line}` : t.path, t.resolved && 'resolved', t.outdated && 'outdated'];
+        els.aboutBody.append(el('div', { class: 'inline-card' },
+          el('div', { class: 'inline-card-head' }, where.filter(Boolean).join(' · ')),
+          ...t.comments.map((c) => el('div', { class: 'thread-comment' },
+            el('span', { class: 'inline-card-author', text: '@' + c.author }), text(c.body)))
+        ));
+      }
+    } catch (err) {
+      els.aboutBody.replaceChildren(text(err.message));
+    }
+  }
+
   // approvalNotes lists what speaks against approving now.
   function approvalNotes(st) {
     const notes = (st.status || []).filter((f) => f.against).map((f) => f.text);
@@ -1101,6 +1136,7 @@
     els.btnInbox.hidden = !onPR;
     els.topbarPRNav.hidden = !onPR;
     els.btnToggleSidebar.hidden = !onPR || ui.prTab !== 'diff';
+    els.btnAbout.hidden = !onPR;
     els.btnRefresh.hidden = !onPR || st.is_commit;
     els.btnOverview.hidden = !showOverviewBtn;
     els.btnReview.hidden = !onPR || st.is_commit;
@@ -3571,7 +3607,8 @@
       }
     }
     if (ordered.length === 0) {
-      showToast('No unresolved threads in this PR', 'ok');
+      const others = st.unresolved_count || 0;
+      showToast(others > 0 ? `No unresolved threads in the diff, ${others} on files outside it: press i` : 'No unresolved threads in this PR', 'ok');
       return;
     }
     const curIdx = ordered.findIndex((x) => x.id === ui.activeChangeId);
@@ -3704,6 +3741,10 @@
 
   function handleKeydown(ev) {
     if (ev.defaultPrevented) return;
+    if (els.about.open) { // the browser closes it on Escape
+      if (ev.key === 'i') els.about.close();
+      return;
+    }
     if (ev.key === 'Escape') {
       if (ui.armedKey) {
         disarmKey();
@@ -3845,6 +3886,12 @@
         render();
         els.diffFilter.focus();
       }
+      return;
+    }
+
+    if (ev.key === 'i' && st.screen === 'pr') {
+      ev.preventDefault();
+      openAbout();
       return;
     }
 
@@ -4186,6 +4233,9 @@
     els.tabMap = document.getElementById('tab-map');
     els.tabDiff = document.getElementById('tab-diff');
     els.btnRefresh = document.getElementById('btn-refresh');
+    els.btnAbout = document.getElementById('btn-about');
+    els.about = document.getElementById('about');
+    els.aboutBody = document.getElementById('about-body');
     els.btnOverview = document.getElementById('btn-overview');
     els.btnReview = document.getElementById('btn-review');
     els.draftBadge = document.getElementById('draft-badge');
@@ -4273,6 +4323,7 @@
         loadChange(ui.activeChangeId, true);
       }
     });
+    els.btnAbout.addEventListener('click', openAbout);
     els.btnRefresh.addEventListener('click', async () => {
       els.btnRefresh.disabled = true;
       els.btnRefresh.textContent = '';

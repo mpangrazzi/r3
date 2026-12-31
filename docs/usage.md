@@ -29,6 +29,8 @@ From any selection you can:
 
 The header shows the PR's **Status** on GitHub: checks failing, running or passed, conflicts with the base branch, changes requested or approved, and `new commits: ctrl+r` when the head you read is no longer the latest. r3 says nothing about what it cannot find out, for example when your token may not read checks.
 
+Press `i` for **About**: the PR's whole description, its last 100 comments and last 100 Reviews, and the review threads on files outside the diff. It is read-only, and says when older ones are left out. Answer on GitHub (`O`).
+
 Reviewed marks follow the content of each Change. After a force-push, you reread only what changed. You submit the Review from the terminal.
 
 [GLOSSARY.md](../GLOSSARY.md) defines each term.
@@ -83,7 +85,7 @@ Flags can go before or after the argument:
 
 The web UI covers reading, Draft Comments, threads, submitting and approving. Insights, Edits, Presets and Agent Sessions, merging, the `G` settings and prompts, and `r3 learn` are in the terminal only.
 
-Run `r3 serve` to review PRs in your browser with the same local engine, cache, `Reviewed` marks, and `Draft Comments` as the terminal UI. It embeds its static HTML, CSS (with self-contained MIT-licensed OKLab design tokens for light and dark color modes), and vanilla JavaScript directly in the binary. It binds only to loopback (`127.0.0.1`, `::1`, or `localhost`), guards every request for PR data with a per-session random token, checks the `Host` and `Origin`, and opens the Inbox or any PR target directly. Press `?` in the web UI for keyboard shortcuts (`↑`/`↓`/`←`/`→`, `j`/`k`/`h`/`l`, `PgUp`/`PgDn`, `Enter`, `Tab`/`m`, `[`/`]` for Code Areas, `x`, `n`/`N`, `u`, `c`, `S`, `v`, `r`/`R`, `>`, `X X`, `s`, `z`, `P`, `g g` or **Map with AI**, `Y Y`, `T`, `/`, `Cmd/Ctrl+Enter`, `?`, `Esc`).
+Run `r3 serve` to review PRs in your browser with the same local engine, cache, `Reviewed` marks, and `Draft Comments` as the terminal UI. It embeds its static HTML, CSS (with self-contained MIT-licensed OKLab design tokens for light and dark color modes), and vanilla JavaScript directly in the binary. It binds only to loopback (`127.0.0.1`, `::1`, or `localhost`), guards every request for PR data with a per-session random token, checks the `Host` and `Origin`, and opens the Inbox or any PR target directly. Press `?` in the web UI for keyboard shortcuts (`↑`/`↓`/`←`/`→`, `j`/`k`/`h`/`l`, `PgUp`/`PgDn`, `Enter`, `Tab`/`m`, `[`/`]` for Code Areas, `x`, `n`/`N`, `u`, `c`, `S`, `v`, `r`/`R`, `>`, `i`, `X X`, `s`, `z`, `P`, `g g` or **Map with AI**, `Y Y`, `T`, `/`, `Cmd/Ctrl+Enter`, `?`, `Esc`).
 
 ## Run a Preset as an Agent Session
 
@@ -197,6 +199,7 @@ The main keys:
 | `{` `}` | Previous or next PR in a stack |
 | `o`, `O` | Open the current diff file and line in `$EDITOR` (or `$VISUAL`), open the PR on GitHub |
 | `g` twice, `G`, `T` | Have the model write the Overview (Goal, Code Areas, Change roles), analysis settings and prompts, next colors |
+| `i` | About: the PR's description, its conversation, and the review threads on files outside the diff |
 | `q` | Quit, or go back to the inbox |
 
 ## Mouse
