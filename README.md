@@ -20,9 +20,11 @@ GitHub shows a pull request as files in alphabetical order. In a 300-file PR, th
 
 - **Goal**: a short explanation of what the PR is for. You read it first, so you know what to check the code against.
 - **Code Areas**: about six groups of Changes that serve one purpose, across files. They're ranked by how much attention they need, and each says what to verify. Noise (lockfiles, generated code, renames) always comes last.
-- **Changes**: one per changed function, method, or type, with a highlighted diff and before/after complexity Signals.
+- **Changes**: one per changed function, method, or type, with a highlighted diff and before/after complexity Signals. r3 parses Go, Python, JavaScript, TypeScript, and TSX; in other languages, a Change is a diff hunk.
 
 Press `g` twice and an LLM writes the Overview, in three levels: the Goal, the Code Areas, and the role of each Change. Opening a PR runs no model, so an easy PR costs nothing. With `--no-llm`, r3 uses the PR title and description and groups Changes by directory or file type. Diffs, Signals, and Reviewed marks still work.
+
+Opening a PR sends nothing to a model. The Overview, the Insights a model runs, Edits, and Agent Sessions send code to your model's provider: Anthropic, through `claude`, unless you [pick another](docs/configuration.md#what-is-sent-to-a-model).
 
 Work through the Code Areas top down, mark each Change as reviewed, and stop when what's left is Noise. For an easy PR, press `Y` twice to approve it, or `M` twice to approve and merge it. Reviewed marks follow the code, so after a force-push you reread only what changed.
 
@@ -46,10 +48,10 @@ Or install the [latest release](https://github.com/mpangrazzi/r3/releases/latest
 curl -fsSL https://mpangrazzi.github.io/r3/install.sh | bash
 ```
 
-To install a specific release with the script, set `R3_VERSION` to its tag. Versions before v0.15.1 have a known security problem:
+To install a specific release with the script, set `R3_VERSION` to its tag from the [releases page](https://github.com/mpangrazzi/r3/releases). Versions before v0.15.1 have a known security problem:
 
 ```sh
-curl -fsSL https://mpangrazzi.github.io/r3/install.sh | R3_VERSION=v0.16.0 bash
+curl -fsSL https://mpangrazzi.github.io/r3/install.sh | R3_VERSION=vX.Y.Z bash
 ```
 
 For direct downloads, `go install`, and building from source, see [Install r3](docs/install.md).
