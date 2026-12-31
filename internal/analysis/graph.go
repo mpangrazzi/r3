@@ -266,10 +266,14 @@ func cleanSymbol(sym string) string {
 	if sym == "" || strings.Contains(sym, ":") || strings.Contains(sym, "/") || strings.Contains(sym, " ") {
 		return ""
 	}
-	if i := strings.LastIndexByte(sym, '.'); i >= 0 {
-		sym = sym[i+1:]
-	}
-	return sym
+	return BaseName(sym)
+}
+
+// BaseName is what code calls the symbol: Move for (*Point).Move, and x for
+// the setter and the deleter of a Python property, Box.x.setter.
+func BaseName(sym string) string {
+	sym = strings.TrimSuffix(strings.TrimSuffix(sym, ".setter"), ".deleter")
+	return sym[strings.LastIndexByte(sym, '.')+1:]
 }
 
 // scanTokens yields each identifier in text and whether '(' immediately follows it.

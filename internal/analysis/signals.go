@@ -103,9 +103,10 @@ type langIDs struct {
 	fName, fReceiver, fType, fValue, fBody, fOperator uint16
 	fGuard, fAlternative, fFunction, fLeft, fRight    uint16
 	fLabel, fConsequence, fParameters, fParameter     uint16
-	fPattern                                          uint16
+	fPattern, fKey                                    uint16
 
 	variableDeclarator, exportStmt uint16
+	pair, assignExpr               uint16
 	funcDecl, methodDecl, funcDef  uint16
 	genFuncDecl, methodDef         uint16
 	identifier, comment, parenExpr uint16
@@ -262,9 +263,12 @@ func newJSIDs(l *sitter.Language) langIDs {
 		fParameters: l.FieldIdForName("parameters"),
 		fParameter:  l.FieldIdForName("parameter"),
 		fPattern:    l.FieldIdForName("pattern"),
+		fKey:        l.FieldIdForName("key"),
 
 		variableDeclarator: kindID(l, "variable_declarator"),
 		exportStmt:         kindID(l, "export_statement"),
+		pair:               kindID(l, "pair"),
+		assignExpr:         kindID(l, "assignment_expression"),
 		funcDecl:           kindID(l, "function_declaration"),
 		genFuncDecl:        kindID(l, "generator_function_declaration"),
 		methodDef:          kindID(l, "method_definition"),
@@ -916,9 +920,13 @@ func funcNode(ids *langIDs, n *sitter.Node, kid uint16) *sitter.Node {
 		if kid != 0 {
 			return n
 		}
-	case ids.variableDeclarator:
+	case ids.variableDeclarator, ids.pair, ids.exportStmt:
 		if kid != 0 {
 			return n.ChildByFieldId(ids.fValue)
+		}
+	case ids.assignExpr:
+		if kid != 0 {
+			return n.ChildByFieldId(ids.fRight)
 		}
 	}
 	return nil
@@ -942,10 +950,10 @@ func signals(g *grammar, before, after []int) []Signal {
 }
 
 // changeSignals is the Signals of a Change of kind in file, given its symbol
-// on each side.
+// on each side; none when a side has several symbols of its name.
 func changeSignals(file, kind string, base, head *symbol) []Signal {
 	g := grammars[path.Ext(file)]
-	if g == nil || head == nil || kind == "deleted" {
+	if g == nil || head == nil || kind == "deleted" || base == nil && kind != "added" {
 		return nil
 	}
 	var before []int
