@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mpangrazzi/r3/internal/app"
@@ -154,5 +155,63 @@ func TestServeKeepsWhatAnotherR3DidToTheDraftAndMarks(t *testing.T) {
 	call("POST", "/api/pr/reviewed", map[string]any{"change_id": y, "reviewed": true}, &st)
 	if st.Progress.Done != 2 {
 		t.Errorf("another r3's mark is lost: %+v", st.Progress)
+	}
+}
+
+func TestServeMovesDraftCommentsWithTheirLines(t *testing.T) {
+	body := func(calls ...string) map[string]string {
+		return map[string]string{"a.go": "package p\n\nfunc A() {\n\t" + strings.Join(calls, "()\n\t") + "()\n}\n"}
+	}
+	h := apptest.New(t, apptest.PR{Number: 7, Base: body("one", "two", "three"), Head: body("one", "two", "dangerous", "three")})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews", "-X", "POST"}, Stdout: `{"id":42}`})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews/42/events"}})
+	srv, call := serve(t, h)
+	st := parsed(t, srv)
+	var detail changeDetailDTO
+	call("GET", "/api/change?id="+st.Areas[0].ChangeIDs[0], nil, &detail)
+	var d app.Draft
+	add := func(line int, text string) int {
+		return call("POST", "/api/pr/draft/comment", map[string]any{"index": -1, "path": "a.go", "side": "RIGHT", "line": line, "body": text,
+			"head": detail.HeadSHA, "base": detail.BaseSHA}, &d)
+	}
+	push := func(calls ...string) {
+		t.Helper()
+		h.MoveHead(body(calls...))
+		call("POST", "/api/pr/refresh", nil, nil)
+		st = parsed(t, srv)
+	}
+	add(6, "early")
+	push("setup", "one", "two", "dangerous", "three")
+	add(6, "typed on the old version") // the composer was open when the refresh landed
+	if len(d.Comments) != 2 || d.Comments[0].Line != 7 || d.Comments[1].Line != 7 || d.Comments[1].Head != st.HeadSHA || d.Comments[1].Text[0] != "\tdangerous()" {
+		t.Errorf("not on the line they are about: %+v", d.Comments)
+	}
+	if code := call("POST", "/api/pr/draft/comment", map[string]any{"index": -1, "path": "a.go", "side": "RIGHT", "line": 6, "body": "x", "head": "--output=/tmp/x"}, nil); code != http.StatusBadRequest {
+		t.Errorf("a head that is no commit = %d", code)
+	}
+
+	push("setup", "one", "two", "safer", "three")
+	call("GET", "/api/pr/draft", nil, &d)
+	if d.Lost() != 2 {
+		t.Fatalf("not lost: %+v", d.Comments)
+	}
+	call("GET", "/api/change?id="+st.Areas[0].ChangeIDs[0], nil, &detail)
+	if len(detail.Drafts) != 0 {
+		t.Errorf("shown on a line they are not about: %+v", detail.Drafts)
+	}
+	submit := map[string]any{"head_sha": st.HeadSHA, "event": "COMMENT", "summary": "ok"}
+	for _, path := range []string{"/api/pr/review/submit", "/api/pr/approve"} {
+		if code := call("POST", path, submit, nil); code != http.StatusConflict {
+			t.Errorf("%s with lost comments = %d", path, code)
+		}
+	}
+	d = app.Draft{}
+	call("DELETE", "/api/pr/draft/comment?index=0&path=a.go&was=early&to=summary", nil, &d)
+	if len(d.Comments) != 1 || d.Summary != "a.go:7: early" {
+		t.Errorf("moved to the summary: %+v", d)
+	}
+	call("DELETE", "/api/pr/draft/comment?index=0", nil, nil)
+	if code := call("POST", "/api/pr/review/submit", submit, nil); code != http.StatusOK {
+		t.Errorf("submit = %d", code)
 	}
 }

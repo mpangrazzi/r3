@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -11,6 +10,7 @@ import (
 
 	"github.com/mpangrazzi/r3/internal/analysis"
 	"github.com/mpangrazzi/r3/internal/app"
+	"github.com/mpangrazzi/r3/internal/github"
 )
 
 // phase is where the Reviewer is in writing and sending a Review.
@@ -76,8 +76,8 @@ func (m *Model) syncDraft() {
 	p, err := app.DraftPath(m.repo.Owner, m.repo.Name, m.pr.Number)
 	if err == nil {
 		m.rv.path = p
-		m.rv.draft, err = app.LoadDraft(p)
-		m.rv.disk = m.rv.draft
+		m.rv.disk, err = app.LoadDraft(p)
+		m.rv.draft = m.rv.disk.WrittenOn(m.wt)
 	}
 	m.rv.err = err
 }
@@ -87,12 +87,12 @@ func (m *Model) syncDraft() {
 // writes out of order would lose a comment.
 func (m *Model) saveDraft() (changed bool) {
 	m.codeCache.valid = false
-	d, err := app.SyncDraft(m.rv.path, m.rv.disk, m.rv.draft)
+	d, err := app.SyncDraft(m.repo, m.reviewWT, m.rv.path, m.rv.disk, m.rv.draft)
 	if err != nil {
 		m.rv.err = err
 		return false
 	}
-	changed = !reflect.DeepEqual(d, m.rv.draft)
+	changed = !d.Same(m.rv.draft)
 	m.setDraft(d)
 	m.rv.disk = d
 	return changed
@@ -106,13 +106,47 @@ func (m *Model) setDraft(d app.Draft) {
 		if i < 0 || i >= len(rv.draft.Comments) {
 			return -1
 		}
-		return slices.IndexFunc(d.Comments, func(c app.DraftComment) bool { return reflect.DeepEqual(rv.draft.Comments[i], c) })
+		if i < len(d.Comments) && app.SameComment(rv.draft.Comments[i], d.Comments[i]) {
+			return i
+		}
+		return slices.IndexFunc(d.Comments, func(c app.DraftComment) bool { return app.SameComment(rv.draft.Comments[i], c) })
 	}
 	rv.edit = at(rv.edit)
 	if i := at(rv.sel); i >= 0 {
 		rv.sel = i
 	}
 	rv.draft, rv.sel = d, clamp(rv.sel, 0, max(0, len(d.Comments)-1))
+}
+
+// moveDraft puts the Draft, and a comment being typed, on the lines of the
+// Review now on screen.
+func (m *Model) moveDraft() {
+	m.reviewWT = m.wt
+	if m.IsCommit() || m.review == nil {
+		return
+	}
+	m.syncDraft()
+	rv := &m.rv
+	was := rv.draft.Lost()
+	m.saveDraft()
+	if n := rv.draft.Lost() - was; n > 0 {
+		m.note = strings.TrimPrefix(fmt.Sprintf("%s · %d Draft %s lost in the push: see P", m.note, n, plural(n, "Comment")), " · ")
+	}
+	if rv.phase != composing && rv.phase != suggesting {
+		return
+	}
+	one, _ := app.Reanchor(m.repo, m.reviewWT, app.Draft{Comments: []app.DraftComment{rv.target}})
+	if rv.target = one.Comments[0]; !rv.target.Lost || rv.fromReview {
+		return
+	}
+	// There is no line left to type under: keep what was typed.
+	if rv.phase == suggesting {
+		rv.target.Suggestion = &rv.in.text
+	} else {
+		rv.target.Body = rv.in.text
+	}
+	m.putDraft()
+	rv.phase, m.note = reading, "The line you were writing on changed: P holds what you wrote"
 }
 
 // putDraft puts the comment just written into the Draft.
@@ -136,7 +170,9 @@ func (m *Model) selection() (lo, hi int) {
 
 // targetFor builds the comment target for lines lo..hi of the current Change.
 func (m *Model) targetFor(lo, hi int) (app.DraftComment, bool) {
-	return app.TargetFor(m.change(), lo, hi)
+	d, ok := app.TargetFor(m.change(), lo, hi)
+	d.Head, d.Base = m.reviewWT.Head, m.reviewWT.Base
+	return d, ok
 }
 
 type draftKey struct {
@@ -149,7 +185,7 @@ func (m *Model) draftIndex(file string) (map[draftKey][]int, bool) {
 	var idx map[draftKey][]int
 	for i := range m.rv.draft.Comments {
 		dc := m.rv.draft.Comments[i]
-		if dc.Path != file {
+		if dc.Path != file || dc.Lost {
 			continue
 		}
 		if idx == nil {
@@ -464,7 +500,7 @@ func (m *Model) approve() tea.Cmd {
 		return nil
 	}
 	key, path := m.startActing(verb), m.rv.path
-	r, pr, d, had := m.repo, m.pr, m.rv.draft, m.outcomes()
+	r, pr, d, had := m.repo, m.shownPR(), m.rv.draft, m.outcomes()
 	return func() tea.Msg {
 		note, err := app.Submit(r, pr, "APPROVE", d.Summary, d, had)
 		msg := actedMsg{key: key, path: path, note: fmt.Sprintf("Approved #%d%s", pr.Number, note), err: err}
@@ -502,7 +538,7 @@ func (m *Model) merge() tea.Cmd {
 		return nil
 	}
 	key, path := m.startActing(verb), m.rv.path
-	r, pr, d, had := m.repo, m.pr, m.rv.draft, m.outcomes()
+	r, pr, d, had := m.repo, m.shownPR(), m.rv.draft, m.outcomes()
 	return func() tea.Msg {
 		approved, note, err := app.Merge(r, pr, d, had)
 		if err != nil {
@@ -520,11 +556,26 @@ func (m *Model) merge() tea.Cmd {
 // r3 could post the same comments again. When that changed it, a key pressed
 // once asks again.
 func (m *Model) draftReady() bool {
+	if m.reviewWT.Head == "" {
+		m.note = "the diff has not loaded yet"
+		return false
+	}
 	m.rv.err = nil
 	if m.saveDraft() {
 		m.disarm()
 	}
+	if m.rv.err == nil {
+		m.rv.err = m.rv.draft.Ready(m.reviewWT.Head)
+	}
 	return m.rv.err == nil
+}
+
+// shownPR is the PR at the head on screen, the one the Reviewer read: GitHub
+// can have a newer one.
+func (m *Model) shownPR() github.PR {
+	pr := m.pr
+	pr.HeadSHA = m.reviewWT.Head
+	return pr
 }
 
 // withDrafts names the pending Review's Draft Comments an approval carries.
@@ -607,6 +658,7 @@ func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 			rv.err = fmt.Errorf("%s", errMsg)
 			return nil, true
 		}
+		t.Head, t.Base = m.reviewWT.Head, m.reviewWT.Base
 		rv.target, rv.edit, rv.fromReview = t, -1, false
 		rv.in = input{on: true, text: orig, multi: true, allowEmpty: true}
 		rv.phase, rv.err = suggesting, nil
@@ -668,8 +720,13 @@ func (m *Model) reviewingKey(k string) (tea.Cmd, bool) {
 		}
 	case "o":
 		return m.openEditor(), true
+	case "m":
+		if n > 0 && rv.draft.Comments[rv.sel].Lost {
+			m.setDraft(rv.draft.ToSummary(rv.sel))
+			m.saveDraft()
+		}
 	case "s":
-		if !m.busyActing() {
+		if !m.busyActing() && m.draftReady() {
 			rv.phase, rv.err = choosing, nil
 		}
 	}
@@ -690,7 +747,7 @@ func (m *Model) summaryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		rv.phase = submitting
-		key, r, pr, event, d, had := rv.key, m.repo, m.pr, rv.event, rv.draft, m.outcomes()
+		key, r, pr, event, d, had := rv.key, m.repo, m.shownPR(), rv.event, rv.draft, m.outcomes()
 		return func() tea.Msg {
 			note, err := app.Submit(r, pr, event, body, d, had)
 			return submittedMsg{key, note, d, err}

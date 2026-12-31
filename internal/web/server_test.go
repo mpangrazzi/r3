@@ -825,6 +825,7 @@ func TestConcurrentSubmitAndDraftConflict(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode
 	}
+	srv.bg.Wait() // the diff the comment is on
 	if code := do("POST", "/api/pr/draft/comment", `{"index":-1,"path":"w.go","side":"RIGHT","line":2,"body":"Inline"}`); code != http.StatusOK {
 		t.Fatalf("seed draft = %d", code)
 	}

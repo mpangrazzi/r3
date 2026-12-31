@@ -356,26 +356,57 @@ func filePlace(f *gitdiff.File) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// RightLines is, per file, the head line numbers a git patch shows: added
-// and context lines, the lines GitHub takes a review comment on.
-func RightLines(diff string) (map[string]map[int]bool, error) {
+// FileLines are the lines of one file a git patch shows on each side, changed
+// and context lines: the ones GitHub takes a review comment on. Old is the
+// file's name in the base.
+type FileLines struct {
+	Old         string
+	Left, Right map[int]bool
+}
+
+// DiffLines is the FileLines of each file of a git patch, by the name the
+// Changes in it have.
+func DiffLines(diff string) (map[string]FileLines, error) {
 	files, _, err := gitdiff.Parse(strings.NewReader(diff))
 	if err != nil {
 		return nil, fmt.Errorf("parsing diff: %w", err)
 	}
-	out := map[string]map[int]bool{}
+	out := map[string]FileLines{}
 	for _, f := range files {
+		fl := FileLines{f.OldName, map[int]bool{}, map[int]bool{}}
 		for _, frag := range f.TextFragments {
-			if f.IsDelete || frag.NewLines == 0 {
-				continue
+			for n := range frag.OldLines {
+				fl.Left[int(frag.OldPosition+n)] = true
 			}
-			if out[f.NewName] == nil {
-				out[f.NewName] = map[int]bool{}
-			}
-			for n := frag.NewPosition; n < frag.NewPosition+frag.NewLines; n++ {
-				out[f.NewName][int(n)] = true
+			for n := range frag.NewLines {
+				fl.Right[int(frag.NewPosition+n)] = true
 			}
 		}
+		out[cmp.Or(f.NewName, f.OldName)] = fl
 	}
 	return out, nil
+}
+
+// LineMap says where each line of a file went, from the patch of that file
+// alone with no context lines (git diff -U0): 0 when it was edited or deleted.
+func LineMap(diff string) (func(line int) int, error) {
+	files, _, err := gitdiff.Parse(strings.NewReader(diff))
+	if err != nil {
+		return nil, fmt.Errorf("parsing diff: %w", err)
+	}
+	return func(line int) int {
+		moved := 0
+		for _, f := range files {
+			for _, frag := range f.TextFragments {
+				first, n := int(frag.OldPosition), int(frag.OldLines)
+				switch {
+				case n > 0 && line >= first && line < first+n:
+					return 0
+				case n > 0 && line >= first, n == 0 && line > first: // git puts an insertion after first
+					moved += int(frag.NewLines) - n
+				}
+			}
+		}
+		return line + moved
+	}, nil
 }

@@ -261,6 +261,7 @@ func RemoveAgentSession(r *repo.Repo, s AgentSession) error {
 type SessionReview struct {
 	ID       string          `json:"id"` // the session's short id
 	PR       int             `json:"pr"`
+	Head     string          `json:"head,omitempty"` // the PR head whose lines the Findings are on; missing from an older r3
 	Preset   string          `json:"preset"`
 	Summary  string          `json:"summary"`
 	Findings []agent.Finding `json:"findings"`
@@ -378,12 +379,16 @@ func ReviewOf(ctx context.Context, r *repo.Repo, wt repo.Worktree, s AgentSessio
 	if s.SessionID == "" {
 		return rv, errors.New("the session has not started yet")
 	}
-	right, err := diffLines(r, wt)
+	diff, err := r.Diff(wt)
+	if err != nil {
+		return rv, err
+	}
+	files, err := analysis.DiffLines(diff)
 	if err != nil {
 		return rv, err
 	}
 	var res agent.FindingsResult
-	if err := agent.Run(ctx, agent.FindingsJob(s.Session, wt.Path, lineRanges(right), CommentStyle()), &res); err != nil {
+	if err := agent.Run(ctx, agent.FindingsJob(s.Session, wt.Path, lineRanges(files), CommentStyle()), &res); err != nil {
 		return rv, err
 	}
 	for _, f := range res.Findings {
@@ -391,18 +396,10 @@ func ReviewOf(ctx context.Context, r *repo.Repo, wt repo.Worktree, s AgentSessio
 			rv.Findings = append(rv.Findings, agent.Finding{Insight: findingsLabel + s.ID, File: f.File, Line: f.Line, Text: c})
 		}
 	}
-	rv.Findings = agent.Anchor(wt.Path, rv.Findings)
+	rv.Findings, rv.Head = agent.Anchor(wt.Path, rv.Findings), wt.Head
 	rv.Proposed = slices.Clone(rv.Findings)
 	rv.Summary = strings.TrimSpace(res.Summary)
 	return rv, store.WriteJSON(path, rv)
-}
-
-func diffLines(r *repo.Repo, wt repo.Worktree) (map[string]map[int]bool, error) {
-	diff, err := r.Diff(wt)
-	if err != nil {
-		return nil, err
-	}
-	return analysis.RightLines(diff)
 }
 
 // Origin is the Origin of rv's Finding i.
@@ -515,11 +512,19 @@ func SendSession(r *repo.Repo, wt repo.Worktree, rv SessionReview, fixes []repo.
 	return rv, sent, errors.Join(err, SaveReview(r, rv))
 }
 
-// draftComments drafts rv's Findings at idx: each one on a line GitHub shows
-// in wt's diff becomes a Draft Comment, and the others join the text for the
-// Review's summary, after rv's own summary the first time.
+// draftComments drafts rv's Findings at idx: each one whose line GitHub shows
+// in wt's diff, wherever it moved since, becomes a Draft Comment, and the
+// others join the text for the Review's summary, after rv's own summary the
+// first time.
 func draftComments(r *repo.Repo, wt repo.Worktree, rv SessionReview, idx []int) (Sent, error) {
-	right, err := diffLines(r, wt)
+	var found Draft
+	for _, i := range idx {
+		f := rv.Findings[i]
+		// Lost until Reanchor finds its line in the diff.
+		found.Comments = append(found.Comments, DraftComment{Path: f.File, Side: "RIGHT", Line: f.Line, Body: f.Text,
+			Head: cmp.Or(rv.Head, wt.Head), Base: wt.Base, Lost: true})
+	}
+	found, err := Reanchor(r, wt, found)
 	if err != nil {
 		return Sent{}, err
 	}
@@ -529,10 +534,11 @@ func draftComments(r *repo.Repo, wt repo.Worktree, rv SessionReview, idx []int) 
 		rest = append(rest, rv.Summary)
 		s.SummaryFrom = append(s.SummaryFrom, Origin{agent.Finding{Insight: findingsLabel + rv.ID, Text: rv.Summary}, rv.Preset})
 	}
-	for _, i := range idx {
+	for k, i := range idx {
 		f, o := rv.Findings[i], rv.Origin(i)
-		if right[f.File][f.Line] {
-			s.Comments = append(s.Comments, DraftComment{Path: f.File, Side: "RIGHT", Line: f.Line, Body: f.Text, Origin: &o})
+		if c := found.Comments[k]; !c.Lost {
+			c.Origin = &o
+			s.Comments = append(s.Comments, c)
 		} else {
 			rest = append(rest, summaryAnchor(f)+f.Text)
 			s.SummaryFrom = append(s.SummaryFrom, o)
@@ -574,10 +580,13 @@ func FixFindings(s AgentSession, nums []int, fs []agent.Finding) error {
 }
 
 // lineRanges writes lines as "file: 3-9, 12", one file per line.
-func lineRanges(lines map[string]map[int]bool) string {
+func lineRanges(files map[string]analysis.FileLines) string {
 	var b strings.Builder
-	for _, f := range slices.Sorted(maps.Keys(lines)) {
-		ns := slices.Sorted(maps.Keys(lines[f]))
+	for _, f := range slices.Sorted(maps.Keys(files)) {
+		ns := slices.Sorted(maps.Keys(files[f].Right))
+		if len(ns) == 0 {
+			continue
+		}
 		fmt.Fprintf(&b, "%s: ", f)
 		for i := 0; i < len(ns); {
 			j := i

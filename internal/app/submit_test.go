@@ -21,7 +21,7 @@ func TestSubmitDoesNotWaitForAStuckRecord(t *testing.T) {
 	h := apptest.New(t, apptest.PR{Number: 7, Base: map[string]string{"a.go": "package a\n"}, Head: map[string]string{"a.go": "package b\n"}})
 	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews", "-X", "POST"}, Stdout: `{"id":55}`})
 	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews/55/events"}})
-	d := app.Draft{Comments: []app.DraftComment{{Path: "a.go", Side: "RIGHT", Line: 1, Body: "x"}}}
+	d := app.Draft{Comments: []app.DraftComment{{Path: "a.go", Side: "RIGHT", Line: 1, Body: "x", Head: "abc"}}}
 	draft, _ := app.DraftPath("acme", "widgets", 7)
 	if err := app.SaveDraft(draft, d); err != nil {
 		t.Fatal(err)

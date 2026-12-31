@@ -53,6 +53,7 @@ type edit struct {
 	via   via
 	sug   analysis.Suggestion
 	noSug string
+	head  string // the PR head whose lines sug replaces
 }
 
 func (e *edit) live() bool { return e.step != accepted && e.step != discarded && e.step != delivered }
@@ -232,7 +233,7 @@ func (m *Model) editUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		default:
 			e.step, m.ed.show = accepted, nil
 			clear(m.fileLines)
-			e.sug, e.noSug = msg.sug, msg.noSug
+			e.sug, e.noSug, e.head = msg.sug, msg.noSug, msg.head
 			e.via = byCommit
 			if e.noSug == "" {
 				e.via = bySuggestion

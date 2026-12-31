@@ -19,7 +19,7 @@ func (m *Model) reviewView() string {
 		lines = append(lines, dim.Render("No Draft Comments yet. Press c to comment or S to suggest a change in Diff."))
 	}
 	if rv.draft.Summary != "" {
-		lines = append(lines, dim.Render("Summary from an Agent Session (s submits with it as the summary):"))
+		lines = append(lines, dim.Render("Summary (s submits with it):"))
 		for _, l := range strings.Split(ansi.Wrap(rv.draft.Summary, max(16, iw-4), ""), "\n") {
 			lines = append(lines, "  "+dim.Render(l))
 		}
@@ -37,6 +37,9 @@ func (m *Model) reviewView() string {
 		sugTag := ""
 		if d.Suggestion != nil {
 			sugTag = " " + addSty.Render("[suggestion]")
+		}
+		if d.Lost {
+			sugTag += " " + warn.Render("[lost in a push]")
 		}
 		head := at + dim.Render("  "+d.Side) + sugTag + "  "
 		if rv.phase == composing && rv.edit == i {
@@ -89,6 +92,12 @@ func (m *Model) reviewView() string {
 				lines = append(lines, "    "+wl)
 			}
 		}
+		if d.Lost && len(d.Text) > 0 {
+			lines = append(lines, dim.Render("    was on:"))
+			for _, l := range d.Text {
+				lines = append(lines, dim.Render("      "+ansi.Truncate(strings.ReplaceAll(l, "\t", "    "), max(12, iw-8), "…")))
+			}
+		}
 		if d.Suggestion != nil {
 			lines = append(lines, suggestionPreviewLines(*d.Suggestion, iw)...)
 		}
@@ -97,10 +106,13 @@ func (m *Model) reviewView() string {
 		}
 	}
 	lines = append(lines, "")
-	var footer string
+	var footer, toSummary string
+	if rv.sel < len(rv.draft.Comments) && rv.draft.Comments[rv.sel].Lost {
+		toSummary = keycap("m", "To summary")
+	}
 	switch rv.phase {
 	case reviewing:
-		footer = keycap("j/k", "Move") + keycap("e", "Edit") + keycap("S", "Suggestion") + keycap("o", "Editor") + keycap("x", "Delete") + hotcap("s", "Submit") + keycap("esc", "Back")
+		footer = keycap("j/k", "Move") + keycap("e", "Edit") + keycap("S", "Suggestion") + keycap("o", "Editor") + keycap("x", "Delete") + toSummary + hotcap("s", "Submit") + keycap("esc", "Back")
 	case composing:
 		footer = keycap("enter", "Save") + keycap("ctrl+j", "Newline") + keycap("esc", "Cancel")
 	case suggesting:

@@ -225,6 +225,12 @@ func (r *Repo) Diff(w Worktree) (string, error) {
 		"--src-prefix=a/", "--dst-prefix=b/", w.Base, w.Head)
 }
 
+// LineDiff is the patch of one file between two commits, with no context lines.
+func (r *Repo) LineDiff(from, to, path string) (string, error) {
+	return gitRaw(r.Dir, "--literal-pathspecs", "diff-tree", "-r", "-p", "-U0", "--full-index", "--no-textconv", "--no-color",
+		"--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", from, to, "--", path)
+}
+
 // ReadTreeFiles reads regular file blobs directly under dir at rev, ignoring
 // subdirectories, symlinks, non-blobs, and (when match is non-nil) names match
 // rejects. At most maxFiles matching entries, each no larger than maxBytes, are

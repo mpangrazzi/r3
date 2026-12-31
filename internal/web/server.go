@@ -16,7 +16,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -293,7 +292,7 @@ func (s *Server) openTarget(target string) error {
 		if dp, derr := app.DraftPath(r.Owner, r.Name, pr.Number); derr == nil {
 			s.draftPath = dp
 			if d, lerr := app.LoadDraft(dp); lerr == nil {
-				s.draft, s.draftDisk = d, d
+				s.draft, s.draftDisk = d.WrittenOn(wt), d
 			}
 		}
 	}
@@ -354,6 +353,7 @@ func (s *Server) loadReviewFor(gen uint64, r *repo.Repo, pr github.PR, wt repo.W
 	}
 	s.review = rev
 	s.errText = ""
+	s.reloadDraftLocked()
 	if pass == nil {
 		s.parsing = false
 		s.loadReviewedLocked(r, pr)
@@ -399,13 +399,18 @@ func (s *Server) syncMarksLocked() error {
 }
 
 // syncDraftLocked writes the Draft, with what another r3 on the same PR did to
-// it, and reports whether that changed it.
+// it, on the lines of the Review on show, and reports whether that changed
+// what it says.
 func (s *Server) syncDraftLocked() (changed bool, err error) {
-	d, err := app.SyncDraft(s.draftPath, s.draftDisk, s.draft)
+	var wt repo.Worktree
+	if s.review != nil { // else s.wt is ahead of what the browser shows
+		wt = s.wt
+	}
+	d, err := app.SyncDraft(s.repo, wt, s.draftPath, s.draftDisk, s.draft)
 	if err != nil {
 		return false, err
 	}
-	changed = !reflect.DeepEqual(d, s.draft)
+	changed = !d.Same(s.draft)
 	s.draft, s.draftDisk = d, d
 	return changed, nil
 }
@@ -1107,6 +1112,9 @@ type changeDetailDTO struct {
 	SplitRows  []splitRowDTO      `json:"split_rows"`
 	Threads    []threadDTO        `json:"threads"`
 	Drafts     []draftItemDTO     `json:"drafts"`
+	// The version of the PR the lines are of, which a Draft Comment on them keeps.
+	HeadSHA string `json:"head_sha"`
+	BaseSHA string `json:"base_sha"`
 }
 
 var metricShort = map[string]string{
@@ -1128,7 +1136,7 @@ func (s *Server) handleGetChange(w http.ResponseWriter, r *http.Request) {
 	rev := s.review
 	parsing := s.parsing
 	reviewed := !parsing && rev != nil && s.reviewed.Has(rev.Changes[id])
-	threads := slices.Clone(s.threads)
+	threads, wt := slices.Clone(s.threads), s.wt
 	draftComments := slices.Clone(s.draft.Comments)
 	s.mu.RUnlock()
 
@@ -1197,7 +1205,7 @@ func (s *Server) handleGetChange(w http.ResponseWriter, r *http.Request) {
 	drafts := []draftItemDTO{}
 	var leftIdx, rightIdx map[int]int
 	for k, dc := range draftComments {
-		if dc.Path != c.File {
+		if dc.Path != c.File || dc.Lost {
 			continue
 		}
 		if leftIdx == nil {
@@ -1268,6 +1276,8 @@ func (s *Server) handleGetChange(w http.ResponseWriter, r *http.Request) {
 		SplitRows:  buildSplitRows(lines),
 		Threads:    outThreads,
 		Drafts:     drafts,
+		HeadSHA:    wt.Head,
+		BaseSHA:    wt.Base,
 	})
 }
 
@@ -1549,6 +1559,12 @@ func (s *Server) handleReviewed(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.snapshotState())
 }
 
+// isSHA reports whether s is a full commit id, or "".
+func isSHA(s string) bool {
+	_, err := hex.DecodeString(s)
+	return err == nil && (s == "" || len(s) == 40 || len(s) == 64)
+}
+
 func writeDraftJSON(w http.ResponseWriter, d app.Draft) {
 	if d.Comments == nil {
 		d.Comments = []app.DraftComment{}
@@ -1586,9 +1602,15 @@ func (s *Server) handleSaveDraftComment(w http.ResponseWriter, r *http.Request) 
 		Line       int     `json:"line"`
 		Body       string  `json:"body"`
 		Suggestion *string `json:"suggestion,omitempty"`
-		Was        *string `json:"was"` // the text of the comment at Index, before the edit
+		Was        *string `json:"was"`  // the text of the comment at Index, before the edit
+		Head       string  `json:"head"` // the version of the PR its lines are of; "" is the one on show
+		Base       string  `json:"base"`
 	}
 	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if !isSHA(body.Head) || !isSHA(body.Base) { // git gets them as arguments
+		writeErr(w, http.StatusBadRequest, "invalid commit")
 		return
 	}
 	if body.Path == "" || (body.Side != "LEFT" && body.Side != "RIGHT") || body.Line <= 0 {
@@ -1617,6 +1639,8 @@ func (s *Server) handleSaveDraftComment(w http.ResponseWriter, r *http.Request) 
 		Line:       body.Line,
 		Body:       body.Body,
 		Suggestion: body.Suggestion,
+		Head:       body.Head,
+		Base:       body.Base,
 	}
 	s.mu.Lock()
 	if s.submitting {
@@ -1637,8 +1661,7 @@ func (s *Server) handleSaveDraftComment(w http.ResponseWriter, r *http.Request) 
 	}
 	switch {
 	case i >= 0:
-		dc.Origin = cs[i].Origin
-		cs[i] = dc
+		cs[i].Body, cs[i].Suggestion = dc.Body, dc.Suggestion // it stays where it is
 	case body.Index != nil && *body.Index >= 0 && body.Was == nil:
 		s.mu.Unlock()
 		writeErr(w, http.StatusBadRequest, "draft comment index out of range")
@@ -1682,7 +1705,11 @@ func (s *Server) handleDeleteDraftComment(w http.ResponseWriter, r *http.Request
 		was = &text
 	}
 	if i := s.findDraftLocked(idx, r.URL.Query().Get("path"), was); i >= 0 {
-		s.draft.Comments = slices.Delete(slices.Clone(s.draft.Comments), i, i+1)
+		if r.URL.Query().Get("to") == "summary" {
+			s.draft = s.draft.ToSummary(i)
+		} else {
+			s.draft.Comments = slices.Delete(slices.Clone(s.draft.Comments), i, i+1)
+		}
 	} else if was == nil { // else another r3 deleted it first
 		s.mu.Unlock()
 		writeErr(w, http.StatusBadRequest, "draft comment index out of range")
@@ -1798,6 +1825,11 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 		return
 	}
 	d := s.draft
+	if err := d.Ready(curHead); err != nil {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, "Not submitted: "+err.Error())
+		return
+	}
 	s.submitting = true
 	s.mu.Unlock()
 

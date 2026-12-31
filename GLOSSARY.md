@@ -64,7 +64,7 @@ An Edit delivered as a GitHub suggestion comment, for the PR author to accept.
 Accepted Edits delivered as one commit pushed to the PR branch, never force-pushed; only offered when the Reviewer can push there.
 
 **Draft Comment**:
-A line comment held locally until the Review is submitted.
+A line comment held locally until the Review is submitted. It moves with its line when the Author pushes, and is lost when that line changed or left the diff: the Reviewer then moves it to the Review's summary or deletes it.
 
 **Preset**:
 A named, saved set of review instructions that an Agent Session runs on a whole PR. It can name the Reviewer's skills as `/name`.

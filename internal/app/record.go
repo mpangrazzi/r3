@@ -78,6 +78,9 @@ type prRecord struct {
 // Sessions'. When err is nil the Review is on GitHub, and note is "" or
 // why it could not be recorded, to add to a status line.
 func Submit(r *repo.Repo, pr github.PR, event, body string, d Draft, had []FindingOutcome) (note string, err error) {
+	if err := d.Ready(pr.HeadSHA); err != nil {
+		return "", err
+	}
 	id, err := github.SubmitReview(r.Owner, r.Name, pr.Number, pr.HeadSHA, event, body, d.ToReview())
 	if err != nil {
 		return "", err
@@ -88,7 +91,10 @@ func Submit(r *repo.Repo, pr github.PR, event, body string, d Draft, had []Findi
 	for _, rv := range CachedReviews(r, pr.Number) {
 		had = append(had, rv.outcomes()...)
 	}
-	rr := ReviewRecord{Time: time.Now().UTC(), ReviewID: id, HeadSHA: pr.HeadSHA, Verdict: event, Comments: d.Comments}
+	rr := ReviewRecord{Time: time.Now().UTC(), ReviewID: id, HeadSHA: pr.HeadSHA, Verdict: event, Comments: slices.Clone(d.Comments)}
+	for i := range rr.Comments {
+		rr.Comments[i].Text = nil // the Author's code, which nothing reads there
+	}
 	if body != "" {
 		rr.SummaryFrom = d.SummaryFrom
 	}

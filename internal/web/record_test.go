@@ -30,6 +30,7 @@ func TestServeKeepsOriginsAndRecordsReviews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv.bg.Wait() // the diff the comments are on
 	baseURL, client := newTestServer(t, srv)
 	post := func(path, body string) (out struct{ Note string }) {
 		t.Helper()

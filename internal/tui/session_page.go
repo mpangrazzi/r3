@@ -186,7 +186,7 @@ func (m *Model) pageUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		if fs := msg.sent.Fixes; len(fs) > 0 {
 			for i, f := range fs {
-				e := &edit{n: len(m.ed.list) + 1, instr: f.Fix.Subject, summary: f.Finding.Text, origin: &f.Origin, step: accepted, diff: f.Fix.Patch,
+				e := &edit{n: len(m.ed.list) + 1, instr: f.Fix.Subject, summary: f.Finding.Text, origin: &f.Origin, step: accepted, diff: f.Fix.Patch, head: msg.head,
 					sc: agent.Scope{Kind: agent.PRScope, Label: "fix from Agent Session " + msg.id}}
 				if i < len(msg.fixSugs) {
 					e.sug, e.noSug = msg.fixSugs[i], msg.fixNoSug[i]

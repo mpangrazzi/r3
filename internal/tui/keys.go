@@ -66,7 +66,7 @@ var keyTable = sync.OnceValue(func() []keyDef {
 		{"c", "comment", "in code: add or edit a Draft Comment on the line or selected range", nil},
 		{"S", "suggest change", "in code: suggest a replacement for the line or selected range (RIGHT side)", nil},
 		{"v", "select range", "in code: start a line range; j/k extend, c comments, S suggests, esc cancels", nil},
-		{"P", "pending review", "the pending review: e edit, S suggestion, x delete, s submit", nil},
+		{"P", "pending review", "the pending review: e edit, S suggestion, x delete, m move one that lost its line to the summary, s submit", nil},
 		{"r/R", "reply / resolve", "in code, on a thread: r reply, R resolve or unresolve", nil},
 		{"n", "next unreviewed", "next unreviewed Change (n/N step search hits while a search is kept)", (*Model).nextUnreviewed},
 		{"N", "previous unreviewed", "previous unreviewed Change", (*Model).prevUnreviewed},

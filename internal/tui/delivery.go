@@ -100,7 +100,7 @@ func (m *Model) leftovers(wt repo.Worktree) tea.Cmd {
 // any other, and new Edits start from them.
 func (m *Model) adoptLeftovers(msg leftoversMsg) {
 	e := &edit{n: len(m.ed.list) + 1, instr: "accepted in an earlier session", step: accepted, diff: msg.diff,
-		sc: agent.Scope{Label: "left in the PR worktree"}, sug: msg.sug, noSug: msg.noSug}
+		sc: agent.Scope{Label: "left in the PR worktree"}, sug: msg.sug, noSug: msg.noSug, head: msg.head}
 	e.via = byCommit
 	if e.noSug == "" {
 		e.via = bySuggestion
@@ -165,6 +165,7 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 				c := app.DraftComment{
 					Path: e.sug.Path, Side: "RIGHT", Start: e.sug.Start, Line: e.sug.Line,
 					Body: cmp.Or(e.summary, e.instr), Suggestion: &e.sug.Text, Origin: e.origin,
+					Head: e.head, Base: m.wt.Base,
 				}
 				if e.origin == nil {
 					c.Origin = app.EditOrigin(c)

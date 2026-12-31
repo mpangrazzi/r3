@@ -89,6 +89,7 @@ type Model struct {
 	note         string         // one-off status message
 	update       string
 	wt           repo.Worktree
+	reviewWT     repo.Worktree   // the one review was made from: wt is ahead of it while a new head loads
 	rd           reviewedState   // Reviewed marks: see reviewed.go
 	vis          [2]int          // code rows highlighted lazily: first, last
 	pos          map[string]*pos // code-pane cursor per Change ID
@@ -270,6 +271,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err, m.parsing = nil, false
 			clear(m.fileLines)
 			m.replaceReview(msg.review)
+			m.moveDraft()
 			m.loadReviewed()
 			if m.review != nil && len(m.review.Themes) > 0 {
 				return m, m.startOverview(false, false)
@@ -279,6 +281,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err, m.parsing = msg.err, msg.symbols != nil
 		clear(m.fileLines)
 		m.replaceReview(msg.review)
+		m.moveDraft()
 		return m, msg.symbols
 	case refreshedMsg:
 		return m, m.refreshed(msg)
@@ -489,6 +492,7 @@ func (m *Model) cursorRow(rs []row) int {
 func (m *Model) resetForPR(pr github.PR, wt repo.Worktree) tea.Cmd {
 	m.Close()
 	m.pr, m.wt, m.review, m.err, m.note = pr, wt, nil, nil, ""
+	m.reviewWT = repo.Worktree{}
 	m.disarm()
 	m.screen = reviewScreen
 	m.th = threadState{}

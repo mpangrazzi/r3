@@ -2789,7 +2789,7 @@
     ui.inlineReply = null;
     ui.inlineReplyBody = '';
     ui.visualAnchor = null;
-    ui.inlineDraft = Object.assign({ start: 0, useSuggestion: draft.suggestion !== null && draft.suggestion !== undefined, was: draft.index >= 0 ? draft.body : undefined }, draft);
+    ui.inlineDraft = Object.assign({ start: 0, useSuggestion: draft.suggestion !== null && draft.suggestion !== undefined, was: draft.index >= 0 ? draft.body : undefined }, draft, ui.changeCache ? { head: ui.changeCache.head_sha, base: ui.changeCache.base_sha } : {});
     renderCodePane();
     const ta = els.codePane.querySelector(draft.focusSuggestion ? '#inline-draft-suggestion' : '#inline-draft-body');
     if (ta) {
@@ -2819,6 +2819,8 @@
         line: d.line,
         body,
         was: d.was,
+        head: d.head,
+        base: d.base,
       };
       if (hasSug) payload.suggestion = sugArea.value;
       saveBtn.disabled = true;
@@ -3019,12 +3021,12 @@
     }
   }
 
-  async function deleteDraftComment(index) {
+  async function deleteDraftComment(index, toSummary) {
     if (ui.deletingDraft) return;
     ui.deletingDraft = true;
     try {
       const d = ui.draft.comments[index];
-      const updated = await api('/api/pr/draft/comment?' + new URLSearchParams({ index, path: d.path, was: d.body }), { method: 'DELETE' });
+      const updated = await api('/api/pr/draft/comment?' + new URLSearchParams({ index, path: d.path, was: d.body, to: toSummary ? 'summary' : '' }), { method: 'DELETE' });
       ui.draft = { comments: updated.comments || [], summary: updated.summary || '' };
       if (ui.inlineDraft) {
         if (ui.inlineDraft.index === index) ui.inlineDraft = null;
@@ -3032,7 +3034,7 @@
       }
       if (ui.drawerEditIdx === index) ui.drawerEditIdx = -1;
       else if (ui.drawerEditIdx > index) ui.drawerEditIdx--;
-      showToast('Draft Comment deleted', 'ok');
+      showToast(toSummary ? 'Moved to the summary' : 'Draft Comment deleted', 'ok');
       await refreshState();
     } catch (err) {
       showToast(err.message, 'error');
@@ -3178,6 +3180,8 @@
               line: d.line,
               body,
               was: ui.drawerEditWas,
+              head: d.head,
+              base: d.base,
             };
             if (hasSug) payload.suggestion = sugTa.value;
             const updated = await api('/api/pr/draft/comment', { method: 'POST', body: payload });
@@ -3264,7 +3268,13 @@
             class: 'drawer-item-loc',
             onclick: (ev) => { ev.stopPropagation(); jumpToDraft(d); },
           }, `${d.path}:${d.start ? d.start + '-' : ''}${d.line} · ${d.side}`),
+          d.lost ? el('span', { class: 'pill pill-warn', text: 'lost in a push', title: 'The lines it was on changed or left the diff. Move it to the summary, or delete it.' }) : null,
           el('div', { class: 'inline-actions' },
+            d.lost ? el('button', {
+              type: 'button',
+              class: 'btn btn-flat btn-sm',
+              onclick: (ev) => { ev.stopPropagation(); deleteDraftComment(idx, true); },
+            }, 'Move to summary') : null,
             el('button', {
               type: 'button',
               class: 'btn btn-flat btn-sm',
@@ -3277,6 +3287,7 @@
             }, 'Delete')
           )
         ),
+        d.lost && d.text ? el('pre', { class: 'inline-suggestion', text: 'was on:\n' + d.text.join('\n') }) : null,
         d.body ? el('p', { class: 'inline-card-body', text: d.body }) : null,
         d.suggestion !== undefined && d.suggestion !== null ? el('pre', { class: 'inline-suggestion', text: d.suggestion || '(delete line)' }) : null
       ));

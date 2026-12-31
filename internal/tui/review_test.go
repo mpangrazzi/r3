@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/apptest"
 )
 
@@ -423,20 +424,17 @@ func TestACommentWrittenDuringYDoesNotBringTheSentOnesBack(t *testing.T) {
 	s.Keys("c")
 	typeText(s, "sent")
 	s.Keys("enter")
-	before, err := os.ReadFile(draftFile(h))
-	if err != nil {
-		t.Fatal(err)
-	}
 	s.Press("Y", "Y")
-	for s.Step() && len(reviewCalls(h)) < 2 {
-	}
-	// A save that began before GitHub answered lands now.
-	if err := os.WriteFile(draftFile(h), before, 0o600); err != nil {
-		t.Fatal(err)
+	s.Keys("j", "j", "c") // past the draft row, while GitHub has yet to answer
+	typeText(s, "late")
+	s.Keys("enter")
+	if n := len(reviewCalls(h)); n != 0 {
+		t.Fatalf("GitHub has answered already: %d calls", n)
 	}
 	s.Settle()
-	if b, err := os.ReadFile(draftFile(h)); err == nil {
-		t.Errorf("GitHub has the comment, and the Draft still does: %s", b)
+	expect(t, s.Frame(), []string{"Approved #7", "✎ draft: late"}, []string{"✎ draft: sent"})
+	if d, err := app.LoadDraft(draftFile(h)); err != nil || len(d.Comments) != 1 || d.Comments[0].Body != "late" {
+		t.Errorf("GitHub has the comment, and the Draft still does: %+v, %v", d, err)
 	}
 }
 

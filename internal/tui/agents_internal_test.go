@@ -104,7 +104,7 @@ func TestPushedMsgMatchesMovedHead(t *testing.T) {
 func TestAnApprovalOnItsWayCannotBeSentAgain(t *testing.T) {
 	for key, act := range map[string]func(*Model) tea.Cmd{"Y": (*Model).approve, "M": (*Model).merge} {
 		m := &Model{repo: &repo.Repo{Owner: "o", Name: "r", Dir: t.TempDir()}, pr: github.PR{Number: 2, HeadSHA: "h2"}, screen: reviewScreen,
-			rv: reviewState{key: "o/r#2", edit: -1}}
+			reviewWT: repo.Worktree{Head: "h2"}, rv: reviewState{key: "o/r#2", edit: -1}}
 		act(m)
 		if act(m) == nil {
 			t.Fatalf("%s twice sends nothing", key)

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/repo"
 	"github.com/mpangrazzi/r3/internal/store"
 )
 
@@ -138,7 +139,7 @@ func TestSyncDraftKeepsWhatEachR3Did(t *testing.T) {
 		if err := SaveDraft(path, tt.theirs); err != nil {
 			t.Fatal(err)
 		}
-		got, err := SyncDraft(path, tt.base, tt.mine)
+		got, err := SyncDraft(nil, repo.Worktree{}, path, tt.base, tt.mine)
 		disk, derr := LoadDraft(path)
 		if err != nil || derr != nil || !reflect.DeepEqual(got.ToReview(), tt.want.ToReview()) || got.Summary != tt.want.Summary {
 			t.Errorf("%s: got %+v, %v, %v", name, got, err, derr)
@@ -152,7 +153,7 @@ func TestSyncDraftKeepsWhatEachR3Did(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{broken"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := SyncDraft(path, Draft{}, draft("", "a")); err == nil || len(got.Comments) != 1 {
+	if got, err := SyncDraft(nil, repo.Worktree{}, path, Draft{}, draft("", "a")); err == nil || len(got.Comments) != 1 {
 		t.Errorf("an unreadable file: %+v, %v", got, err)
 	}
 	if b, _ := os.ReadFile(path); string(b) != "{broken" {
