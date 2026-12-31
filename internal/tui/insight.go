@@ -551,13 +551,13 @@ func (m *Model) drawerView(y int) string {
 		}
 		name := r.def.Name
 		if r.q != "" {
-			name += " " + r.q
+			name += " " + visible(r.q)
 		}
 		switch {
 		case r.state == running:
 			lines = append(lines, dim.Render(m.spinFrame()+" "+name+" running"))
 		case r.state == failed:
-			for wl := range strings.SplitSeq(ansi.Wrap("✗ "+name+" failed: "+r.err.Error(), iw, ""), "\n") {
+			for wl := range strings.SplitSeq(ansi.Wrap("✗ "+name+" failed: "+visible(r.err.Error()), iw, ""), "\n") {
 				lines = append(lines, warn.Render(wl))
 			}
 		case len(r.fs) == 0:
@@ -570,7 +570,7 @@ func (m *Model) drawerView(y int) string {
 	sel := clamp(m.ins.sel, 0, max(0, len(fs)-1))
 	for i, f := range fs {
 		start := len(lines)
-		where := f.File
+		where := visible(f.File)
 		if f.Line > 0 {
 			where += fmt.Sprintf(":%d", f.Line)
 		}

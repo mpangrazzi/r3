@@ -24,7 +24,7 @@ type Line struct {
 	// Old and New are line numbers in the base and head file; 0 where the
 	// line does not exist on that side.
 	Old, New int
-	Text     string
+	Text     string // the file's bytes; Visible is how they are shown
 	// Words are the spans of Text that differ from the line it replaced, or
 	// that replaced it; set only on paired deleted and added lines.
 	Words []Span
@@ -220,7 +220,8 @@ func (d *ParsedDiff) Analyze(in Input) *Review {
 		}
 		t := byDir[dir]
 		if t == nil {
-			t = &Theme{Title: dir}
+			t = &Theme{}
+			t.Title, _ = Visible(dir, nil)
 			byDir[dir] = t
 		}
 		t.ChangeIDs = append(t.ChangeIDs, c.ID)

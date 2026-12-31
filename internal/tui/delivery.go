@@ -410,7 +410,7 @@ func (m *Model) deliverPane(ih int) ([]string, scrollInfo) {
 		if i == d.at {
 			curStart = len(out)
 		}
-		row := fmt.Sprintf("Edit %d · %s · %s", e.n, viaNames[e.via], e.instr)
+		row := fmt.Sprintf("Edit %d · %s · %s", e.n, viaNames[e.via], visible(e.instr))
 		for wi, wl := range strings.Split(ansi.Wrap(row, max(16, iw-2), ""), "\n") {
 			if wi == 0 {
 				out = append(out, cursor(i == d.at, wl))
@@ -453,7 +453,7 @@ func (m *Model) deliverPane(ih int) ([]string, scrollInfo) {
 	if len(d.moved) > 0 {
 		out = append(out, "", warn.Render("The PR's branch moved on GitHub, so nothing was pushed. New there:"))
 		for _, c := range d.moved {
-			out = append(out, "  "+c)
+			out = append(out, "  "+visible(c))
 		}
 		for wl := range strings.SplitSeq(ansi.Wrap("Your Edits stay accepted in the PR worktree. Reopen the PR to build on the new head.", iw, ""), "\n") {
 			out = append(out, dim.Render(wl))

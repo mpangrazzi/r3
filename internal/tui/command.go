@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/agent"
 	"github.com/mpangrazzi/r3/internal/app"
@@ -244,7 +245,7 @@ func commandLines(r *run, spin string) []string {
 	}
 	lines := []string{dim.Render(head)}
 	for _, l := range r.out[max(0, len(r.out)-4):] {
-		lines = append(lines, dim.Render("  "+l))
+		lines = append(lines, dim.Render("  "+visible(ansi.Strip(l))))
 	}
 	return lines
 }

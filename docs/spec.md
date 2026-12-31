@@ -37,7 +37,7 @@ The deterministic structure appears at once. The LLM-written Overview (the Goal,
 13. As a Reviewer, I want vim-like keys (`j/k`, `l/enter`, `h/esc`, `/` search, `?` help, `:` command palette), so that I never reach for the mouse.
 84. As a Reviewer, I want the key bar of each view to show that view's main actions in the accent colour (`enter` and, while there is no Overview, `g g` on the Map, `x` and `n` in the Diff, `c` in code, `s` in the Pending Review, `Y Y` to approve), so that I see what to press next without opening `?`.
 14. As a Reviewer, I want `/` to search Change symbols, file paths and diff text, so that I can jump to the thing someone mentioned.
-15. As a Reviewer, I want the code pane to show a syntax-highlighted diff with word-level highlighting of what changed inside each line, so that small edits in long lines stand out.
+15. As a Reviewer, I want the code pane to show a syntax-highlighted diff with word-level highlighting of what changed inside each line, so that small edits in long lines stand out. No character hides: a control character shows as its picture (␛), and an invisible or bidirectional one as ␦, so that what I read is what the file holds. An added line with an escape, a bidirectional or a zero-width character gets a risk marker.
 16. As a Reviewer, I want to expand a Change's diff to the whole enclosing function and then the whole file, so that I can see context without leaving r3.
 17. As a Reviewer, I want one key to open the current line in `$EDITOR` inside the PR worktree, so that I can dig deeper with my own tools.
 18. As a Reviewer, I want to toggle a side-by-side diff with `s` when the terminal is wide enough, so that I can compare old and new for heavily rewritten code.
@@ -251,4 +251,6 @@ Plus:
 - A fix is matched to its Finding by the `Fix N: ` its commit subject starts with; a commit the session words otherwise does not show on the page. Fixes are applied to the PR worktree in Finding order on `S`; one made on top of another the Reviewer did not send may not apply.
 - r3 polls `claude agents` every 3 seconds while the panel is open or a session is running or needs the Reviewer; otherwise with the Inbox's 30-second poll and `ctrl+r`.
 - Session progress comes from Claude Code's transcript (`~/.claude/projects/*/<session>.jsonl`), which is not a published format: when r3 cannot read it, a session shows its state without progress. The task list is only as good as the agent keeps it.
-- Mouse panel sizes stay in memory for the session and reset on restart. Multi-line mouse selection in the diff pane copies the visible gutter along with the code.
+- Mouse panel sizes stay in memory for the session and reset on restart. Multi-line mouse selection in the diff pane copies the visible gutter along with the code, and hidden characters as the pictures shown for them. Suggestions start from the file's own bytes.
+- Zero-width joiners and left-to-right and right-to-left marks stay as they are, because emoji and Arabic, Persian and Hebrew text need them. In the browser, a text box shows what it holds unchanged.
+- A diff line where a colour would start inside an emoji of several characters shows without colours.

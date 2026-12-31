@@ -140,7 +140,7 @@ func items(ns []inboxNode) []InboxItem {
 		}
 		out = append(out, InboxItem{
 			Number:         r.Number,
-			Title:          r.Title,
+			Title:          visible(r.Title),
 			Author:         r.Author.Login,
 			IsBot:          r.Author.Typename == "Bot" || isBotLogin(r.Author.Login),
 			Created:        r.CreatedAt,

@@ -69,7 +69,7 @@ func FetchThreads(owner, repo string, number int) ([]Thread, error) {
 			t.Line = *n.OriginalLine
 		}
 		for _, c := range n.Comments.Nodes {
-			t.Comments = append(t.Comments, Comment{c.Author.Login, c.Body})
+			t.Comments = append(t.Comments, Comment{c.Author.Login, visible(c.Body)})
 		}
 		ts = append(ts, t)
 	}

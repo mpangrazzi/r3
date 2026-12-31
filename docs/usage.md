@@ -8,7 +8,7 @@ GitHub lists a pull request's files in alphabetical order. In a 300-file PR, the
 
 - **Goal**: a short explanation of what the PR is for.
 - **Code Areas**: about six groups of Changes that cut across files, sorted by how much attention they need. Noise always comes last: lockfiles, generated or vendored code, pure renames, and whitespace.
-- **Changes**: one per changed function, method, or type, found with tree-sitter. Each Change has a highlighted diff, its review threads, and **Signals**. Signals show complexity, length, nesting, and parameter count before and after, against the limits of the language's standard linter.
+- **Changes**: one per changed function, method, or type, found with tree-sitter. Each Change has a highlighted diff, its review threads, and **Signals**. Signals show complexity, length, nesting, and parameter count before and after, against the limits of the language's standard linter. Characters that would not show on a screen do in r3: an escape is `␛`, and an invisible or text-reversing character is `␦`.
 
 Opening a PR runs no model. r3 shows the PR title and description, and groups Changes by directory or file type. To have the model write the **Overview**, press `g` twice. The Overview has three levels:
 

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mpangrazzi/r3/internal/analysis"
 	"github.com/mpangrazzi/r3/internal/proc"
 )
 
@@ -134,8 +135,8 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 	}
 	pr := PR{
 		Number:    p.Number,
-		Title:     p.Title,
-		Body:      p.Body,
+		Title:     visible(p.Title),
+		Body:      visible(p.Body),
 		Author:    p.Author.Login,
 		Additions: p.Additions,
 		Deletions: p.Deletions,
@@ -157,13 +158,19 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 	for _, n := range rp.PullRequests.Nodes {
 		// A fork's branch shares only its name with this repository's branches.
 		if !n.IsCrossRepository {
-			open = append(open, StackPR{n.Number, n.Title, n.BaseRefName, n.HeadRefName})
+			open = append(open, StackPR{n.Number, visible(n.Title), n.BaseRefName, n.HeadRefName})
 		}
 	}
 	if !pr.Fork {
 		pr.Stack = BuildStack(open, StackPR{pr.Number, pr.Title, pr.BaseRef, pr.HeadRef})
 	}
 	return pr, nil
+}
+
+// visible is text an Author wrote, with nothing hidden in it.
+func visible(s string) string {
+	s, _ = analysis.Visible(s, nil)
+	return s
 }
 
 func gh(args ...string) ([]byte, error) { return proc.Run("", nil, "gh", args...) }

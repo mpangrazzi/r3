@@ -70,7 +70,7 @@ func (m *Model) ctxRow(c *analysis.Change, l analysis.Line, row int) string {
 	if row < m.vis[0] || row > m.vis[1] {
 		return ""
 	}
-	code := m.highlight(c.File, l.Text)
+	code := m.highlight(c.File, visible(l.Text))
 	return " " + dim.Render(fmt.Sprintf("     %4d", l.New)) + "    " + code
 }
 
@@ -138,7 +138,7 @@ func (m *Model) sideRows(c *analysis.Change) codeView {
 	}
 	appendCtx := func(ls []analysis.Line) {
 		for _, f := range ls {
-			rc := wrappedRowCount(f.Text, codeW)
+			rc := wrappedRowCount(f, codeW)
 			if len(out)+rc <= m.vis[0] || len(out) > m.vis[1] {
 				for range rc {
 					out = append(out, "")
@@ -166,7 +166,7 @@ func (m *Model) sideRows(c *analysis.Change) codeView {
 		if c.Lines[i].Kind == ' ' {
 			l := c.Lines[i]
 			rowOf[i] = len(out)
-			rc := wrappedRowCount(l.Text, codeW)
+			rc := wrappedRowCount(l, codeW)
 			if len(out)+rc <= m.vis[0] || len(out) > m.vis[1] {
 				for range rc {
 					out = append(out, "")
@@ -209,11 +209,11 @@ func (m *Model) sideRows(c *analysis.Change) codeView {
 			lrc, rrc := 0, 0
 			if j < len(ds) {
 				rowOf[dIdx[j]] = len(out)
-				lrc = wrappedRowCount(ds[j].Text, codeW)
+				lrc = wrappedRowCount(ds[j], codeW)
 			}
 			if j < len(as) {
 				rowOf[aIdx[j]] = len(out)
-				rrc = wrappedRowCount(as[j].Text, codeW)
+				rrc = wrappedRowCount(as[j], codeW)
 			}
 			rc := max(lrc, rrc)
 			if len(out)+rc <= m.vis[0] || len(out) > m.vis[1] {
@@ -248,7 +248,7 @@ func (m *Model) sideRows(c *analysis.Change) codeView {
 		appendCtx(fill[len(c.Lines)])
 	}
 	if len(pl.Elsewhere) > 0 {
-		out = append(out, "", dim.Render("    elsewhere in "+c.File))
+		out = append(out, "", dim.Render("    elsewhere in "+visible(c.File)))
 		out, owner = m.threadRows(out, owner, pl.Elsewhere)
 	}
 	m.recordCodeLayout(c, paneW, rowOf, len(out))

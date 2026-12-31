@@ -190,6 +190,7 @@ func entry(c *analysis.Change) string {
 // Noise Themes come last. Themes keep g's order; Changes within each are in
 // rank order. r is not modified.
 func (g OverviewResult) Apply(r *analysis.Review) *analysis.Review {
+	visible := func(s string) string { s, _ = analysis.Visible(s, nil); return s }
 	changes := make(map[string]*analysis.Change, len(r.Changes))
 	maps.Copy(changes, r.Changes)
 	for _, cr := range g.ChangeRoles {
@@ -200,11 +201,11 @@ func (g OverviewResult) Apply(r *analysis.Review) *analysis.Review {
 		}
 		if c := changes[f[0]]; c != nil {
 			cp := *c
-			cp.Role = strings.TrimSpace(role)
+			cp.Role = visible(strings.TrimSpace(role))
 			changes[f[0]] = &cp
 		}
 	}
-	out := &analysis.Review{Goal: g.Goal, Changes: changes, ChangeEdges: r.ChangeEdges}
+	out := &analysis.Review{Goal: visible(g.Goal), Changes: changes, ChangeEdges: r.ChangeEdges}
 	placed := map[string]bool{}
 	var noise []analysis.Theme
 	for _, t := range r.Themes {
@@ -218,7 +219,7 @@ func (g OverviewResult) Apply(r *analysis.Review) *analysis.Review {
 	var themes []analysis.Theme
 	siblings := map[string]map[int]int{} // directory -> index into themes -> Changes there
 	for _, gt := range g.Themes {
-		t := analysis.Theme{Title: gt.Title, Summary: gt.Summary, Why: gt.Why}
+		t := analysis.Theme{Title: visible(gt.Title), Summary: visible(gt.Summary), Why: visible(gt.Why)}
 		for _, raw := range gt.ChangeIDs {
 			// A model may echo more than the ID ("<ID> <Symbol>"): the ID is the first word.
 			f := strings.Fields(raw)
@@ -287,13 +288,13 @@ func (g OverviewResult) Apply(r *analysis.Review) *analysis.Review {
 	}
 	var semantic []analysis.ThemeEdge
 	for _, conn := range g.Connections {
-		fi, ok1 := titleIdx[strings.ToLower(strings.TrimSpace(conn.From))]
-		ti, ok2 := titleIdx[strings.ToLower(strings.TrimSpace(conn.To))]
+		fi, ok1 := titleIdx[strings.ToLower(strings.TrimSpace(visible(conn.From)))]
+		ti, ok2 := titleIdx[strings.ToLower(strings.TrimSpace(visible(conn.To)))]
 		if ok1 && ok2 && fi != ti && strings.TrimSpace(conn.Label) != "" {
 			semantic = append(semantic, analysis.ThemeEdge{
 				From:     fi,
 				To:       ti,
-				Label:    strings.TrimSpace(conn.Label),
+				Label:    visible(strings.TrimSpace(conn.Label)),
 				Semantic: true,
 			})
 		}

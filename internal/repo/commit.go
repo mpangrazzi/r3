@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mpangrazzi/r3/internal/analysis"
 	"github.com/mpangrazzi/r3/internal/store"
 )
 
@@ -76,6 +77,9 @@ func (r *Repo) ResolveCommit(spec string) (CommitInfo, error) {
 		return CommitInfo{}, err
 	}
 	parts := strings.SplitN(meta, "\x00", 4)
+	for i, p := range parts {
+		parts[i], _ = analysis.Visible(p, nil)
+	}
 	info := CommitInfo{
 		HeadSHA: headSHA,
 		BaseSHA: baseSHA,
@@ -188,6 +192,9 @@ func (r *Repo) RecentCommits(limit int) ([]RecentCommit, error) {
 		parts := strings.SplitN(line, "\x1f", 6)
 		if len(parts) < 6 {
 			continue
+		}
+		for i, p := range parts {
+			parts[i], _ = analysis.Visible(p, nil)
 		}
 		unix, _ := strconv.ParseInt(parts[3], 10, 64)
 		parents := strings.Fields(parts[4])

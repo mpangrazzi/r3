@@ -129,7 +129,7 @@ func (m *Model) threadStatus(curThread *github.Thread, hasThread bool) string {
 		}
 	}
 	if th.err != nil {
-		return delSty.Render(ansi.Truncate(" "+th.err.Error()+" ·"+s, m.w, "…"))
+		return delSty.Render(ansi.Truncate(" "+visible(th.err.Error())+" ·"+s, m.w, "…"))
 	}
 	if s == "" {
 		return ""

@@ -627,7 +627,7 @@ func (m *Model) render() string {
 	rightTitle, rightSub := "Diff", ""
 	switch {
 	case m.err != nil:
-		left = wrap("Could not open the PR: "+m.err.Error(), panelInnerW(lw))
+		left = wrap("Could not open the PR: "+visible(m.err.Error()), panelInnerW(lw))
 	case m.review == nil && m.wt.Path != "":
 		left = []string{dim.Render(m.spinFrame() + " Reading the diff…")}
 	case m.review == nil:
@@ -680,7 +680,7 @@ func (m *Model) render() string {
 				rightScroll = scrollInfo{top: m.nav.overviewTop, visible: ih, total: len(allOverview)}
 			} else {
 				c := m.change()
-				rightTitle = c.File
+				rightTitle = visible(c.File)
 				pos := m.posOf(c.ID)
 				// Overscan a few rows so single-line scrolls stay inside the highlighted window.
 				m.vis = [2]int{max(0, pos.top-4), pos.top + ih + 4}
@@ -861,7 +861,7 @@ func (m *Model) overlayStatus() string {
 		return barLine(dim.Render(" "+m.armedNote), m.w, p.footerBG)
 	}
 	if m.note != "" {
-		return barLine(dim.Render(" "+m.note), m.w, p.footerBG)
+		return barLine(dim.Render(" "+visible(m.note)), m.w, p.footerBG)
 	}
 	var bar string
 	switch m.ov {
@@ -920,7 +920,7 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 		return barLine(s, m.w, p.footerBG)
 	}
 	if m.note != "" {
-		return barLine(dim.Render(" "+m.note), m.w, p.footerBG)
+		return barLine(dim.Render(" "+visible(m.note)), m.w, p.footerBG)
 	}
 	// Each view's main actions wear the accent; j/k, tab and the rest are in ?.
 	review := keycap("P", fmt.Sprintf("Review(%d)", len(m.rv.draft.Comments)))
@@ -968,7 +968,7 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 		if m.llm.cancel != nil {
 			prefix += " " + m.spinFrame() + " " + m.llm.status + " ·"
 		} else {
-			prefix += " " + m.llm.status + " ·"
+			prefix += " " + visible(m.llm.status) + " ·"
 		}
 	}
 	if n := m.runningCount(); n > 0 {
@@ -1022,7 +1022,7 @@ func (m *Model) themeOverview(t analysis.Theme, w int) []string {
 		add, del := c.Stat()
 		stat := addSty.Render(fmt.Sprintf("+%d", add)) + " " + delSty.Render(fmt.Sprintf("-%d", del))
 		out = append(out, bold.Render(c.Symbol)+"  "+stat+riskMark(c.Risk != "", "")+overBadge(c, w)+m.reviewedTag(c.ID),
-			"    "+dim.Render(c.File+" · "+c.Kind))
+			"    "+dim.Render(visible(c.File)+" · "+c.Kind))
 		if c.Role != "" {
 			for wl := range strings.SplitSeq(lipgloss.Wrap(rich(c.Role, dim), textW, ""), "\n") {
 				out = append(out, "    "+wl)
@@ -1035,7 +1035,7 @@ func (m *Model) themeOverview(t analysis.Theme, w int) []string {
 func (m *Model) codeHeader(c *analysis.Change, w int) []string {
 	add, del := c.Stat()
 	stat := "  " + addSty.Render(fmt.Sprintf("+%d", add)) + " " + delSty.Render(fmt.Sprintf("-%d", del))
-	title := bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind) + riskMark(c.Risk != "", c.Risk) + stat + m.reviewedTag(c.ID)
+	title := bold.Render(c.Symbol) + dim.Render("  "+visible(c.File)+" · "+c.Kind) + riskMark(c.Risk != "", c.Risk) + stat + m.reviewedTag(c.ID)
 	var out []string
 	if w >= 20 && ansi.StringWidth(title) > w {
 		out = append(out, strings.Split(ansi.Wrap(title, w, ""), "\n")...)
@@ -1114,7 +1114,7 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 		}
 		rowOf[i] = len(out)
 		// Only rows in the visible window are built; off-screen lines reserve their wrapped row count cheaply.
-		rc := wrappedRowCount(l.Text, codeW)
+		rc := wrappedRowCount(l, codeW)
 		if len(out)+rc <= m.vis[0] || len(out) > m.vis[1] {
 			for range rc {
 				out = append(out, "")
@@ -1161,7 +1161,7 @@ func (m *Model) codeRows(c *analysis.Change) codeView {
 		}
 	}
 	if len(pl.Elsewhere) > 0 {
-		out = append(out, "", dim.Render("    elsewhere in "+c.File))
+		out = append(out, "", dim.Render("    elsewhere in "+visible(c.File)))
 		out, owner = m.threadRows(out, owner, pl.Elsewhere)
 	}
 	m.recordCodeLayout(c, paneW, rowOf, len(out))
@@ -1174,10 +1174,9 @@ const maxHighlighted = 20000
 
 var term16mFormatter = formatters.Get("terminal16m")
 
-// highlight colours one line of code. Tabs become spaces so that every cell
+// highlight colours one line of code, already made visible so that every cell
 // is counted and boxes keep their exact width.
 func (m *Model) highlight(file, text string) string {
-	text = strings.ReplaceAll(text, "\t", "    ")
 	k := file + "\x00" + text
 	if s, ok := m.hl[k]; ok {
 		return s
@@ -1228,5 +1227,5 @@ func wrap(s string, w int) []string {
 // noiseSummary is the one line a Noise Change shows instead of its diff.
 func noiseSummary(c *analysis.Change) string {
 	add, del := c.Stat()
-	return fmt.Sprintf("%s · %s · %s +%d -%d", c.File, c.Noise, c.Kind, add, del)
+	return fmt.Sprintf("%s · %s · %s +%d -%d", visible(c.File), c.Noise, c.Kind, add, del)
 }

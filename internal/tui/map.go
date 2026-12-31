@@ -92,7 +92,7 @@ func (m *Model) renderMap(bodyH, topY int) string {
 	m.mp.rowHits = nil
 
 	if m.err != nil {
-		return m.renderPanel(paneMap, 0, topY, "Error", "", wrap("Could not open the PR: "+m.err.Error(), max(20, m.w-4)), m.w, bodyH, true, p.mainBG, scrollInfo{})
+		return m.renderPanel(paneMap, 0, topY, "Error", "", wrap("Could not open the PR: "+visible(m.err.Error()), max(20, m.w-4)), m.w, bodyH, true, p.mainBG, scrollInfo{})
 	}
 	if m.review == nil {
 		msg := fmt.Sprintf("%s Fetching pull/%d/head…", m.spinFrame(), m.pr.Number)

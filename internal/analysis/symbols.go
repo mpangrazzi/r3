@@ -359,7 +359,8 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 		kind = "renamed"
 	}
 	if len(f.TextFragments) == 0 {
-		c := &Change{Symbol: path.Base(file), File: file, Kind: kind, Unnamed: true}
+		c := &Change{File: file, Kind: kind, Unnamed: true}
+		c.Symbol, _ = Visible(path.Base(file), nil)
 		c.ID = contentID(c, "")
 		return []*Change{c}
 	}
@@ -415,6 +416,7 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 		if frag.Comment != "" {
 			hunkName[hunk] += " " + frag.Comment
 		}
+		hunkName[hunk], _ = Visible(hunkName[hunk], nil) // a name to show: not hashed
 		var ls []Line
 		if cachedLines != nil {
 			ls = cachedLines[i]
@@ -462,7 +464,8 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 		}
 		c := byKey[l.key]
 		if c == nil {
-			c = &Change{Symbol: l.key, File: file, Kind: kind}
+			c = &Change{File: file, Kind: kind}
+			c.Symbol, _ = Visible(l.key, nil)
 			switch {
 			case hunkName[l.key] != "":
 				c.Symbol, c.Unnamed = hunkName[l.key], parsed

@@ -84,17 +84,29 @@
 
   const els = {};
 
+  // visible is analysis.Visible for the text the page builds itself: file
+  // names, comments, errors. Diff lines arrive already visible.
+  const hiddenRe = /[\0-\x08\x0b-\x1f\x7f-\x9f\xad\u115f\u1160\u180e\u200b\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0d\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e0fff}]/gu;
+
+  function visible(s) {
+    return String(s).replace(hiddenRe, (ch, at, all) => {
+      const c = ch.codePointAt(0);
+      if (ch === '\r' && (at + 1 === all.length || all[at + 1] === '\n')) return '';
+      return c < 0x20 ? String.fromCodePoint(0x2400 + c) : c === 0x7f ? '\u2421' : '\u2426';
+    });
+  }
+
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
     if (attrs) {
       for (const [k, v] of Object.entries(attrs)) {
         if (v === null || v === undefined || v === false) continue;
         if (k === 'class') node.className = v;
-        else if (k === 'text') node.textContent = v;
+        else if (k === 'text') node.textContent = visible(v);
         else if (k === 'checked') node.checked = Boolean(v);
         else if (k === 'disabled') node.disabled = Boolean(v);
         else if (k === 'value') node.value = String(v);
-        else if (k === 'title') node.title = String(v);
+        else if (k === 'title') node.title = visible(v);
         else if (k.startsWith('on') && typeof v === 'function') {
           node.addEventListener(k.slice(2), v);
         } else {
@@ -104,7 +116,7 @@
     }
     for (const child of children.flat()) {
       if (child === null || child === undefined || child === false) continue;
-      node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+      node.appendChild(typeof child === 'string' ? document.createTextNode(visible(child)) : child);
     }
     return node;
   }

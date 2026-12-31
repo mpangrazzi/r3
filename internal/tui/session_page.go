@@ -527,7 +527,7 @@ func (m *Model) pageLines(s app.AgentSession, w int) []string {
 	}
 	p.fsel = clamp(p.fsel, 0, max(0, n-1))
 	for i, f := range rv.Findings {
-		where := fmt.Sprintf("%s:%d", f.File, f.Line)
+		where := fmt.Sprintf("%s:%d", visible(f.File), f.Line)
 		st, done := m.findingState(s, rv, i)
 		mark := dim.Render("· undecided")
 		switch {
@@ -538,7 +538,7 @@ func (m *Model) pageLines(s app.AgentSession, w int) []string {
 		case st != "":
 			mark = warn.Render(st)
 		}
-		first, _, _ := strings.Cut(f.Text, "\n")
+		first, _, _ := strings.Cut(visible(f.Text), "\n")
 		left := fmt.Sprintf("%2d  %-26s ", i+1, ansi.Truncate(where, 26, "…"))
 		room := max(10, w-ansi.StringWidth(left)-ansi.StringWidth(mark)-8)
 		row := left + ansi.Truncate(first, room, "…")
@@ -552,7 +552,7 @@ func (m *Model) pageLines(s app.AgentSession, w int) []string {
 		}
 	}
 	if rv.Summary != "" && !rv.SummarySent {
-		lines = append(lines, "", dim.Render("   Also, for the review summary: ")+ansi.Truncate(rv.Summary, max(10, w-36), "…"))
+		lines = append(lines, "", dim.Render("   Also, for the review summary: ")+ansi.Truncate(visible(rv.Summary), max(10, w-36), "…"))
 	}
 	d := "" // what d does on the selected Finding: nothing until it has a Fix
 	if _, ok := app.FixFor(m.ag.fixes[s.ID], m.ag.p.fsel+1); ok {
@@ -583,15 +583,15 @@ func (m *Model) findingDetail(s app.AgentSession, f agent.Finding, i, w int) []s
 			out = append(out, pad+l)
 		}
 	} else {
-		for _, l := range strings.Split(ansi.Wrap(f.Text, max(12, w-12), ""), "\n") {
+		for _, l := range strings.Split(ansi.Wrap(visible(f.Text), max(12, w-12), ""), "\n") {
 			out = append(out, pad+l)
 		}
 	}
 	out = append(out, "")
 	if fx, ok := app.FixFor(m.ag.fixes[s.ID], i+1); ok && p.diff {
-		out = append(out, pad+bold.Render("The fix")+dim.Render(" · "+fx.Subject))
+		out = append(out, pad+bold.Render("The fix")+dim.Render(" · "+visible(fx.Subject)))
 		var rows []string
-		for _, l := range strings.Split(strings.TrimRight(fx.Patch, "\n"), "\n") {
+		for _, l := range strings.Split(strings.TrimRight(visible(fx.Patch), "\n"), "\n") {
 			switch {
 			case strings.HasPrefix(l, "+++ b/"):
 				rows = append(rows, bold.Render(strings.TrimPrefix(l, "+++ b/")))
@@ -635,7 +635,7 @@ func (m *Model) codeAround(f agent.Finding) []string {
 	}
 	var out []string
 	for n := max(1, f.Line-2); n <= min(len(src), f.Line+2); n++ {
-		l := strings.ReplaceAll(src[n-1], "\t", "    ")
+		l := visible(src[n-1])
 		if n == f.Line {
 			out = append(out, accent.Render(fmt.Sprintf("%4d ▌ ", n))+l)
 		} else {

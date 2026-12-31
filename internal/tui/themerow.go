@@ -27,7 +27,7 @@ func (m *Model) noiseFiles(t analysis.Theme) []string {
 	files := app.NoiseFiles(m.review, t)
 	rows := make([]string, len(files))
 	for i, f := range files {
-		rows[i] = fmt.Sprintf("%s · %s · %s +%d -%d", f.File, f.Noise, f.Kind, f.Add, f.Del)
+		rows[i] = fmt.Sprintf("%s · %s · %s +%d -%d", visible(f.File), f.Noise, f.Kind, f.Add, f.Del)
 	}
 	return rows
 }

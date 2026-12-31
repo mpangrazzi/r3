@@ -75,6 +75,19 @@ func TestHighlightLineCRLF(t *testing.T) {
 	}
 }
 
+func TestHighlightLineShowsHiddenCharacters(t *testing.T) {
+	hl := newHighlighter()
+	raw := "\ta = \"user\u202e\x1b[2J\u2066\" // new\r"
+	at := strings.Index(raw, "new")
+	got := highlightLine(hl.lexerFor("main.go"), analysis.Line{Kind: '+', New: 1, Text: raw, Words: []analysis.Span{{Start: at, End: at + 3}}})
+	if strings.ContainsAny(got, "\u202e\u2066\x1b\r\t") || !strings.Contains(got, "user␦␛[2J␦") {
+		t.Errorf("hidden characters: %q", got)
+	}
+	if !strings.Contains(got, `<mark class="wd"><span class="tok-cmt">new</span></mark>`) {
+		t.Errorf("the word mark moved: %q", got)
+	}
+}
+
 func TestHighlighterExtensionCacheAndHighlightLines(t *testing.T) {
 	hl := newHighlighter()
 	for i := range maxCachedLexers + 100 {

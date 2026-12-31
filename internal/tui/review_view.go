@@ -20,7 +20,7 @@ func (m *Model) reviewView() string {
 	}
 	if rv.draft.Summary != "" {
 		lines = append(lines, dim.Render("Summary from an Agent Session (s submits with it as the summary):"))
-		for _, l := range strings.Split(ansi.Wrap(rv.draft.Summary, max(16, iw-4), ""), "\n") {
+		for _, l := range strings.Split(ansi.Wrap(visible(rv.draft.Summary), max(16, iw-4), ""), "\n") {
 			lines = append(lines, "  "+dim.Render(l))
 		}
 		lines = append(lines, "")
@@ -30,9 +30,9 @@ func (m *Model) reviewView() string {
 		if i == rv.sel {
 			curStart = len(lines)
 		}
-		at := fmt.Sprintf("%s:%d", d.Path, d.Line)
+		at := fmt.Sprintf("%s:%d", visible(d.Path), d.Line)
 		if d.Start != 0 {
-			at = fmt.Sprintf("%s:%d-%d", d.Path, d.Start, d.Line)
+			at = fmt.Sprintf("%s:%d-%d", visible(d.Path), d.Start, d.Line)
 		}
 		sugTag := ""
 		if d.Suggestion != nil {
@@ -68,7 +68,7 @@ func (m *Model) reviewView() string {
 			continue
 		}
 		bodyW := max(16, iw-6)
-		body := d.Body
+		body := visible(d.Body)
 		if strings.TrimSpace(body) == "" && d.Suggestion != nil {
 			body = dim.Render("(no note)")
 		}
@@ -132,9 +132,9 @@ func (m *Model) reviewView() string {
 	if m.armed != "" && m.armedNote != "" {
 		footer = dim.Render(" " + m.armedNote)
 	} else if rv.err != nil {
-		footer = delSty.Render(" " + rv.err.Error())
+		footer = delSty.Render(" " + visible(rv.err.Error()))
 	} else if m.note != "" {
-		footer = dim.Render(" " + m.note)
+		footer = dim.Render(" " + visible(m.note))
 	}
 	bodyH := max(4, m.h-2)
 	ih := max(1, bodyH-2)
