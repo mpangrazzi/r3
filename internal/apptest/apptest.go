@@ -214,7 +214,7 @@ func New(t testing.TB, pr PR) *Harness {
 		"number": pr.Number, "title": pr.Title, "body": pr.Body, "maintainerCanModify": pr.MaintainerCanModify, "viewerDidAuthor": pr.Mine,
 		"author":    map[string]any{"login": pr.Author},
 		"additions": adds, "deletions": dels, "changedFiles": files,
-		"baseRefName": "main", "headRefName": HeadRef, "headRefOid": headSHA, "isCrossRepository": pr.Fork,
+		"baseRefName": "main", "baseRefOid": baseSHA, "headRefName": HeadRef, "headRefOid": headSHA, "isCrossRepository": pr.Fork,
 		"headRepository": map[string]any{"nameWithOwner": headRepo, "owner": map[string]any{"__typename": owner}},
 	}
 	h.Reply("gh", Reply{Args: []string{"auth", "status"}})
@@ -326,6 +326,12 @@ func (h *Harness) MoveHead(files map[string]string) {
 	h.Git(h.src, "push", "-q", "-f", h.HeadRepo, "HEAD:refs/heads/"+HeadRef)
 	h.meta["headRefOid"] = h.Git(h.src, "rev-parse", "HEAD")
 	h.replyMeta()
+}
+
+// DropBase deletes the PR's base branch on the remote, as after a stack merges.
+func (h *Harness) DropBase() {
+	h.t.Helper()
+	h.Git(h.origin, "update-ref", "-d", "refs/heads/main")
 }
 
 // Reply registers a canned answer for a fake tool. The newest matching reply wins.

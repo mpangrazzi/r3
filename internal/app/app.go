@@ -245,7 +245,7 @@ func SaveLastOpen(r *repo.Repo, pr github.PR, wt repo.Worktree) {
 
 // CheckoutPR checks out pr into its cached worktree and records LastOpen.
 func CheckoutPR(r *repo.Repo, pr github.PR) (repo.Worktree, error) {
-	wt, err := r.Fetch(pr.Number, pr.BaseRef)
+	wt, err := r.Fetch(pr.Number, pr.BaseRef, pr.BaseSHA)
 	if err != nil {
 		return repo.Worktree{}, err
 	}
@@ -276,7 +276,7 @@ func RefreshPR(r *repo.Repo, pr github.PR, wt repo.Worktree) (github.PR, repo.Wo
 		if wt.Path == "" {
 			get = r.Fetch
 		}
-		if wt, err = get(nextPR.Number, nextPR.BaseRef); err != nil {
+		if wt, err = get(nextPR.Number, nextPR.BaseRef, nextPR.BaseSHA); err != nil {
 			return nextPR, wt, err
 		}
 	}

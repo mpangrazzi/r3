@@ -135,7 +135,7 @@ func PlaceThreads(r *analysis.Review, threads []github.Thread, c *analysis.Chang
 	return p
 }
 
-// UnresolvedSpots lists where r's unresolved threads sit, in tree order: a
+// UnresolvedSpots lists where each of r's unresolved threads sits, in tree order: a
 // Change and the line index under which the thread shows, or Line -1 when
 // it shows below the Change's diff.
 func UnresolvedSpots(r *analysis.Review, threads []github.Thread) []SearchHit {
@@ -156,7 +156,7 @@ func UnresolvedSpots(r *analysis.Review, threads []github.Thread) []SearchHit {
 		for ci, id := range t.ChangeIDs {
 			ls := at[id]
 			slices.Sort(ls)
-			for _, l := range slices.Compact(ls) {
+			for _, l := range ls {
 				hs = append(hs, SearchHit{Theme: ti, Change: ci, Line: l})
 			}
 		}

@@ -187,6 +187,7 @@ func TestMergeText(t *testing.T) {
 		{"a", "ax", "a", "ax"},
 		{"a", "ax", "a\n\nb", "ax\n\nb"}, // typed here while another r3 moved a comment in
 		{"a", "z", "a\n\nb", "z\n\nb"},
+		{"a", "ax", "b\n\na", "b\n\nax"}, // the sentence goes on where it was
 		{"a", "a\n\nb", "z", "z\n\nb"},
 		{"a", "a\n\nb", "", "b"}, // a was sent
 		{"", "x", "y", "x\n\ny"},

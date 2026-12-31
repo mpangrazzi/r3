@@ -177,7 +177,7 @@ func (m *Model) Init() tea.Cmd {
 	}
 	r, pr, key := m.repo, m.pr, m.prKey()
 	return tea.Batch(m.loadThreads(), m.loadStatus(), func() tea.Msg {
-		wt, err := r.Fetch(pr.Number, pr.BaseRef)
+		wt, err := r.Fetch(pr.Number, pr.BaseRef, pr.BaseSHA)
 		return checkedOutMsg{key, wt, err}
 	}, pruned, m.ensureSpinner())
 }

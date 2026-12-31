@@ -59,3 +59,10 @@ func TestReopenWithAnUnchangedHeadFetchesNothing(t *testing.T) {
 	}
 	expect(t, s.Frame(), []string{"Large"}, []string{"Showing the PR as last opened", "moved"})
 }
+
+func TestAPRWhoseBaseBranchIsGoneOpens(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.DropBase()
+	s := h.Open("7", 120, 30)
+	expect(t, s.Frame(), []string{"Large"}, []string{"Could not open"})
+}

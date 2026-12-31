@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -144,4 +145,30 @@ func TestNextUnresolvedThreadSaysSoWhenAllAreResolved(t *testing.T) {
 	s := h.Open("7", 120, 40)
 	s.Keys(">")
 	expect(t, s.Frame(), []string{"no unresolved threads"}, nil)
+}
+
+// Threads on one line, on another, and below the diff: > stops on each one, in
+// order, and r answers the one it stopped on.
+func TestNextThreadStopsOnEachThreadReadyToReply(t *testing.T) {
+	h := apptest.New(t, widgets)
+	h.Reply("gh", threads(
+		node("T1", "widget/size.go", "RIGHT", 8, false, false, "first"),
+		node("T2", "widget/size.go", "RIGHT", 8, false, false, "second"),
+		node("T3", "widget/size.go", "LEFT", 8, false, false, "below"),
+	))
+	s := h.Open("7", 120, 40)
+	for i, id := range []string{"T1", "T2", "T3", "T1"} {
+		s.Keys(">")
+		expect(t, s.Frame(), []string{fmt.Sprintf("unresolved thread %d/3", i%3+1)}, nil)
+		h.Reply("gh", apptest.Reply{Args: []string{"api", "graphql", "-f", "threadId=" + id}, Stdout: `{"data":{}}`})
+		s.Keys("r", "e", "n", "d", "enter")
+		calls := h.Calls("gh")
+		if !slices.ContainsFunc(calls, func(c apptest.Call) bool {
+			return slices.Contains(c.Args, "threadId="+id) && slices.Contains(c.Args, "body=end")
+		}) {
+			t.Errorf("no reply to %s", id)
+		}
+	}
+	s.Keys("k", "k", "k", "k", "k", "k", "k", "k", "k", "k", "r")
+	expect(t, s.Frame(), []string{"no thread here"}, nil)
 }

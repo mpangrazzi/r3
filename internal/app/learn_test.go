@@ -595,7 +595,7 @@ func TestPresetMineRunsTheReviewersSkillAndTheReposRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	pr := github.PR{Number: 7, Title: "Sizes"}
-	wt, err := r.Checkout(7, "main")
+	wt, err := r.Checkout(7, "main", "")
 	if err != nil {
 		t.Fatal(err)
 	}

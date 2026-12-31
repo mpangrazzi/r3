@@ -136,8 +136,8 @@ func Find(dir string) (*Repo, error) {
 const maxDeepen = 3200
 
 // Checkout is Fetch, then AddWorktree.
-func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
-	w, err := r.Fetch(number, baseRef)
+func (r *Repo) Checkout(number int, baseRef, baseSHA string) (Worktree, error) {
+	w, err := r.Fetch(number, baseRef, baseSHA)
 	if err != nil {
 		return Worktree{}, err
 	}
@@ -148,8 +148,9 @@ func pullRef(number int) string { return fmt.Sprintf("refs/r3/pull/%d/", number)
 
 // Fetch fetches PR number's head and its base branch into refs/r3/. The
 // Worktree it returns names them and has no Path yet: enough to read the
-// diff, but not to run anything in.
-func (r *Repo) Fetch(number int, baseRef string) (Worktree, error) {
+// diff, but not to run anything in. When the base branch is gone, as after a
+// stack merges, the base is baseSHA, if known.
+func (r *Repo) Fetch(number int, baseRef, baseSHA string) (Worktree, error) {
 	ns := pullRef(number)
 	refspecs := []string{
 		fmt.Sprintf("+refs/pull/%d/head:%shead", number, ns),
@@ -158,6 +159,10 @@ func (r *Repo) Fetch(number int, baseRef string) (Worktree, error) {
 	fetch := func(extra ...string) error {
 		args := append([]string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head"}, extra...)
 		_, err := git(r.Dir, append(append(args, "origin"), refspecs...)...)
+		if err != nil && baseSHA != "" && strings.Contains(err.Error(), "refs/heads/"+baseRef) {
+			refspecs[1] = "+" + baseSHA + ":" + ns + "base"
+			_, err = git(r.Dir, append(append(args, "origin"), refspecs...)...)
+		}
 		return err
 	}
 	initialFetch := r.Bare

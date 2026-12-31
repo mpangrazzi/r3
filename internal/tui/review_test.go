@@ -298,7 +298,7 @@ func TestAFailedMergeAfterTheApprovalDropsTheSentDraft(t *testing.T) {
 	s := inSizeGo(h)
 	twoDrafts(s)
 	s.Keys("esc", "M", "M")
-	expect(t, s.Frame(), []string{"required status checks"}, []string{"Merged #7"})
+	expect(t, s.Frame(), []string{"Approved #7, but not merged", "required status checks"}, []string{"Merged #7"})
 	if _, err := os.Stat(draftFile(h)); err == nil {
 		t.Error("the approved Draft Comments are still pending")
 	}

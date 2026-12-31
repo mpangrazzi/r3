@@ -551,6 +551,9 @@ func (m *Model) merge() tea.Cmd {
 		approved, note, err := app.Merge(r, pr, d, had)
 		if err != nil {
 			err = fmt.Errorf("%w%s", err, note)
+			if approved {
+				err = fmt.Errorf("Approved #%d, but not merged: %w", pr.Number, err)
+			}
 		}
 		msg := actedMsg{key: key, path: path, note: fmt.Sprintf("Merged #%d%s", pr.Number, note), err: err}
 		if approved {

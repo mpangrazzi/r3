@@ -324,7 +324,7 @@ func (s *Server) openTarget(target string) error {
 }
 
 func (s *Server) checkoutAndLoad(gen uint64, r *repo.Repo, pr github.PR) {
-	wt, err := r.Fetch(pr.Number, pr.BaseRef)
+	wt, err := r.Fetch(pr.Number, pr.BaseRef, pr.BaseSHA)
 	s.mu.Lock()
 	if s.gen != gen {
 		s.mu.Unlock()

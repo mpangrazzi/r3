@@ -24,6 +24,7 @@ type PR struct {
 	Deletions int
 	Files     int
 	BaseRef   string
+	BaseSHA   string // for when the base branch is gone; "" from an older r3
 	HeadSHA   string
 	// Fork is set when the head branch lives in another repository.
 	Fork bool
@@ -88,7 +89,7 @@ func Check() error {
 const prQuery = `query($number:Int!,$owner:String!,$repo:String!){repository(owner:$owner,name:$repo){
 viewerPermission viewerDefaultMergeMethod
 pullRequest(number:$number){number title body author{login} viewerDidAuthor additions deletions changedFiles
-baseRefName headRefName headRefOid isCrossRepository maintainerCanModify
+baseRefName baseRefOid headRefName headRefOid isCrossRepository maintainerCanModify
 headRepository{nameWithOwner owner{__typename}}}
 pullRequests(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title baseRefName headRefName isCrossRepository}}}}`
 
@@ -112,6 +113,7 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 				Author               struct{ Login string }
 				Additions, Deletions int
 				ChangedFiles         int
+				BaseRefOid           string
 				HeadRefOid           string
 				MaintainerCanModify  bool
 				HeadRepository       *struct {
@@ -142,6 +144,7 @@ func FetchPR(owner, repo string, number int) (PR, error) {
 		Deletions: p.Deletions,
 		Files:     p.ChangedFiles,
 		BaseRef:   p.BaseRefName,
+		BaseSHA:   p.BaseRefOid,
 		HeadSHA:   p.HeadRefOid,
 		HeadRef:   p.HeadRefName,
 		Fork:      p.IsCrossRepository,

@@ -181,6 +181,8 @@ func MergeText(base, mine, theirs string) string {
 		return theirs
 	case theirs != "" && strings.Contains(mine, theirs):
 		return mine
+	case base != "" && strings.HasSuffix(theirs, base): // added above
+		return strings.TrimSuffix(theirs, base) + mine
 	case theyAdded:
 		return mine + "\n\n" + strings.TrimSpace(theirMore)
 	case iAdded: // theirs is "" when what mine added to is gone: sent, or deleted

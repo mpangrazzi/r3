@@ -107,6 +107,7 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		t := m.cursorAt().thread
 		if t == nil {
+			m.note = "no thread here: > goes to the next open one"
 			return nil, true
 		}
 		if msg.String() == "r" {
@@ -135,6 +136,9 @@ func (m *Model) threadStatus(curThread *github.Thread, hasThread bool) string {
 		}
 		if t != nil {
 			s = " r reply · R resolve/unresolve · h out"
+			if m.note != "" {
+				s = " " + visible(m.note) + " ·" + s
+			}
 		}
 	}
 	if th.err != nil {
@@ -221,21 +225,59 @@ func (m *Model) nextThread() tea.Cmd {
 		}
 		return nil
 	}
-	line := -1
+	from, i := -1, -1 // the row to look below in this Change; the hit whose Change is next
 	if m.nav.focus == inCode {
-		line = m.posOf(m.change().ID).line
+		from = m.cursorAt().row
 	}
-	cur := app.SearchHit{Theme: m.nav.theme, Change: m.nav.change, Line: line}
-	after := func(h app.SearchHit) bool {
-		return h.Theme > cur.Theme || h.Theme == cur.Theme && (h.Change > cur.Change || h.Change == cur.Change && h.Line > cur.Line)
+	in := func(h app.SearchHit) bool { return h.Theme == m.nav.theme && h.Change == m.nav.change }
+	if m.nav.focus != onTheme {
+		if i = slices.IndexFunc(hs, in); i >= 0 {
+			if n := m.toThread(from); n > 0 {
+				m.note = fmt.Sprintf("unresolved thread %d/%d", i+n, len(hs))
+				return nil
+			}
+		}
 	}
-	i := max(slices.IndexFunc(hs, after), 0)
+	i = max(0, slices.IndexFunc(hs, func(h app.SearchHit) bool {
+		return h.Theme > m.nav.theme || h.Theme == m.nav.theme && (h.Change > m.nav.change || m.nav.focus == onTheme)
+	}))
 	m.jump(hs[i])
-	if hs[i].Line < 0 {
-		m.nav.focus = inCode // the thread is below the diff: show the code pane
-	}
+	m.nav.focus = inCode
+	m.toThread(-1)
 	m.note = fmt.Sprintf("unresolved thread %d/%d", i+1, len(hs))
 	return nil
+}
+
+// toThread puts the code cursor on the first unresolved thread of this Change
+// below row from, where r and R work, and returns which of them it is, or 0.
+func (m *Model) toThread(from int) (n int) {
+	c := m.change()
+	saved := m.vis
+	m.vis = [2]int{-1, -1}
+	v := m.codeRows(c)
+	m.vis = saved
+	if len(v.rowOf) == 0 {
+		return 0
+	}
+	at := v.threadAt(max(0, from))
+	var last *github.Thread
+	for row, t := range v.thread {
+		if t == nil || t == last || t.Resolved {
+			continue
+		}
+		last = t
+		if n++; row > from && t != at {
+			line := 0
+			for line+1 < len(v.rowOf) && v.rowOf[line+1] <= row {
+				line++
+			}
+			p := m.posOf(c.ID)
+			p.line, p.sub = line, row-v.rowOf[line]
+			m.nav.focus = inCode
+			return n
+		}
+	}
+	return 0
 }
 
 // openBrowser opens the PR on GitHub, for what r3 does not show (CI logs,
