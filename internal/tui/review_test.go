@@ -541,8 +541,8 @@ func TestTheSummaryToReadIsOnScreen(t *testing.T) {
 	for range 14 {
 		s.Keys("j")
 	}
-	s.Keys("esc")
-	s.Keys("Y")
+	s.Frame() // drawing is what scrolls
+	s.Keys("esc", "Y")
 	expect(t, s.Frame(), []string{"do not merge this", "read it, then s submits it"}, nil)
 }
 
