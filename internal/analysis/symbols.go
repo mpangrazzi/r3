@@ -466,9 +466,13 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 	stringAt, spaced := 0, false
 	if token, ok := spacing[path.Ext(file)]; ok && kind == "modified" {
 		spaced = true
-		if token != "" && blob != nil {
-			stringAt = 1 // of a file that cannot be read, any line may be text
-			if src := blob(Head, file); src != nil {
+		if token != "" {
+			stringAt = 1 // of a file not read, any line may be text
+			var src []byte
+			if blob != nil {
+				src = blob(Head, file)
+			}
+			if src != nil {
 				stringAt = firstOpen(src, token)
 				if i := bytes.Index(src, []byte("<pre")); i >= 0 { // JSX shows its spaces
 					if n := bytes.Count(src[:i], []byte("\n")) + 1; stringAt == 0 || n < stringAt {

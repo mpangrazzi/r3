@@ -27,6 +27,9 @@ func TestTheReviewersGitSettingsDoNotChangeTheDiff(t *testing.T) {
 	}
 	h.Git(h.Clone, "config", "core.attributesFile", mine)
 	h.Git(h.Clone, "config", "core.bigFileThreshold", "10")
+	if err := os.WriteFile(filepath.Join(h.Clone, ".gitattributes"), []byte("*.txt binary\n"), 0o644); err != nil { // as a checked out PR can hold
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(h.Clone, ".git", "info", "attributes"), []byte("*.txt diff=shout\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

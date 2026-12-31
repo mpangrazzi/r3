@@ -1783,6 +1783,10 @@ func (s *Server) handleSaveDraftComment(w http.ResponseWriter, r *http.Request) 
 		s.mu.Unlock()
 		writeErr(w, http.StatusBadRequest, "draft comment index out of range")
 		return
+	case body.Was != nil && slices.ContainsFunc(cs, func(c app.DraftComment) bool { return c.Path == dc.Path && c.Body == *body.Was }):
+		s.mu.Unlock() // which of those that read alike is it?
+		writeErr(w, http.StatusConflict, "Another r3 changed this pending Review: read it, then try again.")
+		return
 	default: // new, or edited here while another r3 deleted it
 		cs = append(cs, dc)
 	}
@@ -1952,6 +1956,11 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 		return
 	}
 	d := s.draft
+	if held := strings.TrimSpace(d.Summary); useExplicitSummary && held != "" && held != summary {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, "The summary changed since you last saw it: read it, then submit again.")
+		return
+	}
 	if err := d.Ready(curHead); err != nil {
 		s.mu.Unlock()
 		writeErr(w, http.StatusConflict, "Not submitted: "+err.Error())

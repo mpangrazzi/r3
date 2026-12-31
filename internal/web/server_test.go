@@ -653,6 +653,7 @@ func TestPRLifecyclePersistenceAndThreads(t *testing.T) {
 		OK    bool     `json:"ok"`
 		State stateDTO `json:"state"`
 	}
+	doJSON("PUT", "/api/pr/draft/summary", map[string]any{"was": "From TUI", "summary": "Please escape output"}, nil)
 	if code := doJSON("POST", "/api/pr/review/submit", map[string]any{
 		"head_sha": st.HeadSHA, "event": "COMMENT", "summary": "Please escape output",
 	}, &submitResp); code != http.StatusOK || !submitResp.OK || submitResp.State.DraftCount != 0 {

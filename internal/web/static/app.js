@@ -56,6 +56,7 @@
     drawerEditUseSuggestion: false,
     summarySaveTimer: null,
     summaryBase: '',
+    summarySaving: Promise.resolve(),
     deletingDraft: false,
     approving: false,
     armedKey: null,
@@ -494,6 +495,7 @@
       ui.diffFilter = '';
       ui.unreviewedOnly = false;
       ui.draft = { comments: [], summary: '' };
+      if (els.reviewSummary) setSummary('');
       ui.changeLoading = false;
       ui.pendingScrollLine = null;
       ui.areaBriefOpen = false;
@@ -3221,7 +3223,7 @@
     els.drawerSub.textContent = lost > 0
       ? `${lost} of ${count} Draft Comment${count === 1 ? '' : 's'} lost in a push: move or delete ${lost === 1 ? 'it' : 'them'} to submit`
       : `${count} Draft Comment${count === 1 ? '' : 's'} ready to submit`;
-    if (document.activeElement !== els.reviewSummary || els.reviewSummary.value === ui.summaryBase) {
+    if (els.reviewSummary.value === ui.summaryBase) { // else what was typed is on its way
       setSummary(ui.draft.summary || '');
     }
 
@@ -3467,18 +3469,30 @@
     box.setSelectionRange(caret, caret);
   }
 
-  async function saveSummary() {
+  // saveSummary sends what was typed, one request at a time.
+  function saveSummary() {
     clearTimeout(ui.summarySaveTimer);
     ui.summarySaveTimer = null;
+    const pr = prKey();
+    ui.summarySaving = ui.summarySaving.then(() => (pr === prKey() ? putSummary(pr) : undefined));
+    return ui.summarySaving;
+  }
+
+  function prKey() {
+    const st = ui.state;
+    return st && st.pr ? `${st.repo}#${st.pr.number}` : '';
+  }
+
+  async function putSummary(pr) {
     if (!ui.state || ui.state.screen !== 'pr' || ui.state.is_commit) return;
     const next = els.reviewSummary.value;
     if (next === ui.summaryBase) return;
-    const was = ui.summaryBase;
-    ui.summaryBase = next;
     try {
-      const updated = await api('/api/pr/draft/summary', { method: 'PUT', body: { summary: next, was } });
+      const updated = await api('/api/pr/draft/summary', { method: 'PUT', body: { summary: next, was: ui.summaryBase } });
+      if (pr !== prKey()) return;
       ui.draft = { comments: updated.comments || [], summary: updated.summary || '' };
       if (els.reviewSummary.value === next) setSummary(ui.draft.summary);
+      else ui.summaryBase = next;
       updateSummaryHint('Saved');
     } catch (err) {
       setDrawerError(err.message);
@@ -3486,6 +3500,15 @@
   }
 
   async function submitReview() {
+    if (els.btnSubmitReview.disabled) return;
+    els.btnSubmitReview.disabled = true;
+    const seen = els.reviewSummary.value;
+    await saveSummary(); // r3 submits only the summary it holds
+    els.btnSubmitReview.disabled = false;
+    if (els.reviewSummary.value !== seen) {
+      setDrawerError('The summary changed since you last saw it: read it, then submit again.');
+      return;
+    }
     const st = ui.state;
     if (!st || !st.pr) return;
     const checked = els.reviewDrawer.querySelector('input[name="review-event"]:checked');

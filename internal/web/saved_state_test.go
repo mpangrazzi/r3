@@ -144,6 +144,10 @@ func TestServeKeepsWhatAnotherR3DidToTheDraftAndMarks(t *testing.T) {
 	if code := call("DELETE", "/api/pr/draft/comment?index=0&path=w.go&was=nit&side=RIGHT&start=0&line=3", nil, &d); code != http.StatusOK || len(d.Comments) != 1 || d.Comments[0].Line != 2 {
 		t.Errorf("deleted the wrong one: %d %+v", code, d.Comments)
 	}
+	other(func(d *app.Draft) { d.Comments = append(d.Comments, d.Comments[0]) })
+	if code := post(0, "edited", "nit"); code != http.StatusConflict { // they are on line 2, and post says 3
+		t.Errorf("edited one of two that read alike: %d", code)
+	}
 	other(func(d *app.Draft) { d.Comments = nil; add("first")(d) })
 
 	// Another r3 adds to the summary while the Reviewer types in the box.
@@ -158,6 +162,9 @@ func TestServeKeepsWhatAnotherR3DidToTheDraftAndMarks(t *testing.T) {
 	other(func(d *app.Draft) { d.Summary += "\n\nmoved" })
 	put("mine", "mine, more", "mine, more\n\nmoved")
 	put("mine, more", "mine, more yet", "mine, more yet\n\nmoved")
+	if code := call("POST", "/api/pr/review/submit", map[string]any{"head_sha": st.HeadSHA, "event": "COMMENT", "summary": "mine, more yet"}, nil); code != http.StatusConflict {
+		t.Errorf("submitted without the summary another r3 wrote: %d", code)
+	}
 	put("mine, more yet\n\nmoved", "", "")
 
 	other(add("late"))
@@ -237,6 +244,10 @@ func TestServeMovesDraftCommentsWithTheirLines(t *testing.T) {
 		t.Errorf("moved to the summary: %+v", d)
 	}
 	call("DELETE", "/api/pr/draft/comment?index=0", nil, nil)
+	if code := call("POST", "/api/pr/review/submit", submit, nil); code != http.StatusConflict {
+		t.Errorf("submitted without the comment moved to the summary: %d", code)
+	}
+	submit["summary"] = d.Summary
 	if code := call("POST", "/api/pr/review/submit", submit, nil); code != http.StatusOK {
 		t.Errorf("submit = %d", code)
 	}
