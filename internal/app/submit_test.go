@@ -60,3 +60,44 @@ func TestSubmitDoesNotWaitForAStuckRecord(t *testing.T) {
 		t.Errorf("the submitted Draft is still on disk: %v", err)
 	}
 }
+
+// GitHub can take a Review and its answer still get lost. r3 asks what became
+// of it, or the retry of what looks like a failure posts it all twice.
+func TestSubmitAsksGitHubWhatBecameOfAReviewWithNoAnswer(t *testing.T) {
+	const reviews = "repos/acme/widgets/pulls/7/reviews"
+	for _, tc := range []struct {
+		name, state string // what GitHub says of the Review; "" when it does not answer
+		deleted     bool
+		want        string // part of the error; "" when the Review went out
+	}{
+		{"it went out", "APPROVED", false, ""},
+		{"it did not", "PENDING", true, "unexpected EOF"},
+		{"no way to know", "", false, "look at the PR on GitHub before you submit again"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := apptest.New(t, apptest.PR{Number: 7, Base: map[string]string{"a.go": "package a\n"}, Head: map[string]string{"a.go": "package b\n"}})
+			h.Reply("gh", apptest.Reply{Args: []string{"api", reviews, "-X", "POST"}, Stdout: `{"id":55}`})
+			h.Reply("gh", apptest.Reply{Args: []string{"api", reviews + "/55/events"}, Code: 1, Stderr: "unexpected EOF"})
+			state := apptest.Reply{Args: []string{"api", reviews + "/55"}, Stdout: `{"id":55,"state":"` + tc.state + `"}`}
+			if tc.state == "" {
+				state.Code, state.Stdout, state.Stderr = 1, "", "connection refused"
+			}
+			h.Reply("gh", state)
+			if tc.deleted {
+				h.Reply("gh", apptest.Reply{Args: []string{"api", reviews + "/55", "-X", "DELETE"}, Stdout: "{}"})
+			}
+			d := app.Draft{Comments: []app.DraftComment{{Path: "a.go", Side: "RIGHT", Line: 1, Body: "x", Head: "abc"}}}
+			draft, _ := app.DraftPath("acme", "widgets", 7)
+			if err := app.SaveDraft(draft, d); err != nil {
+				t.Fatal(err)
+			}
+			_, err := app.Submit(&repo.Repo{Owner: "acme", Name: "widgets"}, github.PR{Number: 7, HeadSHA: "abc"}, "APPROVE", "", d, nil)
+			if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Submit = %v, want %q", err, tc.want)
+			}
+			if _, serr := os.Stat(draft); os.IsNotExist(serr) != (err == nil) {
+				t.Errorf("the Draft must go only with the Review: %v", serr)
+			}
+		})
+	}
+}
