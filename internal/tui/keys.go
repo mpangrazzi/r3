@@ -136,6 +136,10 @@ func (m *Model) viewKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			if m.ov == aboutOverlay {
 				m.ov = noOverlay
 			}
+		case "O":
+			if m.ov == aboutOverlay {
+				return m.openBrowser(), true
+			}
 		case "j", "down":
 			m.ovTop++
 		case "k", "up":

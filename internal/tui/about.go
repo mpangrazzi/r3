@@ -109,7 +109,7 @@ func (m *Model) aboutLines(w int) []string {
 		if t.Outdated {
 			at += " · outdated"
 		}
-		lines = append(lines, dim.Render(at))
+		lines = append(lines, dim.Render(strings.ReplaceAll(visible(at), "\n", "␊")))
 		for _, c := range t.Comments {
 			lines = append(append(lines, "   "+bold.Render("@"+c.Author)), text(c.Body, "     ")...)
 		}

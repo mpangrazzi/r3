@@ -145,3 +145,49 @@ func TestToSummaryKeepsAllOfTheComment(t *testing.T) {
 		t.Errorf("got %+v, want summary %q", d, want)
 	}
 }
+
+// Two comments read alike, one r3 on each version of the PR: deleting one in
+// the first r3 deletes that one, not the other, in the second.
+func TestLookalikeCommentsStayApartOnTwoVersions(t *testing.T) {
+	r, ids := commits(t, tree{"a.go": {"a"}}, tree{"a.go": {"a", "b", "c", "}", "e", "f", "}", "h"}}, tree{"a.go": {"top", "a", "b", "c", "}", "e", "f", "}", "h"}})
+	old, now := repo.Worktree{Base: ids[0], Head: ids[1]}, repo.Worktree{Base: ids[0], Head: ids[2]}
+	at := func(line int) DraftComment {
+		return DraftComment{Path: "a.go", Side: "RIGHT", Line: line, Body: "nit", Text: []string{"}"}, Head: now.Head, Base: now.Base}
+	}
+	path := filepath.Join(t.TempDir(), "7.json")
+	second := Draft{Comments: []DraftComment{at(5), at(8)}}
+	if err := SaveDraft(path, second); err != nil {
+		t.Fatal(err)
+	}
+	first, err := SyncDraft(r, old, path, Draft{}, Draft{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = SyncDraft(r, old, path, first, Draft{Comments: first.Comments[1:]}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := SyncDraft(r, now, path, second, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Comments) != 1 || got.Comments[0].Line != 8 {
+		t.Errorf("kept %+v, want the one on line 8", got.Comments)
+	}
+}
+
+// A Lost comment is looked for once per version, not on every save.
+func TestALostCommentIsNotLookedForAgain(t *testing.T) {
+	r, ids := commits(t, tree{"a.go": {"a"}}, tree{"a.go": {"a", "b"}}, tree{"a.go": {"a", "c"}})
+	wt := func(i int) repo.Worktree { return repo.Worktree{Base: ids[0], Head: ids[i]} }
+	d := Draft{Comments: []DraftComment{{Path: "a.go", Side: "RIGHT", Line: 2, Text: []string{"b"}, Head: ids[1], Base: ids[0]}}}
+	d, err := Reanchor(r, wt(2), d)
+	if err != nil || d.Lost() != 1 {
+		t.Fatalf("%+v, %v", d, err)
+	}
+	if _, err := Reanchor(&repo.Repo{Dir: "/nowhere"}, wt(2), d); err != nil {
+		t.Errorf("ran git again: %v", err)
+	}
+	if d, err = Reanchor(r, wt(1), d); err != nil || d.Lost() != 0 || d.Comments[0].Line != 2 {
+		t.Errorf("not found again on its own version: %+v, %v", d, err)
+	}
+}

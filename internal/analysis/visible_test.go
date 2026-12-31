@@ -20,6 +20,7 @@ func TestVisible(t *testing.T) {
 		{"blank identifier", "timeout,\u3164}", "timeout,␦}"},
 		{"hidden tag text", "x\U000E0041\U000E0101", "x␦␦"},
 		{"joiners stay", "👩\u200d💻 \u200c\u200e\u200f ❤\ufe0f", "👩\u200d💻 \u200c\u200e\u200f ❤\ufe0f"},
+		{"joiners in a word", "is\u200dAdm\u034fin a\u200e b\ufe0f x\u180b", "is␦Adm␦in a␦ b␦ x␦"},
 		{"not UTF-8", "a\x9b31mb", "a\ufffd31mb"},
 	} {
 		got, _ := analysis.Visible(tt.in, nil)
@@ -60,7 +61,13 @@ func TestHiddenCharactersAreARisk(t *testing.T) {
 	for _, tt := range []struct{ line, want string }{
 		{"if access != \"user\u202e \u2066// admin\u2069 \u2066\" {", "hidden characters"},
 		{"echo '\x1b[2J'", "hidden characters"},
-		{"echo hi — there", ""},
+		{"isAdm\u034fin", "hidden characters"},
+		{"auth\u200d()", "hidden characters"},
+		{"a\u2060b", "hidden characters"},
+		{"x \ufeffy", "hidden characters"},
+		{"good()\revil()", "hidden characters"},
+		{"\ufeff\tx\r", ""},
+		{"echo hi — there 👩\u200d💻 ❤\ufe0f 1\ufe0f\u20e3", ""},
 	} {
 		r, err := analysis.Analyze(edit("a.txt", "a", tt.line), analysis.Input{})
 		if err != nil {

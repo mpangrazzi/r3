@@ -134,6 +134,32 @@ func TestServeKeepsWhatAnotherR3DidToTheDraftAndMarks(t *testing.T) {
 	}
 	bodies("first")
 
+	// Alike but for their lines: the browser means the one it shows.
+	other(func(d *app.Draft) {
+		d.Comments = nil
+		for _, line := range []int{2, 3} {
+			d.Comments = append(d.Comments, app.DraftComment{Path: "w.go", Side: "RIGHT", Line: line, Body: "nit"})
+		}
+	})
+	if code := call("DELETE", "/api/pr/draft/comment?index=0&path=w.go&was=nit&side=RIGHT&start=0&line=3", nil, &d); code != http.StatusOK || len(d.Comments) != 1 || d.Comments[0].Line != 2 {
+		t.Errorf("deleted the wrong one: %d %+v", code, d.Comments)
+	}
+	other(func(d *app.Draft) { d.Comments = nil; add("first")(d) })
+
+	// Another r3 adds to the summary while the Reviewer types in the box.
+	put := func(was, summary, want string) {
+		t.Helper()
+		d = app.Draft{} // an empty summary is left out of the answer
+		if code := call("PUT", "/api/pr/draft/summary", map[string]any{"was": was, "summary": summary}, &d); code != http.StatusOK || d.Summary != want {
+			t.Errorf("summary = %q (%d), want %q", d.Summary, code, want)
+		}
+	}
+	put("", "mine", "mine")
+	other(func(d *app.Draft) { d.Summary += "\n\nmoved" })
+	put("mine", "mine, more", "mine, more\n\nmoved")
+	put("mine, more", "mine, more yet", "mine, more yet\n\nmoved")
+	put("mine, more yet\n\nmoved", "", "")
+
 	other(add("late"))
 	submit := map[string]any{"head_sha": st.HeadSHA, "event": "COMMENT", "summary": "ok"}
 	if code := call("POST", "/api/pr/review/submit", submit, nil); code != http.StatusConflict {

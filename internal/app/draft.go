@@ -35,6 +35,8 @@ type DraftComment struct {
 	Base string   `json:"base,omitempty"`
 	Text []string `json:"text,omitempty"`
 	Lost bool     `json:"lost,omitempty"`
+	// LostOn is the version it was found Lost on, so as not to look again there.
+	LostOn string `json:"lostOn,omitempty"`
 }
 
 // Draft is the pending review of one PR. Summary prefills the Review's
@@ -109,24 +111,18 @@ func SyncDraft(r *repo.Repo, wt repo.Worktree, path string, base, mine Draft) (D
 	if path == "" {
 		return mine, nil
 	}
-	merge := func(mine Draft) (Draft, error) {
-		return UpdateDraft(path, func(theirs Draft) Draft {
-			return Draft{
-				Comments:    merge3(base.Comments, mine.Comments, theirs.Comments, SameComment),
-				Summary:     mergeText(base.Summary, mine.Summary, theirs.Summary),
-				SummaryFrom: merge3(base.SummaryFrom, mine.SummaryFrom, theirs.SummaryFrom, sameOrigin),
-			}
-		})
-	}
-	d, err := merge(mine)
+	// All three on the same lines, so that comments that read alike stay apart.
+	base, _ = Reanchor(r, wt, base)
+	d, err := UpdateDraft(path, func(theirs Draft) Draft {
+		theirs, _ = Reanchor(r, wt, theirs)
+		return Draft{
+			Comments:    merge3(base.Comments, mine.Comments, theirs.Comments, SameComment),
+			Summary:     MergeText(base.Summary, mine.Summary, theirs.Summary),
+			SummaryFrom: merge3(base.SummaryFrom, mine.SummaryFrom, theirs.SummaryFrom, sameOrigin),
+		}
+	})
 	if err != nil {
 		return mine, err
-	}
-	if anchored, _ := Reanchor(r, wt, d); !reflect.DeepEqual(anchored, d) { // theirs were on another version
-		base = d
-		if d, err = merge(anchored); err != nil {
-			return mine, err
-		}
 	}
 	return d, nil
 }
@@ -135,7 +131,7 @@ func SyncDraft(r *repo.Repo, wt repo.Worktree, path string, base, mine Draft) (D
 // versions of the PR. An older r3 writes no Text.
 func SameComment(a, b DraftComment) bool {
 	for _, c := range []*DraftComment{&a, &b} {
-		c.Head, c.Base, c.Start, c.Line, c.Lost = "", "", 0, 0, false
+		c.Head, c.Base, c.Start, c.Line, c.Lost, c.LostOn = "", "", 0, 0, false, ""
 	}
 	if a.Text == nil || b.Text == nil {
 		a.Text, b.Text = nil, nil
@@ -173,17 +169,22 @@ func minus[T any](a, b []T, same func(a, b T) bool) []T {
 	return a
 }
 
-func mergeText(base, mine, theirs string) string {
-	more, added := strings.CutPrefix(mine, base)
+// MergeText is mine and theirs, two edits of base, in one text. What only one
+// side added goes after the other side's text.
+func MergeText(base, mine, theirs string) string {
+	myMore, iAdded := strings.CutPrefix(mine, base)
+	theirMore, theyAdded := strings.CutPrefix(theirs, base)
 	switch {
 	case theirs == base:
 		return mine
 	case mine == base || strings.Contains(theirs, mine):
 		return theirs
-	case added && theirs == "": // what mine added to is gone: sent, or deleted
-		return strings.TrimSpace(more)
-	case strings.Contains(mine, theirs):
+	case theirs != "" && strings.Contains(mine, theirs):
 		return mine
+	case theyAdded:
+		return mine + "\n\n" + strings.TrimSpace(theirMore)
+	case iAdded: // theirs is "" when what mine added to is gone: sent, or deleted
+		return strings.TrimSpace(theirs + "\n\n" + strings.TrimSpace(myMore))
 	}
 	return mine + "\n\n" + theirs
 }
@@ -215,7 +216,8 @@ func NumOn(l analysis.Line, side string) int {
 	return l.New
 }
 
-// TargetFor builds the comment target for lines lo..hi of c.
+// TargetFor builds the comment target for lines lo..hi of c. They must follow
+// each other in the file: GitHub refuses a range over two hunks.
 func TargetFor(c *analysis.Change, lo, hi int) (DraftComment, bool) {
 	if c == nil || lo < 0 || hi < lo || hi >= len(c.Lines) {
 		return DraftComment{}, false
@@ -224,9 +226,13 @@ func TargetFor(c *analysis.Change, lo, hi int) (DraftComment, bool) {
 	if end == 0 {
 		return DraftComment{}, false
 	}
-	d := DraftComment{Path: c.File, Side: side, Line: end}
+	d, last := DraftComment{Path: c.File, Side: side, Line: end}, 0
 	for _, l := range c.Lines[lo : hi+1] {
 		if n := NumOn(l, side); n != 0 {
+			if last != 0 && n != last+1 {
+				return DraftComment{}, false
+			}
+			last = n
 			if d.Start == 0 && n != end {
 				d.Start = n
 			}
@@ -252,6 +258,8 @@ func SuggestionTarget(c *analysis.Change, lo, hi int) (DraftComment, string, str
 		}
 		if start == 0 {
 			start = l.New
+		} else if l.New != end+1 {
+			return DraftComment{}, "", "a range cannot cross a hunk break"
 		}
 		end = l.New
 		code = append(code, l.Text)

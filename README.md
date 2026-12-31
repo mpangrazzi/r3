@@ -24,7 +24,7 @@ GitHub shows a pull request as files in alphabetical order. In a 300-file PR, th
 
 Press `g` twice and an LLM writes the Overview, in three levels: the Goal, the Code Areas, and the role of each Change. Opening a PR runs no model, so an easy PR costs nothing. With `--no-llm`, r3 uses the PR title and description and groups Changes by directory or file type. Diffs, Signals, and Reviewed marks still work.
 
-Opening a PR sends nothing to a model. The Overview, the Insights a model runs, Edits, and Agent Sessions send code to your model's provider: Anthropic, through `claude`, unless you [pick another](docs/configuration.md#what-is-sent-to-a-model).
+Opening a PR sends nothing to a model. The Overview, the Insights a model runs, and Edits send code to your model's provider: Anthropic, through `claude`, unless you [pick another](docs/configuration.md#what-is-sent-to-a-model). Agent Sessions always run on `claude`.
 
 Work through the Code Areas top down, mark each Change as reviewed, and stop when what's left is Noise. For an easy PR, press `Y` twice to approve it, or `M` twice to approve and merge it. Reviewed marks follow the code, so after a force-push you reread only what changed.
 
@@ -66,7 +66,7 @@ Run `r3 doctor` from any directory to check your setup.
 
 ## Quick start
 
-Run r3 inside a clone, or from any directory for the PRs of every repository, a PR URL, or `owner/repo#N`:
+Run r3 inside a clone, or from any directory for your PRs and the ones waiting on you in every repository, a PR URL, or `owner/repo#N`:
 
 ```sh
 r3                                        # inbox: PRs waiting on you or your teams, and your own PRs

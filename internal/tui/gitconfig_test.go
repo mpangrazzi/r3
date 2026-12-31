@@ -21,6 +21,12 @@ func TestTheReviewersGitSettingsDoNotChangeTheDiff(t *testing.T) {
 		Head: map[string]string{"a.txt": strings.Replace(b.String(), "line 15\n", "line fifteen\n", 1)}})
 	h.Git(h.Clone, "config", "diff.context", "10")
 	h.Git(h.Clone, "config", "diff.shout.textconv", "echo CONVERTED")
+	mine := filepath.Join(t.TempDir(), "attributes")
+	if err := os.WriteFile(mine, []byte("*.txt -diff\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.Git(h.Clone, "config", "core.attributesFile", mine)
+	h.Git(h.Clone, "config", "core.bigFileThreshold", "10")
 	if err := os.WriteFile(filepath.Join(h.Clone, ".git", "info", "attributes"), []byte("*.txt diff=shout\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

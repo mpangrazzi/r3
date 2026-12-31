@@ -141,17 +141,17 @@ func New(dir, target string, opts app.Options) (*Server, error) {
 		reviewed: app.Marks{},
 		subs:     map[chan uint64]struct{}{},
 	}
+	r, err := app.OpenRepo(dir)
+	s.everywhere = err != nil
 	if target != "" {
 		if err := s.openTarget(target); err != nil {
 			return nil, err
 		}
 		return s, nil
 	}
-	if r, err := app.OpenRepo(dir); err == nil {
+	if !s.everywhere {
 		s.repo = r
 		s.goBG(func() { app.Prune(r, 0) })
-	} else {
-		s.everywhere = true
 	}
 	return s, nil
 }
@@ -1683,16 +1683,31 @@ func (s *Server) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 }
 
 // findDraftLocked is the Draft Comment the browser shows at i as the text was
-// on path, or -1 when it is gone: another r3 can have changed the list since.
-func (s *Server) findDraftLocked(i int, path string, was *string) int {
-	is := func(c app.DraftComment) bool { return was == nil || c.Path == path && c.Body == *was }
-	if i < len(s.draft.Comments) && is(s.draft.Comments[i]) {
-		return i
-	}
+// on at's lines, or -1 when it is gone, or on other lines and not the only one
+// with that text: another r3 can have changed the list since.
+func (s *Server) findDraftLocked(i int, at app.DraftComment, was *string) int {
+	cs := s.draft.Comments
 	if was == nil {
+		if i < len(cs) {
+			return i
+		}
 		return -1
 	}
-	return slices.IndexFunc(s.draft.Comments, is)
+	reads := func(c app.DraftComment) bool { return c.Path == at.Path && c.Body == *was }
+	is := func(c app.DraftComment) bool {
+		return reads(c) && c.Side == at.Side && c.Start == at.Start && c.Line == at.Line
+	}
+	if i < len(cs) && is(cs[i]) {
+		return i
+	}
+	if i := slices.IndexFunc(cs, is); i >= 0 {
+		return i
+	}
+	first := slices.IndexFunc(cs, reads)
+	if first >= 0 && slices.ContainsFunc(cs[first+1:], reads) {
+		return -1
+	}
+	return first
 }
 
 func (s *Server) handleSaveDraftComment(w http.ResponseWriter, r *http.Request) {
@@ -1759,7 +1774,7 @@ func (s *Server) handleSaveDraftComment(w http.ResponseWriter, r *http.Request) 
 	cs := slices.Clone(s.draft.Comments) // disk and a Review on its way share the old ones
 	i := -1
 	if body.Index != nil && *body.Index >= 0 {
-		i = s.findDraftLocked(*body.Index, body.Path, body.Was)
+		i = s.findDraftLocked(*body.Index, dc, body.Was)
 	}
 	switch {
 	case i >= 0:
@@ -1802,16 +1817,24 @@ func (s *Server) handleDeleteDraftComment(w http.ResponseWriter, r *http.Request
 	}
 	s.reloadDraftLocked()
 	var was *string
-	if q := r.URL.Query(); q.Has("was") {
+	q := r.URL.Query()
+	if q.Has("was") {
 		text := q.Get("was")
 		was = &text
 	}
-	if i := s.findDraftLocked(idx, r.URL.Query().Get("path"), was); i >= 0 {
+	at := app.DraftComment{Path: q.Get("path"), Side: q.Get("side")}
+	at.Start, _ = strconv.Atoi(q.Get("start"))
+	at.Line, _ = strconv.Atoi(q.Get("line"))
+	if i := s.findDraftLocked(idx, at, was); i >= 0 {
 		if r.URL.Query().Get("to") == "summary" {
 			s.draft = s.draft.ToSummary(i)
 		} else {
 			s.draft.Comments = slices.Delete(slices.Clone(s.draft.Comments), i, i+1)
 		}
+	} else if was != nil && slices.ContainsFunc(s.draft.Comments, func(c app.DraftComment) bool { return c.Path == at.Path && c.Body == *was }) {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, "Another r3 changed this pending Review: read it, then try again.")
+		return
 	} else if was == nil { // else another r3 deleted it first
 		s.mu.Unlock()
 		writeErr(w, http.StatusBadRequest, "draft comment index out of range")
@@ -1831,6 +1854,7 @@ func (s *Server) handleDeleteDraftComment(w http.ResponseWriter, r *http.Request
 func (s *Server) handleSaveDraftSummary(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Summary string `json:"summary"`
+		Was     string `json:"was"` // what the box held when it last agreed with r3
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -1846,7 +1870,8 @@ func (s *Server) handleSaveDraftSummary(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "Draft summary applies to pull requests only")
 		return
 	}
-	s.draft.Summary = body.Summary
+	s.reloadDraftLocked()
+	s.draft.Summary = app.MergeText(body.Was, body.Summary, s.draft.Summary)
 	_, saveErr := s.syncDraftLocked()
 	d := s.draft
 	s.bumpLocked()

@@ -55,6 +55,7 @@
     drawerEditSuggestion: null,
     drawerEditUseSuggestion: false,
     summarySaveTimer: null,
+    summaryBase: '',
     deletingDraft: false,
     approving: false,
     armedKey: null,
@@ -1033,7 +1034,9 @@
   // approvalNotes lists what speaks against approving now.
   function approvalNotes(st) {
     const notes = (st.status || []).filter((f) => f.against).map((f) => f.text);
-    if (st.unread > 0) {
+    if (st.parsing || Object.keys(st.changes || {}).length === 0) {
+      notes.push('unread Changes not counted yet');
+    } else if (st.unread > 0) {
       notes.push(`${st.unread} unread` + (st.noise_unread > 0 ? ` (${st.noise_unread} Noise)` : ''));
     }
     return notes;
@@ -3104,7 +3107,7 @@
     ui.deletingDraft = true;
     try {
       const d = ui.draft.comments[index];
-      const updated = await api('/api/pr/draft/comment?' + new URLSearchParams({ index, path: d.path, was: d.body, to: toSummary ? 'summary' : '' }), { method: 'DELETE' });
+      const updated = await api('/api/pr/draft/comment?' + new URLSearchParams({ index, path: d.path, was: d.body, side: d.side, start: d.start || 0, line: d.line, to: toSummary ? 'summary' : '' }), { method: 'DELETE' });
       ui.draft = { comments: updated.comments || [], summary: updated.summary || '' };
       if (ui.inlineDraft) {
         if (ui.inlineDraft.index === index) ui.inlineDraft = null;
@@ -3218,8 +3221,8 @@
     els.drawerSub.textContent = lost > 0
       ? `${lost} of ${count} Draft Comment${count === 1 ? '' : 's'} lost in a push: move or delete ${lost === 1 ? 'it' : 'them'} to submit`
       : `${count} Draft Comment${count === 1 ? '' : 's'} ready to submit`;
-    if (document.activeElement !== els.reviewSummary) {
-      els.reviewSummary.value = ui.draft.summary || '';
+    if (document.activeElement !== els.reviewSummary || els.reviewSummary.value === ui.summaryBase) {
+      setSummary(ui.draft.summary || '');
     }
 
     const isAuthor = Boolean(st.pr && st.pr.viewer_did_author);
@@ -3453,15 +3456,29 @@
     els.drawerSuccess.hidden = !msg;
   }
 
+  // setSummary puts text r3 holds in the box, keeping the caret. summaryBase is
+  // the last text both held, so that r3 can tell what was typed since.
+  function setSummary(text) {
+    ui.summaryBase = text;
+    const box = els.reviewSummary;
+    if (box.value === text) return;
+    const caret = box.selectionStart;
+    box.value = text;
+    box.setSelectionRange(caret, caret);
+  }
+
   async function saveSummary() {
     clearTimeout(ui.summarySaveTimer);
     ui.summarySaveTimer = null;
     if (!ui.state || ui.state.screen !== 'pr' || ui.state.is_commit) return;
     const next = els.reviewSummary.value;
-    if (next === ui.draft.summary) return;
+    if (next === ui.summaryBase) return;
+    const was = ui.summaryBase;
+    ui.summaryBase = next;
     try {
-      const updated = await api('/api/pr/draft/summary', { method: 'PUT', body: { summary: next } });
+      const updated = await api('/api/pr/draft/summary', { method: 'PUT', body: { summary: next, was } });
       ui.draft = { comments: updated.comments || [], summary: updated.summary || '' };
+      if (els.reviewSummary.value === next) setSummary(ui.draft.summary);
       updateSummaryHint('Saved');
     } catch (err) {
       setDrawerError(err.message);
@@ -3495,7 +3512,7 @@
       });
       applyState(res.state);
       await loadDraft();
-      els.reviewSummary.value = '';
+      setSummary(ui.draft.summary);
       setDrawerSuccess('Review submitted to GitHub.');
       showToast('Review submitted' + res.note, 'ok');
       render();

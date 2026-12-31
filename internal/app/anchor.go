@@ -14,7 +14,7 @@ import (
 // Reanchor is d with each comment on the line of wt its code moved to, or Lost.
 // One from an older r3, with no Head, is taken to be on wt's lines. A comment
 // On an error d is as it was, and Ready refuses what is on another version.
-// ponytail: runs git while the UI waits, once per push, and only with comments
+// ponytail: runs git while the UI waits, once per version of the PR, and only with comments
 // to move; do it in the background if a huge diff makes that felt.
 func Reanchor(r *repo.Repo, wt repo.Worktree, d Draft) (Draft, error) {
 	if wt.Head == "" || !slices.ContainsFunc(d.Comments, func(c DraftComment) bool { return !c.on(wt) }) {
@@ -56,7 +56,10 @@ func (d Draft) WrittenOn(wt repo.Worktree) Draft {
 
 // on reports whether c needs nothing to be on wt's lines.
 func (c DraftComment) on(wt repo.Worktree) bool {
-	return c.Head == wt.Head && c.Base == wt.Base && !c.Lost && c.Text != nil
+	if c.Lost {
+		return c.LostOn == wt.Base+".."+wt.Head
+	}
+	return c.Head == wt.Head && c.Base == wt.Base && c.Text != nil
 }
 
 func reanchor(r *repo.Repo, wt repo.Worktree, files map[string]analysis.FileLines, blobs *repo.Blobs, c DraftComment) DraftComment {
@@ -66,7 +69,7 @@ func reanchor(r *repo.Repo, wt repo.Worktree, files map[string]analysis.FileLine
 		from, to, path, shown = c.Base, wt.Base, f.Old, f.Left
 	}
 	lost := c
-	lost.Lost = true
+	lost.Lost, lost.LostOn = true, wt.Base+".."+wt.Head
 	if len(shown) == 0 {
 		return lost
 	}
@@ -95,7 +98,7 @@ func reanchor(r *repo.Repo, wt repo.Worktree, files map[string]analysis.FileLine
 			return lost
 		}
 	}
-	c.Head, c.Base, c.Lost, c.Line = wt.Head, wt.Base, false, to1+n-1
+	c.Head, c.Base, c.Lost, c.LostOn, c.Line = wt.Head, wt.Base, false, "", to1+n-1
 	if c.Start != 0 {
 		c.Start = to1
 	}

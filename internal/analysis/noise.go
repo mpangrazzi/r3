@@ -74,11 +74,16 @@ func whitespaceOnly(before string, run []Line) bool {
 	if goesOn(before) {
 		return false
 	}
+	prev := before
 	for _, l := range run {
-		if goesOn(l.Text) {
+		if goesOn(l.Text) || directive(l.Text) {
 			return false
 		}
 		s := respace(l.Text)
+		if s == "" && aboveGap(prev) {
+			return false
+		}
+		prev = l.Text
 		switch {
 		case s == "":
 		case l.Kind == '-':
@@ -88,6 +93,19 @@ func whitespaceOnly(before string, run []Line) bool {
 		}
 	}
 	return slices.Equal(del, add)
+}
+
+// directive reports whether line is a comment Go reads, if at the line's start.
+func directive(line string) bool {
+	line = strings.TrimSpace(line)
+	return slices.ContainsFunc([]string{"//go:", "//export ", "//line ", "// +build"}, func(p string) bool { return strings.HasPrefix(line, p) })
+}
+
+// aboveGap reports whether a blank line below line can mean something: it is
+// what parts a comment from the code, as a cgo preamble from its import "C".
+func aboveGap(line string) bool {
+	line = strings.TrimSpace(line)
+	return strings.HasPrefix(line, "//") || strings.HasSuffix(line, "*/")
 }
 
 // respace is s with its ends trimmed and each run of blanks made one space.
@@ -128,17 +146,35 @@ func respace(s string) string {
 }
 
 // firstOpen is the first line of src that may leave open a string starting
-// with token: it holds an odd number of them. 0 means none does.
+// with token (see mayOpen). 0 means none does.
 // ponytail: all below it counts as text, even once the string has ended, so
 // spacing there is shown; follow the grammar's strings if that is too much.
 func firstOpen(src []byte, token string) int {
 	n := 0
 	for l := range bytes.SplitSeq(src, []byte("\n")) {
-		if n++; bytes.Count(l, []byte(token))%2 == 1 {
+		if n++; mayOpen(string(l), token) {
 			return n
 		}
 	}
 	return 0
+}
+
+// mayOpen reports whether a string starting with token may still be open at the
+// end of line. It is sure of no only when every token of line plainly pairs
+// up: nothing before one could put it in a comment or another string, and
+// nothing between two could escape or nest one.
+func mayOpen(line, token string) bool {
+	for {
+		before, rest, ok := strings.Cut(line, token)
+		if !ok {
+			return false
+		}
+		in, after, closed := strings.Cut(rest, token)
+		if !closed || strings.ContainsAny(before, "\"'`/#") || strings.ContainsAny(in, `\`) || strings.Contains(in, "${") {
+			return true
+		}
+		line = after
+	}
 }
 
 // markWorded adds to worded the keys of the edited lines of ls, a hunk, that

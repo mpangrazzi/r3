@@ -180,3 +180,34 @@ func TestSyncMarksKeepsWhatEachR3Did(t *testing.T) {
 		t.Errorf("on disk %+v, %v", again, err)
 	}
 }
+
+func TestMergeText(t *testing.T) {
+	for _, tt := range []struct{ base, mine, theirs, want string }{
+		{"a", "a", "a\n\nb", "a\n\nb"},
+		{"a", "ax", "a", "ax"},
+		{"a", "ax", "a\n\nb", "ax\n\nb"}, // typed here while another r3 moved a comment in
+		{"a", "z", "a\n\nb", "z\n\nb"},
+		{"a", "a\n\nb", "z", "z\n\nb"},
+		{"a", "a\n\nb", "", "b"}, // a was sent
+		{"", "x", "y", "x\n\ny"},
+		{"a", "x", "y", "x\n\ny"},
+	} {
+		if got := MergeText(tt.base, tt.mine, tt.theirs); got != tt.want {
+			t.Errorf("MergeText(%q, %q, %q) = %q, want %q", tt.base, tt.mine, tt.theirs, got, tt.want)
+		}
+	}
+}
+
+// GitHub refuses a comment on a range over two hunks, and the whole Review with it.
+func TestARangeCannotCrossAHunkBreak(t *testing.T) {
+	c := &analysis.Change{File: "a.go", Lines: []analysis.Line{{Kind: '+', New: 3}, {Kind: ' ', Old: 3, New: 4}, {Kind: '+', New: 26}}}
+	if _, ok := TargetFor(c, 0, 2); ok {
+		t.Error("TargetFor took it")
+	}
+	if _, _, msg := SuggestionTarget(c, 0, 2); msg == "" {
+		t.Error("SuggestionTarget took it")
+	}
+	if d, ok := TargetFor(c, 0, 1); !ok || d.Start != 3 || d.Line != 4 {
+		t.Errorf("TargetFor = %+v, %v", d, ok)
+	}
+}

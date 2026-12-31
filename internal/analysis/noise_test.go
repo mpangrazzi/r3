@@ -99,6 +99,13 @@ func TestOnlySpacingThatMeansNothingIsNoise(t *testing.T) {
 		{"inside a raw string of several lines", "a.go", sql, strings.Replace(sql, "  from", " from", 1), false},
 		{"below a raw string", "a.go", sql, strings.Replace(sql, "\td()", "\t\td()", 1), false}, // ponytail in firstOpen
 		{"above a raw string", "a.go", "func f() {\n\ta()\n}\n\n\n\n" + sql, "func f() {\n\t\ta()\n}\n\n\n\n" + sql, true},
+		{"below a raw string a quote hides", "a.go", "var c = \"`\" + `\na:\n  b: 1\n`\n", "var c = \"`\" + `\na:\n    b: 1\n`\n", false},
+		{"below a raw string a comment hides", "a.go", "var c = /* ' */ \"`\" + `'\na:\n  b: 1\n`\n", "var c = /* ' */ \"`\" + `'\na:\n    b: 1\n`\n", false},
+		{"below struct tags", "a.go", "type T struct {\n\tA int `json:\"a\"`\n}\n\nfunc f() {\n\ta()\n}\n", "type T struct {\n\tA int `json:\"a\"`\n}\n\nfunc f() {\n\t\ta()\n}\n", true},
+		{"a cgo preamble cut off", "a.go", "// int x;\nimport \"C\"\n", "// int x;\n\nimport \"C\"\n", false},
+		{"a cgo preamble joined", "a.go", "/* int x; */\n\nimport \"C\"\n", "/* int x; */\nimport \"C\"\n", false},
+		{"a directive turned off", "a.go", "//go:generate x\n", "  //go:generate x\n", false},
+		{"inside <pre>", "a.tsx", "x = <pre>\n  a\n</pre>\n", "x = <pre>\n    a\n</pre>\n", false},
 		{"inside a Java text block", "A.java", "s = \"\"\"\n  a\n  \"\"\";\n", "s = \"\"\"\n    a\n  \"\"\";\n", false},
 	}
 	for _, tt := range tests {

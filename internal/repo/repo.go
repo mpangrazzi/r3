@@ -247,19 +247,23 @@ func (r *Repo) worktreePath(number int) (string, error) {
 	return store.Cache("worktrees", r.Owner, r.Name, strconv.Itoa(number))
 }
 
+// noAttributes keeps the Reviewer's own settings from turning code into
+// "Binary files differ".
+var noAttributes = []string{"-c", "core.attributesFile=" + os.DevNull, "-c", "core.bigFileThreshold=512m"}
+
 // Diff is the PR's diff in git's patch format, base to head, as GitHub shows
 // it: diff-tree ignores the Reviewer's diff settings (context lines, say),
 // and the few it reads are pinned here.
 func (r *Repo) Diff(w Worktree) (string, error) {
-	return gitRaw(r.Dir, "-c", "diff.suppressBlankEmpty=false", "-c", "diff.renameLimit=1000",
+	return gitRaw(r.Dir, append(slices.Clone(noAttributes), "-c", "diff.suppressBlankEmpty=false", "-c", "diff.renameLimit=1000",
 		"diff-tree", "-r", "-p", "--full-index", "--no-textconv", "--no-color", "--no-ext-diff", "--find-renames",
-		"--src-prefix=a/", "--dst-prefix=b/", w.Base, w.Head)
+		"--src-prefix=a/", "--dst-prefix=b/", w.Base, w.Head)...)
 }
 
 // LineDiff is the patch of one file between two commits, with no context lines.
 func (r *Repo) LineDiff(from, to, path string) (string, error) {
-	return gitRaw(r.Dir, "--literal-pathspecs", "diff-tree", "-r", "-p", "-U0", "--full-index", "--no-textconv", "--no-color",
-		"--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", from, to, "--", path)
+	return gitRaw(r.Dir, append(slices.Clone(noAttributes), "--literal-pathspecs", "diff-tree", "-r", "-p", "-U0", "--full-index", "--no-textconv", "--no-color",
+		"--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", from, to, "--", path)...)
 }
 
 // ReadTreeFiles reads regular file blobs directly under dir at rev, ignoring

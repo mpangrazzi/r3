@@ -121,6 +121,9 @@ func (m *Model) setDraft(d app.Draft) {
 // moveDraft puts the Draft, and a comment being typed, on the lines of the
 // Review now on screen.
 func (m *Model) moveDraft() {
+	if m.reviewWT.Head != m.wt.Head {
+		m.disarm() // a first Y was for the version that just left the screen
+	}
 	m.reviewWT = m.wt
 	if m.IsCommit() || m.review == nil {
 		return
@@ -634,6 +637,9 @@ func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 		t, ok := m.targetFor(lo, hi)
 		if !ok {
 			rv.err = fmt.Errorf("no line to comment on here")
+			if lo != hi {
+				rv.err = fmt.Errorf("a range must start and end on lines of the diff, and cannot cross a hunk break")
+			}
 			return nil, true
 		}
 		rv.target, rv.edit, rv.fromReview, rv.in, rv.phase, rv.err = t, -1, false, input{on: true, multi: true}, composing, nil

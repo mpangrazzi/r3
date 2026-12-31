@@ -68,7 +68,7 @@ func (m *Model) armedLine() string {
 		}
 	}
 	if m.parsing || m.review == nil {
-		return s
+		return s + " · unread Changes not counted yet"
 	}
 	unread, noise := 0, 0
 	for id, c := range m.review.Changes {
