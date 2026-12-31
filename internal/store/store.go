@@ -9,10 +9,13 @@ import (
 	"bufio"
 	"encoding/gob"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // Cache is the path of parts under the Cache root.
@@ -88,6 +91,29 @@ func WriteGob(path string, v any) error {
 		}
 		return bw.Flush()
 	}, !isCachePath(path))
+}
+
+// Lock keeps other r3 processes from changing the files in path's folder until
+// unlock, so that one can read a file, change it and write it back. It gives up
+// on a process that keeps the lock for a second. The kernel unlocks after a
+// crash.
+func Lock(path string) (unlock func(), err error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	// Any other error means the file system has no locks: write without one.
+	for try := 0; syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == syscall.EWOULDBLOCK; try++ {
+		if try == 50 {
+			dir.Close()
+			return nil, fmt.Errorf("another r3 is writing %s", path)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return func() { dir.Close() }, nil
 }
 
 func writeAtomic(path string, write func(io.Writer) error, sync bool) error {

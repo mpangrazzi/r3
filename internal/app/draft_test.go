@@ -1,12 +1,16 @@
 package app
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
+	"github.com/mpangrazzi/r3/internal/store"
 )
 
 func TestSuggestionTarget(t *testing.T) {
@@ -103,5 +107,75 @@ func TestTargetForRejectsInvalidRange(t *testing.T) {
 	}
 	if _, ok := TargetFor(c, 1, 0); ok {
 		t.Error("TargetFor accepted lo > hi")
+	}
+}
+
+func TestSyncDraftKeepsWhatEachR3Did(t *testing.T) {
+	c := func(body string) DraftComment { return DraftComment{Path: "a.go", Side: "RIGHT", Line: 1, Body: body} }
+	draft := func(summary string, bodies ...string) Draft {
+		d := Draft{Summary: summary}
+		for _, b := range bodies {
+			d.Comments = append(d.Comments, c(b))
+		}
+		return d
+	}
+	for name, tt := range map[string]struct{ base, mine, theirs, want Draft }{
+		"both add":                          {draft("", "a"), draft("", "a", "mine"), draft("", "a", "theirs"), draft("", "a", "mine", "theirs")},
+		"I delete":                          {draft("", "a", "b"), draft("", "b"), draft("", "a", "b"), draft("", "b")},
+		"they delete":                       {draft("", "a", "b"), draft("", "a", "b"), draft("", "b"), draft("", "b")},
+		"they delete one of two alike":      {draft("", "a", "a"), draft("", "a", "a"), draft("", "a"), draft("", "a")},
+		"they submit, I add":                {draft("", "a"), draft("", "a", "late"), Draft{}, draft("", "late")},
+		"both edit one":                     {draft("", "a"), draft("", "a1"), draft("", "a2"), draft("", "a1", "a2")},
+		"both edit one alike":               {draft("", "a"), draft("", "a1"), draft("", "a1"), draft("", "a1")},
+		"I edit, they delete":               {draft("", "a"), draft("", "a1"), Draft{}, draft("", "a1")},
+		"I write the summary":               {draft(""), draft("mine"), draft(""), draft("mine")},
+		"they write the summary":            {draft("s"), draft("s"), draft("theirs"), draft("theirs")},
+		"both write the summary":            {draft(""), draft("mine"), draft("theirs"), draft("mine\n\ntheirs")},
+		"I delete the summary":              {draft("s"), draft(""), draft("s"), draft("")},
+		"they submit, I add to the summary": {draft("s"), draft("s\n\nmore"), Draft{}, draft("more")},
+	} {
+		path := filepath.Join(t.TempDir(), "7.json")
+		if err := SaveDraft(path, tt.theirs); err != nil {
+			t.Fatal(err)
+		}
+		got, err := SyncDraft(path, tt.base, tt.mine)
+		disk, derr := LoadDraft(path)
+		if err != nil || derr != nil || !reflect.DeepEqual(got.ToReview(), tt.want.ToReview()) || got.Summary != tt.want.Summary {
+			t.Errorf("%s: got %+v, %v, %v", name, got, err, derr)
+		}
+		if !reflect.DeepEqual(got.ToReview(), disk.ToReview()) || got.Summary != disk.Summary {
+			t.Errorf("%s: on disk %+v, returned %+v", name, disk, got)
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "7.json")
+	if err := os.WriteFile(path, []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := SyncDraft(path, Draft{}, draft("", "a")); err == nil || len(got.Comments) != 1 {
+		t.Errorf("an unreadable file: %+v, %v", got, err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "{broken" {
+		t.Errorf("overwrote it: %s", b)
+	}
+}
+
+func TestSyncMarksKeepsWhatEachR3Did(t *testing.T) {
+	r := &analysis.Review{Changes: map[string]*analysis.Change{"a": {ID: "a", Place: "p"}}}
+	path := filepath.Join(t.TempDir(), "7.json")
+	at := func(place string) Mark { return Mark{Place: place, File: "a.go"} }
+	theirs := Marks{"kept": at("1"), "I unmark": at("1"), "they add": at("1"), "they re-mark": at("2"), "a": {}}
+	if err := store.WriteJSON(path, ReviewedFile{IDs: slices.Sorted(maps.Keys(theirs)), Marks: theirs}); err != nil {
+		t.Fatal(err)
+	}
+	base := Marks{"kept": at("1"), "I unmark": at("1"), "they unmark": at("1"), "they re-mark": at("1")}
+	mine := Marks{"kept": at("1"), "they unmark": at("1"), "they re-mark": at("1"), "I add": at("1")}
+	want := Marks{"kept": at("1"), "they add": at("1"), "they re-mark": at("2"), "I add": at("1"), "a": {Place: "p"}}
+	got, err := SyncMarks(path, base, mine, r)
+	if err != nil || !maps.Equal(got, want) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if again, err := SyncMarks(path, nil, nil, r); err != nil || !maps.Equal(again, want) {
+		t.Errorf("on disk %+v, %v", again, err)
 	}
 }

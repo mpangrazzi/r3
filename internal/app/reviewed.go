@@ -90,32 +90,50 @@ func ReviewedPathFor(owner, name string, pr github.PR) (string, error) {
 	return ReviewedPath(owner, name, pr.Number)
 }
 
-// LoadMarks reads the marks at path for r. One without a Place, from an older
-// r3, is trusted and takes that of its Change. The file is saved when that or
-// the progress made it out of date, so that the Inbox counts every PR r3 has
-// opened. The marks can be used whatever the error.
-func LoadMarks(path string, r *analysis.Review) (Marks, error) {
+// SyncMarks brings mine and the marks at path together, as SyncDraft does, and
+// returns what both now hold. One without a Place, from an older r3, is trusted
+// and takes that of its Change in r. The file also gets the progress the marks
+// make in r, so that the Inbox counts every PR r3 has opened.
+func SyncMarks(path string, base, mine Marks, r *analysis.Review) (Marks, error) {
+	if path == "" {
+		return mine, nil
+	}
+	unlock, err := store.Lock(path)
+	if err != nil {
+		return mine, err
+	}
+	defer unlock()
 	var f ReviewedFile
 	if err := store.ReadJSON(path, &f); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return Marks{}, err
+		return mine, fmt.Errorf("reading the marks in %s: %w", path, err)
 	}
-	ms, stamped := Marks{}, false
+	out := Marks{}
 	for _, id := range f.IDs {
-		mk := f.Marks[id]
-		if c := r.Changes[id]; c != nil && mk.Place == "" {
-			mk, stamped = MarkOf(c), true
+		out[id] = f.Marks[id]
+	}
+	for _, id := range slices.Concat(slices.Collect(maps.Keys(base)), slices.Collect(maps.Keys(mine))) {
+		b, inBase := base[id]
+		switch mk, ok := mine[id]; {
+		case ok == inBase && mk == b: // not changed here
+		case ok:
+			out[id] = mk
+		default:
+			delete(out, id)
 		}
-		ms[id] = mk
 	}
-	if !stamped && OverallProgress(ms, r) == f.Progress {
-		return ms, nil
+	for id, mk := range out {
+		if c := r.Changes[id]; c != nil && mk.Place == "" {
+			out[id] = MarkOf(c)
+		}
 	}
-	return ms, SaveMarks(path, ms, r)
-}
-
-// SaveMarks writes ms to path, with the progress they make in r.
-func SaveMarks(path string, ms Marks, r *analysis.Review) error {
-	return store.WriteJSON(path, ReviewedFile{IDs: slices.Sorted(maps.Keys(ms)), Marks: ms, Progress: OverallProgress(ms, r)})
+	now := ReviewedFile{IDs: slices.Sorted(maps.Keys(out)), Marks: out, Progress: OverallProgress(out, r)}
+	if now.Progress == f.Progress && slices.Equal(now.IDs, f.IDs) && maps.Equal(now.Marks, f.Marks) {
+		return out, nil
+	}
+	if err := store.WriteJSON(path, now); err != nil {
+		return mine, err
+	}
+	return out, nil
 }
 
 // SavedProgress reads, for each PR r3 has opened, its progress as last saved.

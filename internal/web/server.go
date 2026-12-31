@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,9 +76,11 @@ type Server struct {
 	overviewRun    uint64
 	reviewedPath   string
 	reviewed       app.Marks
+	reviewedDisk   app.Marks       // what the file held when last read or written, as draftDisk is for draft
 	changed        map[string]bool // Changes that changed since they were Reviewed; replaced, never written to
 	draftPath      string
-	draft          app.Draft
+	draft          app.Draft // its Comments are never changed in place
+	draftDisk      app.Draft
 	submitting     bool
 	threads        []github.Thread
 	errText        string
@@ -282,7 +285,7 @@ func (s *Server) openTarget(target string) error {
 	s.overviewNotice = ""
 	s.reviewed, s.changed = app.Marks{}, nil
 	s.reviewedPath = ""
-	s.draft = app.Draft{}
+	s.draft, s.draftDisk = app.Draft{}, app.Draft{}
 	s.draftPath = ""
 	s.threads = nil
 	s.errText = ""
@@ -290,7 +293,7 @@ func (s *Server) openTarget(target string) error {
 		if dp, derr := app.DraftPath(r.Owner, r.Name, pr.Number); derr == nil {
 			s.draftPath = dp
 			if d, lerr := app.LoadDraft(dp); lerr == nil {
-				s.draft = d
+				s.draft, s.draftDisk = d, d
 			}
 		}
 	}
@@ -380,18 +383,37 @@ func (s *Server) loadReviewFor(gen uint64, r *repo.Repo, pr github.PR, wt repo.W
 }
 
 func (s *Server) loadReviewedLocked(r *repo.Repo, pr github.PR) {
-	s.reviewed, s.reviewedPath = app.Marks{}, ""
-	if p, err := app.ReviewedPathFor(r.Owner, r.Name, pr); err == nil {
-		s.reviewedPath = p
-		s.reviewed, _ = app.LoadMarks(p, s.review)
+	s.reviewed, s.reviewedDisk = app.Marks{}, nil
+	s.reviewedPath, _ = app.ReviewedPathFor(r.Owner, r.Name, pr)
+	_ = s.syncMarksLocked()
+}
+
+// syncMarksLocked writes the marks, with those another r3 made on the same PR.
+func (s *Server) syncMarksLocked() error {
+	set, err := app.SyncMarks(s.reviewedPath, s.reviewedDisk, s.reviewed, s.review)
+	if err == nil {
+		s.reviewed, s.reviewedDisk = set, maps.Clone(set)
 	}
 	s.changed = s.reviewed.Changed(s.review)
+	return err
+}
+
+// syncDraftLocked writes the Draft, with what another r3 on the same PR did to
+// it, and reports whether that changed it.
+func (s *Server) syncDraftLocked() (changed bool, err error) {
+	d, err := app.SyncDraft(s.draftPath, s.draftDisk, s.draft)
+	if err != nil {
+		return false, err
+	}
+	changed = !reflect.DeepEqual(d, s.draft)
+	s.draft, s.draftDisk = d, d
+	return changed, nil
 }
 
 func (s *Server) reloadDraftLocked() {
-	if !s.submitting && s.draftPath != "" {
-		if d, err := app.LoadDraft(s.draftPath); err == nil {
-			s.draft = d
+	if !s.submitting {
+		if changed, _ := s.syncDraftLocked(); changed {
+			s.bumpLocked()
 		}
 	}
 }
@@ -1423,7 +1445,7 @@ func (s *Server) handleShowInbox(w http.ResponseWriter, r *http.Request) {
 	s.overviewNotice = ""
 	s.reviewed, s.changed = app.Marks{}, nil
 	s.reviewedPath = ""
-	s.draft = app.Draft{}
+	s.draft, s.draftDisk = app.Draft{}, app.Draft{}
 	s.draftPath = ""
 	s.threads = nil
 	s.errText = ""
@@ -1517,11 +1539,7 @@ func (s *Server) handleReviewed(w http.ResponseWriter, r *http.Request) {
 	} else {
 		delete(s.reviewed, c.ID)
 	}
-	var saveErr error
-	if s.reviewedPath != "" {
-		saveErr = app.SaveMarks(s.reviewedPath, s.reviewed, s.review)
-	}
-	s.changed = s.reviewed.Changed(s.review)
+	saveErr := s.syncMarksLocked()
 	s.bumpLocked()
 	s.mu.Unlock()
 	if saveErr != nil {
@@ -1538,17 +1556,25 @@ func writeDraftJSON(w http.ResponseWriter, d app.Draft) {
 	writeJSON(w, http.StatusOK, d)
 }
 
-func (s *Server) copyDraftLocked() app.Draft {
+func (s *Server) handleGetDraft(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.reloadDraftLocked()
 	d := s.draft
-	d.Comments = slices.Clone(s.draft.Comments)
-	return d
+	s.mu.Unlock()
+	writeDraftJSON(w, d)
 }
 
-func (s *Server) handleGetDraft(w http.ResponseWriter, r *http.Request) {
-	s.mu.RLock()
-	d := s.copyDraftLocked()
-	s.mu.RUnlock()
-	writeDraftJSON(w, d)
+// findDraftLocked is the Draft Comment the browser shows at i as the text was
+// on path, or -1 when it is gone: another r3 can have changed the list since.
+func (s *Server) findDraftLocked(i int, path string, was *string) int {
+	is := func(c app.DraftComment) bool { return was == nil || c.Path == path && c.Body == *was }
+	if i < len(s.draft.Comments) && is(s.draft.Comments[i]) {
+		return i
+	}
+	if was == nil {
+		return -1
+	}
+	return slices.IndexFunc(s.draft.Comments, is)
 }
 
 func (s *Server) handleSaveDraftComment(w http.ResponseWriter, r *http.Request) {
@@ -1560,6 +1586,7 @@ func (s *Server) handleSaveDraftComment(w http.ResponseWriter, r *http.Request) 
 		Line       int     `json:"line"`
 		Body       string  `json:"body"`
 		Suggestion *string `json:"suggestion,omitempty"`
+		Was        *string `json:"was"` // the text of the comment at Index, before the edit
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -1602,23 +1629,26 @@ func (s *Server) handleSaveDraftComment(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "Draft Comments apply to pull requests only")
 		return
 	}
+	s.reloadDraftLocked()
+	cs := slices.Clone(s.draft.Comments) // disk and a Review on its way share the old ones
+	i := -1
 	if body.Index != nil && *body.Index >= 0 {
-		if *body.Index >= len(s.draft.Comments) {
-			s.mu.Unlock()
-			writeErr(w, http.StatusBadRequest, "draft comment index out of range")
-			return
-		}
-		dc.Origin = s.draft.Comments[*body.Index].Origin
-		s.draft.Comments[*body.Index] = dc
-	} else {
-		s.draft.Comments = append(s.draft.Comments, dc)
+		i = s.findDraftLocked(*body.Index, body.Path, body.Was)
 	}
-	d := s.copyDraftLocked()
-	path := s.draftPath
-	var saveErr error
-	if path != "" {
-		saveErr = app.SaveDraft(path, d)
+	switch {
+	case i >= 0:
+		dc.Origin = cs[i].Origin
+		cs[i] = dc
+	case body.Index != nil && *body.Index >= 0 && body.Was == nil:
+		s.mu.Unlock()
+		writeErr(w, http.StatusBadRequest, "draft comment index out of range")
+		return
+	default: // new, or edited here while another r3 deleted it
+		cs = append(cs, dc)
 	}
+	s.draft.Comments = cs
+	_, saveErr := s.syncDraftLocked()
+	d := s.draft
 	s.bumpLocked()
 	s.mu.Unlock()
 	if saveErr != nil {
@@ -1645,18 +1675,21 @@ func (s *Server) handleDeleteDraftComment(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusBadRequest, "Draft Comments apply to pull requests only")
 		return
 	}
-	if idx >= len(s.draft.Comments) {
+	s.reloadDraftLocked()
+	var was *string
+	if q := r.URL.Query(); q.Has("was") {
+		text := q.Get("was")
+		was = &text
+	}
+	if i := s.findDraftLocked(idx, r.URL.Query().Get("path"), was); i >= 0 {
+		s.draft.Comments = slices.Delete(slices.Clone(s.draft.Comments), i, i+1)
+	} else if was == nil { // else another r3 deleted it first
 		s.mu.Unlock()
 		writeErr(w, http.StatusBadRequest, "draft comment index out of range")
 		return
 	}
-	s.draft.Comments = append(s.draft.Comments[:idx:idx], s.draft.Comments[idx+1:]...)
-	d := s.copyDraftLocked()
-	path := s.draftPath
-	var saveErr error
-	if path != "" {
-		saveErr = app.SaveDraft(path, d)
-	}
+	_, saveErr := s.syncDraftLocked()
+	d := s.draft
 	s.bumpLocked()
 	s.mu.Unlock()
 	if saveErr != nil {
@@ -1685,12 +1718,8 @@ func (s *Server) handleSaveDraftSummary(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.draft.Summary = body.Summary
-	d := s.copyDraftLocked()
-	path := s.draftPath
-	var saveErr error
-	if path != "" {
-		saveErr = app.SaveDraft(path, d)
-	}
+	_, saveErr := s.syncDraftLocked()
+	d := s.draft
 	s.bumpLocked()
 	s.mu.Unlock()
 	if saveErr != nil {
@@ -1739,7 +1768,7 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 		writeErr(w, http.StatusConflict, "Review submission is in progress")
 		return
 	}
-	screen, gen, rp, pr, d := s.screen, s.gen, s.repo, s.pr, s.draft
+	screen, gen, rp, pr := s.screen, s.gen, s.repo, s.pr
 	if screen != screenPR || rp == nil || app.IsCommit(pr) {
 		s.mu.Unlock()
 		writeErr(w, http.StatusBadRequest, "no active pull request to review")
@@ -1753,10 +1782,22 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 	curHead := s.headSHALocked()
 	if reqHeadSHA == "" || reqHeadSHA != curHead {
 		s.mu.Unlock()
-		writeErr(w, http.StatusConflict, "PR head changed; refresh before submitting your Review")
+		writeErr(w, http.StatusConflict, "PR head changed. Click Refresh in the top bar before you submit your Review.")
 		return
 	}
-	d.Comments = slices.Clone(s.draft.Comments)
+	// Another r3 may have posted some of these, or written others.
+	switch changed, err := s.syncDraftLocked(); {
+	case err != nil:
+		s.mu.Unlock()
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	case changed:
+		s.bumpLocked()
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, "Another r3 changed this pending Review: read it, then submit it again.")
+		return
+	}
+	d := s.draft
 	s.submitting = true
 	s.mu.Unlock()
 
@@ -1779,6 +1820,7 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 		s.mu.Lock()
 		if s.gen == gen {
 			s.draft = s.draft.Without(d)
+			_, _ = s.syncDraftLocked()
 			s.bumpLocked()
 			sameGen = true
 		}

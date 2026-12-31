@@ -172,10 +172,9 @@ func (m *Model) pageUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		var notes []string
-		var saveCmd tea.Cmd
 		if ds := msg.sent.Comments; len(ds) > 0 || msg.sent.Summary != "" {
 			m.rv.draft.Add(msg.sent)
-			saveCmd = m.saveDraft()
+			m.saveDraft()
 			how := "s submits it"
 			if len(msg.sent.Fixes) == 0 {
 				m.ov = noOverlay
@@ -208,7 +207,7 @@ func (m *Model) pageUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		m.disarm()
 		m.note = strings.Join(notes, " · ")
-		return saveCmd, true
+		return nil, true
 	case fixStartedMsg:
 		delete(a.busy, msg.id)
 		if msg.err != nil {

@@ -33,7 +33,8 @@ type reviewState struct {
 	key        string
 	path       string // draft file; "" when the State root is unavailable
 	phase      phase
-	draft      app.Draft
+	draft      app.Draft // its Comments are never changed in place: disk and what is on its way to GitHub share them
+	disk       app.Draft // what the file held when last read or written
 	in         input
 	anchor     int              // line index where visual mode started
 	target     app.DraftComment // the comment being composed; Body is filled on enter
@@ -47,10 +48,11 @@ type reviewState struct {
 }
 
 // submittedMsg is the end of a submit of the PR named by key; note is
-// app.Submit's.
+// app.Submit's, and sent is what went to GitHub when err is nil.
 type submittedMsg struct {
 	key  string
 	note string
+	sent app.Draft
 	err  error
 }
 
@@ -75,23 +77,55 @@ func (m *Model) syncDraft() {
 	if err == nil {
 		m.rv.path = p
 		m.rv.draft, err = app.LoadDraft(p)
+		m.rv.disk = m.rv.draft
 	}
 	m.rv.err = err
 }
 
-type draftSavedMsg struct{ err error }
-
-func (m *Model) saveDraft() tea.Cmd {
+// saveDraft writes the Draft, with what another r3 on the same PR did to it,
+// and reports whether that changed it. It does not wait for the event loop: two
+// writes out of order would lose a comment.
+func (m *Model) saveDraft() (changed bool) {
 	m.codeCache.valid = false
-	if m.rv.path == "" {
-		return nil
+	d, err := app.SyncDraft(m.rv.path, m.rv.disk, m.rv.draft)
+	if err != nil {
+		m.rv.err = err
+		return false
 	}
-	path := m.rv.path
-	snap := m.rv.draft
-	snap.Comments = slices.Clone(snap.Comments)
-	return func() tea.Msg {
-		return draftSavedMsg{err: app.SaveDraft(path, snap)}
+	changed = !reflect.DeepEqual(d, m.rv.draft)
+	m.setDraft(d)
+	m.rv.disk = d
+	return changed
+}
+
+// setDraft shows d, and keeps the cursor and an edit in progress on their
+// Draft Comments. An edit whose comment is gone saves a new one.
+func (m *Model) setDraft(d app.Draft) {
+	rv := &m.rv
+	at := func(i int) int {
+		if i < 0 || i >= len(rv.draft.Comments) {
+			return -1
+		}
+		return slices.IndexFunc(d.Comments, func(c app.DraftComment) bool { return reflect.DeepEqual(rv.draft.Comments[i], c) })
 	}
+	rv.edit = at(rv.edit)
+	if i := at(rv.sel); i >= 0 {
+		rv.sel = i
+	}
+	rv.draft, rv.sel = d, clamp(rv.sel, 0, max(0, len(d.Comments)-1))
+}
+
+// putDraft puts the comment just written into the Draft.
+func (m *Model) putDraft() {
+	rv := &m.rv
+	cs := slices.Clone(rv.draft.Comments)
+	if rv.edit >= 0 {
+		cs[rv.edit] = rv.target
+	} else {
+		cs = append(cs, rv.target)
+	}
+	rv.draft.Comments = cs
+	m.saveDraft()
 }
 
 // selection is the inclusive line range being selected.
@@ -265,11 +299,6 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	m.syncDraft()
 	rv := &m.rv
 	switch msg := msg.(type) {
-	case draftSavedMsg:
-		if msg.err != nil {
-			rv.err = msg.err
-		}
-		return nil, true
 	case submittedMsg:
 		if msg.key != rv.key { // app.Submit cleared that PR's Draft already
 			return nil, true
@@ -278,8 +307,10 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			rv.phase, rv.err = reviewing, msg.err
 			return nil, true
 		}
-		rv.draft, rv.phase, rv.err, rv.note = app.Draft{}, reading, nil, "Review submitted."+msg.note
-		return tea.Batch(m.saveDraft(), m.loadThreads()), true
+		rv.phase, rv.err, rv.note = reading, nil, "Review submitted."+msg.note
+		m.setDraft(rv.draft.Without(msg.sent))
+		m.saveDraft()
+		return m.loadThreads(), true
 	case tea.PasteMsg:
 		if rv.phase == composing || rv.phase == suggesting || rv.phase == summarising {
 			rv.in.insert(msg.Content)
@@ -304,9 +335,9 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 				code := rv.in.text
 				rv.target.Suggestion = &code
 				if rv.fromReview && rv.edit >= 0 {
-					rv.draft.Comments[rv.edit] = rv.target
+					m.putDraft()
 					rv.phase, rv.fromReview = reviewing, false
-					return m.saveDraft(), true
+					return nil, true
 				}
 				rv.in = input{on: true, text: rv.target.Body, multi: true, allowEmpty: true}
 				rv.phase = composing
@@ -319,16 +350,12 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 				rv.phase, rv.err, rv.fromReview = m.afterCompose(), nil, false
 			case submit:
 				rv.target.Body = rv.in.text
-				if rv.edit >= 0 {
-					if rv.target.Suggestion == nil {
-						rv.target.Suggestion = rv.draft.Comments[rv.edit].Suggestion
-					}
-					rv.draft.Comments[rv.edit] = rv.target
-				} else {
-					rv.draft.Comments = append(rv.draft.Comments, rv.target)
+				if rv.edit >= 0 && rv.target.Suggestion == nil {
+					rv.target.Suggestion = rv.draft.Comments[rv.edit].Suggestion
 				}
+				m.putDraft()
 				rv.phase, rv.fromReview = m.afterCompose(), false
-				return m.saveDraft(), true
+				return nil, true
 			}
 			return nil, true
 		case reviewing:
@@ -367,8 +394,8 @@ func (m *Model) acted(msg actedMsg) tea.Cmd {
 	if msg.key != rv.key || m.screen == inboxScreen {
 		// app.Submit took what was sent out of the file, but a comment written
 		// after that, before the Reviewer left the PR, saved it all again.
-		if d, err := app.LoadDraft(msg.path); err == nil && msg.sent != nil && msg.path != "" {
-			if err := app.SaveDraft(msg.path, d.Without(*msg.sent)); err != nil && msg.err == nil {
+		if msg.sent != nil && msg.path != "" {
+			if _, err := app.UpdateDraft(msg.path, func(d app.Draft) app.Draft { return d.Without(*msg.sent) }); err != nil && msg.err == nil {
 				msg.err = err
 			}
 		}
@@ -378,22 +405,16 @@ func (m *Model) acted(msg actedMsg) tea.Cmd {
 		}
 		return nil
 	}
-	var save tea.Cmd
 	if msg.sent != nil {
-		left := rv.draft.Without(*msg.sent)
-		if rv.edit >= 0 && rv.edit < len(rv.draft.Comments) { // -1 if it went: saving makes a new one
-			editing := rv.draft.Comments[rv.edit]
-			rv.edit = slices.IndexFunc(left.Comments, func(c app.DraftComment) bool { return reflect.DeepEqual(editing, c) })
-		}
-		rv.draft, rv.sel = left, clamp(rv.sel, 0, max(0, len(left.Comments)-1))
-		save = m.saveDraft()
+		m.setDraft(rv.draft.Without(*msg.sent))
+		m.saveDraft()
 	}
 	if msg.err != nil {
 		rv.err = msg.err
-		return save
+		return nil
 	}
 	rv.note = msg.note
-	return tea.Batch(save, m.loadThreads())
+	return m.loadThreads()
 }
 
 // busyActing notes that GitHub has yet to answer an earlier Y or M on this PR.
@@ -437,6 +458,8 @@ func (m *Model) approve() tea.Cmd {
 	case m.pr.ViewerDidAuthor:
 		m.note = "GitHub does not let the author approve their own PR"
 		return nil
+	case !m.draftReady():
+		return nil
 	case !m.twice("Y", fmt.Sprintf("approves #%d%s", m.pr.Number, m.withDrafts())):
 		return nil
 	}
@@ -460,6 +483,9 @@ func (m *Model) merge() tea.Cmd {
 		return nil
 	}
 	if m.busyActing() {
+		return nil
+	}
+	if !m.draftReady() {
 		return nil
 	}
 	verb := fmt.Sprintf("Merging #%d", m.pr.Number)
@@ -490,6 +516,17 @@ func (m *Model) merge() tea.Cmd {
 	}
 }
 
+// draftReady brings the Draft up to date before it goes to GitHub, or another
+// r3 could post the same comments again. When that changed it, a key pressed
+// once asks again.
+func (m *Model) draftReady() bool {
+	m.rv.err = nil
+	if m.saveDraft() {
+		m.disarm()
+	}
+	return m.rv.err == nil
+}
+
 // withDrafts names the pending Review's Draft Comments an approval carries.
 func (m *Model) withDrafts() string {
 	if n := len(m.rv.draft.Comments); n > 0 {
@@ -501,6 +538,7 @@ func (m *Model) withDrafts() string {
 // openReview shows the pending Review, where s submits it.
 func (m *Model) openReview() {
 	m.rv.phase, m.rv.sel, m.rv.err, m.rv.fromReview = reviewing, 0, nil, false
+	m.saveDraft()
 }
 
 func (m *Model) readingKey(k string) (tea.Cmd, bool) {
@@ -577,9 +615,10 @@ func (m *Model) readingKey(k string) (tea.Cmd, bool) {
 			if !m.twice("X", "deletes this Draft Comment") {
 				return nil, true
 			}
-			rv.draft.Comments = append(rv.draft.Comments[:at.draft:at.draft], rv.draft.Comments[at.draft+1:]...)
+			rv.draft.Comments = slices.Delete(slices.Clone(rv.draft.Comments), at.draft, at.draft+1)
 			rv.note = "Draft deleted."
-			return m.saveDraft(), true
+			m.saveDraft()
+			return nil, true
 		}
 		return nil, false
 	default:
@@ -623,9 +662,9 @@ func (m *Model) reviewingKey(k string) (tea.Cmd, bool) {
 		}
 	case "x":
 		if n > 0 {
-			rv.draft.Comments = append(rv.draft.Comments[:rv.sel:rv.sel], rv.draft.Comments[rv.sel+1:]...)
-			rv.sel = clamp(rv.sel, 0, max(0, len(rv.draft.Comments)-1))
-			return m.saveDraft(), true
+			rv.draft.Comments = slices.Delete(slices.Clone(rv.draft.Comments), rv.sel, rv.sel+1)
+			m.saveDraft()
+			return nil, true
 		}
 	case "o":
 		return m.openEditor(), true
@@ -645,17 +684,23 @@ func (m *Model) summaryKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			rv.err = fmt.Errorf("GitHub requires a summary to request changes or comment")
 			return nil, true
 		}
-		rv.phase, rv.err = submitting, nil
+		rv.err = nil
+		if rv.draft.Summary = rv.in.text; m.saveDraft() || rv.err != nil {
+			rv.phase, m.note = reviewing, "Another r3 changed this pending Review: read it, then submit it."
+			return nil, true
+		}
+		rv.phase = submitting
 		key, r, pr, event, d, had := rv.key, m.repo, m.pr, rv.event, rv.draft, m.outcomes()
 		return func() tea.Msg {
 			note, err := app.Submit(r, pr, event, body, d, had)
-			return submittedMsg{key, note, err}
+			return submittedMsg{key, note, d, err}
 		}, true
 	}
 	if _, cancel := rv.in.key(msg); cancel {
 		rv.draft.Summary = rv.in.text
 		rv.phase, rv.err = choosing, nil
-		return m.saveDraft(), true
+		m.saveDraft()
+		return nil, true
 	}
 	return nil, true
 }

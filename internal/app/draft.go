@@ -66,10 +66,83 @@ func DraftPath(owner, name string, n int) (string, error) {
 
 func LoadDraft(path string) (Draft, error) {
 	var d Draft
-	if err := store.ReadJSON(path, &d); !errors.Is(err, os.ErrNotExist) {
-		return d, err
+	if err := store.ReadJSON(path, &d); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return d, fmt.Errorf("reading the pending Review in %s: %w", path, err)
 	}
 	return d, nil
+}
+
+// UpdateDraft changes the Draft at path with f and returns it. It holds a lock,
+// so that another r3 on the same PR loses nothing, and leaves a file it cannot
+// read alone.
+func UpdateDraft(path string, f func(Draft) Draft) (Draft, error) {
+	unlock, err := store.Lock(path)
+	if err != nil {
+		return Draft{}, err
+	}
+	defer unlock()
+	was, err := LoadDraft(path)
+	if err != nil {
+		return Draft{}, err
+	}
+	d := f(was)
+	if reflect.DeepEqual(d, was) {
+		return d, nil
+	}
+	return d, SaveDraft(path, d)
+}
+
+// SyncDraft brings mine and the file at path together, and returns what both
+// now hold. base is what this process last knew the file to hold: whatever
+// differs from it, on either side, is a change to keep. With no path, or on an
+// error, it returns mine, and base stays what it was.
+func SyncDraft(path string, base, mine Draft) (Draft, error) {
+	if path == "" {
+		return mine, nil
+	}
+	d, err := UpdateDraft(path, func(theirs Draft) Draft {
+		return Draft{
+			Comments:    merge3(base.Comments, mine.Comments, theirs.Comments),
+			Summary:     mergeText(base.Summary, mine.Summary, theirs.Summary),
+			SummaryFrom: merge3(base.SummaryFrom, mine.SummaryFrom, theirs.SummaryFrom),
+		}
+	})
+	if err != nil {
+		return mine, err
+	}
+	return d, nil
+}
+
+// merge3 is mine, less what theirs removed from base, with what theirs added
+// to it. An item changed on both sides stays in both versions.
+func merge3[T any](base, mine, theirs []T) []T {
+	return append(minus(mine, minus(base, theirs)), minus(minus(theirs, base), minus(mine, base))...)
+}
+
+// minus is a copy of a with one item less for each item of b.
+func minus[T any](a, b []T) []T {
+	a = slices.Clone(a)
+	for _, x := range b {
+		if i := slices.IndexFunc(a, func(y T) bool { return reflect.DeepEqual(x, y) }); i >= 0 {
+			a = slices.Delete(a, i, i+1)
+		}
+	}
+	return a
+}
+
+func mergeText(base, mine, theirs string) string {
+	more, added := strings.CutPrefix(mine, base)
+	switch {
+	case theirs == base:
+		return mine
+	case mine == base || strings.Contains(theirs, mine):
+		return theirs
+	case added && theirs == "": // what mine added to is gone: sent, or deleted
+		return strings.TrimSpace(more)
+	case strings.Contains(mine, theirs):
+		return mine
+	}
+	return mine + "\n\n" + theirs
 }
 
 // SaveDraft writes d; an empty Draft removes the file.

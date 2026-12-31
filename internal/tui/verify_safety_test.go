@@ -31,7 +31,6 @@ const (
 	actKeyM
 	actKeyJ
 	actKeyCBlank
-	actDraftSavedErr
 	actThreadsErr
 	actNoteMsg
 	actRefreshSame
@@ -68,8 +67,6 @@ func (a verifyAction) String() string {
 		return "press j"
 	case actKeyCBlank:
 		return "press c on line with no comment target"
-	case actDraftSavedErr:
-		return "deliver draftSavedMsg (error)"
 	case actThreadsErr:
 		return "deliver threadsMsg (error)"
 	case actNoteMsg:
@@ -173,7 +170,6 @@ type verifyViolation struct {
 }
 
 var (
-	verifyErrDraft   = errors.New("save failed")
 	verifyErrThreads = errors.New("threads failed")
 	verifyErrOffline = errors.New("offline")
 )
@@ -323,7 +319,7 @@ func enabledActions(m *Model, g verifyGhost) []verifyAction {
 		acts = append(acts, actKeyEsc, actKeySend, actSessionC, actSessionF, actSessionS, actSessionE)
 	}
 
-	acts = append(acts, actDraftSavedErr, actThreadsErr, actNoteMsg, actRefreshSame, actRefreshErr)
+	acts = append(acts, actThreadsErr, actNoteMsg, actRefreshSame, actRefreshErr)
 	if m.pr.Number == 1 && m.wt.Head == "h1" {
 		acts = append(acts, actRefreshMoved)
 	}
@@ -472,8 +468,6 @@ func stepVerify(env *verifyEnv, m *Model, g *verifyGhost, act verifyAction) (inv
 	case actKeyX:
 		isKey, keyName = true, "X"
 		msg = verifyKeyPress("X")
-	case actDraftSavedErr:
-		msg = draftSavedMsg{err: verifyErrDraft}
 	case actThreadsErr:
 		msg = threadsMsg{n: m.pr.Number, err: verifyErrThreads}
 	case actNoteMsg:

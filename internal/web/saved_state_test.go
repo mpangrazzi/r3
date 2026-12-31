@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/mpangrazzi/r3/internal/app"
@@ -70,5 +71,88 @@ func TestServeClearsAMarkWhenTheEditMovesAndSaysSo(t *testing.T) {
 	st = parsed(t, srv)
 	if c := st.Changes[id]; c.Reviewed || !c.Changed || st.Progress.Done != 0 {
 		t.Errorf("a moved check still counts as Reviewed, or does not say it changed: %+v", c)
+	}
+}
+
+func TestServeKeepsWhatAnotherR3DidToTheDraftAndMarks(t *testing.T) {
+	h := apptest.New(t, apptest.PR{Number: 7,
+		Base: map[string]string{"w.go": "package w\n"}, Head: map[string]string{"w.go": "package w\n\nvar X = 1\n\nfunc Y() {}\n"}})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews", "-X", "POST"}, Stdout: `{"id":42}`})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews/42/events"}})
+	srv, call := serve(t, h)
+	st := parsed(t, srv)
+	path, _ := app.DraftPath(apptest.Owner, apptest.Repo, 7)
+	// other is what another r3 does to the file.
+	other := func(f func(*app.Draft)) {
+		t.Helper()
+		if _, err := app.UpdateDraft(path, func(d app.Draft) app.Draft { f(&d); return d }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(body string) func(*app.Draft) {
+		return func(d *app.Draft) {
+			d.Comments = append(d.Comments, app.DraftComment{Path: "w.go", Side: "RIGHT", Line: 3, Body: body})
+		}
+	}
+	var d app.Draft
+	bodies := func(want ...string) {
+		t.Helper()
+		disk, err := app.LoadDraft(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, got := range []app.Draft{d, disk} {
+			var bs []string
+			for _, c := range got.Comments {
+				bs = append(bs, c.Body)
+			}
+			if !slices.Equal(bs, want) {
+				t.Errorf("got %q, want %q", bs, want)
+			}
+		}
+	}
+	post := func(i int, body string, was any) int {
+		return call("POST", "/api/pr/draft/comment", map[string]any{"index": i, "path": "w.go", "side": "RIGHT", "line": 3, "body": body, "was": was}, &d)
+	}
+
+	other(add("theirs"))
+	post(-1, "mine", nil)
+	bodies("theirs", "mine")
+	// The browser's index is from before another r3 deleted the one above.
+	other(func(d *app.Draft) { d.Comments = d.Comments[1:] })
+	post(1, "mine, edited", "mine")
+	bodies("mine, edited")
+	other(func(d *app.Draft) { d.Comments = nil })
+	post(0, "kept", "mine, edited")
+	bodies("kept")
+	other(func(d *app.Draft) {
+		d.Comments = append([]app.DraftComment{{Path: "w.go", Side: "RIGHT", Line: 3, Body: "first"}}, d.Comments...)
+	})
+	if code := call("DELETE", "/api/pr/draft/comment?index=0&path=w.go&was=kept", nil, &d); code != http.StatusOK {
+		t.Errorf("DELETE = %d", code)
+	}
+	bodies("first")
+
+	other(add("late"))
+	submit := map[string]any{"head_sha": st.HeadSHA, "event": "COMMENT", "summary": "ok"}
+	if code := call("POST", "/api/pr/review/submit", submit, nil); code != http.StatusConflict {
+		t.Errorf("submitted a comment the Reviewer had not seen: %d", code)
+	}
+	call("GET", "/api/pr/draft", nil, &d)
+	bodies("first", "late")
+	if code := call("POST", "/api/pr/review/submit", submit, nil); code != http.StatusOK {
+		t.Errorf("submit = %d", code)
+	}
+	call("GET", "/api/pr/draft", nil, &d)
+	bodies()
+
+	marks, _ := app.ReviewedPath(apptest.Owner, apptest.Repo, 7)
+	x, y := st.Areas[0].ChangeIDs[0], st.Areas[0].ChangeIDs[1]
+	if _, err := app.SyncMarks(marks, nil, app.Marks{x: app.MarkOf(srv.review.Changes[x])}, srv.review); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/api/pr/reviewed", map[string]any{"change_id": y, "reviewed": true}, &st)
+	if st.Progress.Done != 2 {
+		t.Errorf("another r3's mark is lost: %+v", st.Progress)
 	}
 }

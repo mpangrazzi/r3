@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/mpangrazzi/r3/internal/agent"
@@ -84,9 +83,7 @@ func Submit(r *repo.Repo, pr github.PR, event, body string, d Draft, had []Findi
 		return "", err
 	}
 	if path, err := DraftPath(r.Owner, r.Name, pr.Number); err == nil {
-		if now, err := LoadDraft(path); err == nil {
-			_ = SaveDraft(path, now.Without(d))
-		}
+		_, _ = UpdateDraft(path, func(now Draft) Draft { return now.Without(d) })
 	}
 	for _, rv := range CachedReviews(r, pr.Number) {
 		had = append(had, rv.outcomes()...)
@@ -221,29 +218,19 @@ func plainText(s string) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
-// updateRecord changes PR n's record file with f. It holds a lock on the
-// folder, so that two r3 processes do not lose each other's Reviews, but gives
-// up on one that keeps it for a second. It leaves a file it cannot read alone.
+// updateRecord changes PR n's record file with f, under a lock, so that two r3
+// processes do not lose each other's Reviews. It leaves a file it cannot read
+// alone.
 func updateRecord(r *repo.Repo, n int, f func(*prRecord)) error {
 	path, err := store.State("record", r.Owner, r.Name, strconv.Itoa(n)+".json")
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	dir, err := os.Open(filepath.Dir(path))
+	unlock, err := store.Lock(path)
 	if err != nil {
 		return err
 	}
-	defer dir.Close() // unlocks
-	// Any other error means the file system has no locks: write without one.
-	for try := 0; syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == syscall.EWOULDBLOCK; try++ {
-		if try == 50 {
-			return errors.New("another r3 is writing the record")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	defer unlock()
 	var p prRecord
 	if err := store.ReadJSON(path, &p); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

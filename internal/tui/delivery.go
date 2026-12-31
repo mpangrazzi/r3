@@ -159,7 +159,6 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		m.disarm()
-		var saveCmd tea.Cmd
 		if len(msg.done) > 0 {
 			m.syncDraft()
 			for _, e := range msg.done {
@@ -174,14 +173,14 @@ func (m *Model) deliveryUpdate(msg tea.Msg) (tea.Cmd, bool) {
 				e.step = delivered
 			}
 			clear(m.fileLines)
-			saveCmd = m.saveDraft()
+			m.saveDraft()
 			m.note = fmt.Sprintf("%d %s added to the pending review (P)", len(msg.done), plural(len(msg.done), "Suggestion"))
 		}
 		if msg.err != nil {
 			m.note = fmt.Sprintf("Edit %d cannot become a Suggestion, a later Edit builds on it: %v", msg.failed.n, msg.err)
-			return saveCmd, true
+			return nil, true
 		}
-		return tea.Batch(saveCmd, m.draftCommitMsg(msg.commit)), true
+		return m.draftCommitMsg(msg.commit), true
 	case messageMsg:
 		if d.busy != "" {
 			d.busy, d.msg, d.noMsg = "", input{on: true, text: msg.text}, msg.err

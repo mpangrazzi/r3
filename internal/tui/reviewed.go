@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
@@ -15,6 +16,7 @@ import (
 type reviewedState struct {
 	path    string // "" when the State root is unavailable
 	set     app.Marks
+	disk    app.Marks // what the file held when last read or written
 	changed map[string]bool
 	only    bool
 }
@@ -98,28 +100,17 @@ func (m *Model) themeProgress(ti int) (done, total int) {
 // because Change IDs of the hunk-only pass differ from the symbol pass.
 func (m *Model) loadReviewed() {
 	m.rd = reviewedState{set: app.Marks{}}
-	p, err := app.ReviewedPathFor(m.repo.Owner, m.repo.Name, m.pr)
-	if err == nil {
-		m.rd.path = p
-		m.rd.set, err = app.LoadMarks(p, m.review)
-	}
-	if err != nil {
-		m.note = "Reviewed marks: " + err.Error()
-	}
-	m.marksChanged()
+	m.rd.path, _ = app.ReviewedPathFor(m.repo.Owner, m.repo.Name, m.pr)
+	m.saveReviewed()
 }
 
+// saveReviewed writes the marks, with those another r3 made on the same PR.
 func (m *Model) saveReviewed() {
-	if m.rd.path != "" {
-		if err := app.SaveMarks(m.rd.path, m.rd.set, m.review); err != nil {
-			m.note = "Reviewed marks not saved: " + err.Error()
-		}
+	if set, err := app.SyncMarks(m.rd.path, m.rd.disk, m.rd.set, m.review); err != nil {
+		m.note = "Reviewed marks not saved: " + err.Error()
+	} else {
+		m.rd.set, m.rd.disk = set, maps.Clone(set)
 	}
-	m.marksChanged()
-}
-
-// marksChanged brings what r3 shows of the marks up to date.
-func (m *Model) marksChanged() {
 	m.rd.changed = m.rd.set.Changed(m.review)
 	m.recomputeThemeDone()
 	if m.inbox != nil && m.inbox.progress != nil {

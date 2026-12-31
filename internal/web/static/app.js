@@ -51,6 +51,7 @@
     drawerSelectedIdx: 0,
     drawerEditIdx: -1,
     drawerEditBody: '',
+    drawerEditWas: undefined,
     drawerEditSuggestion: null,
     drawerEditUseSuggestion: false,
     summarySaveTimer: null,
@@ -2788,7 +2789,7 @@
     ui.inlineReply = null;
     ui.inlineReplyBody = '';
     ui.visualAnchor = null;
-    ui.inlineDraft = Object.assign({ start: 0, useSuggestion: draft.suggestion !== null && draft.suggestion !== undefined }, draft);
+    ui.inlineDraft = Object.assign({ start: 0, useSuggestion: draft.suggestion !== null && draft.suggestion !== undefined, was: draft.index >= 0 ? draft.body : undefined }, draft);
     renderCodePane();
     const ta = els.codePane.querySelector(draft.focusSuggestion ? '#inline-draft-suggestion' : '#inline-draft-body');
     if (ta) {
@@ -2817,6 +2818,7 @@
         start: d.start || 0,
         line: d.line,
         body,
+        was: d.was,
       };
       if (hasSug) payload.suggestion = sugArea.value;
       saveBtn.disabled = true;
@@ -3021,7 +3023,8 @@
     if (ui.deletingDraft) return;
     ui.deletingDraft = true;
     try {
-      const updated = await api('/api/pr/draft/comment?index=' + encodeURIComponent(String(index)), { method: 'DELETE' });
+      const d = ui.draft.comments[index];
+      const updated = await api('/api/pr/draft/comment?' + new URLSearchParams({ index, path: d.path, was: d.body }), { method: 'DELETE' });
       ui.draft = { comments: updated.comments || [], summary: updated.summary || '' };
       if (ui.inlineDraft) {
         if (ui.inlineDraft.index === index) ui.inlineDraft = null;
@@ -3110,7 +3113,7 @@
     if (!d) return;
     ui.drawerSelectedIdx = idx;
     ui.drawerEditIdx = idx;
-    ui.drawerEditBody = d.body || '';
+    ui.drawerEditBody = ui.drawerEditWas = d.body || '';
     ui.drawerEditSuggestion = d.suggestion !== undefined && d.suggestion !== null ? d.suggestion : '';
     ui.drawerEditUseSuggestion = d.suggestion !== undefined && d.suggestion !== null;
     renderDrawer();
@@ -3174,6 +3177,7 @@
               start: d.start || 0,
               line: d.line,
               body,
+              was: ui.drawerEditWas,
             };
             if (hasSug) payload.suggestion = sugTa.value;
             const updated = await api('/api/pr/draft/comment', { method: 'POST', body: payload });
@@ -3398,18 +3402,14 @@
         body: { head_sha: st.head_sha, event, summary },
       });
       applyState(res.state);
-      ui.draft = { comments: [], summary: '' };
+      await loadDraft();
       els.reviewSummary.value = '';
       setDrawerSuccess('Review submitted to GitHub.');
       showToast('Review submitted' + res.note, 'ok');
       render();
       if (ui.prTab === 'diff' && ui.activeChangeId) loadChange(ui.activeChangeId, true);
     } catch (err) {
-      if (err.status === 409) {
-        setDrawerError(err.message + ' Click Refresh in the top bar first.');
-      } else {
-        setDrawerError(err.message);
-      }
+      setDrawerError(err.message);
     } finally {
       els.btnSubmitReview.disabled = false;
       els.btnSubmitReview.textContent = 'Submit Review';
@@ -3433,7 +3433,7 @@
         body: { head_sha: st.head_sha },
       });
       applyState(res.state);
-      ui.draft = { comments: [], summary: '' };
+      await loadDraft();
       showToast(`Approved #${st.pr.number}${res.note}`, 'ok');
       render();
       if (ui.prTab === 'diff' && ui.activeChangeId) loadChange(ui.activeChangeId, true);
