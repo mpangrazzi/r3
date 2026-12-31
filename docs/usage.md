@@ -7,7 +7,7 @@ This page covers what r3 shows you, how to open a review, and the keyboard and m
 GitHub lists a pull request's files in alphabetical order. In a 300-file PR, the one function that matters sits between a lockfile and some generated mocks. r3 groups the same PR by what it tries to do:
 
 - **Goal**: a short explanation of what the PR is for.
-- **Code Areas**: about six groups of Changes that cut across files, sorted by how much attention they need. Noise always comes last: lockfiles, generated or vendored code, pure renames, and whitespace.
+- **Code Areas**: about six groups of Changes that cut across files, sorted by how much attention they need. Noise always comes last: lockfiles, generated or vendored code, pure renames, and spacing that means nothing in its language. The header says how many of them you have not read. If r3 files something wrongly, set `linguist-generated` or `linguist-vendored` in the `.gitattributes` of the base branch; `-linguist-vendored` takes a file out.
 - **Changes**: one per changed function, method, or type, found with tree-sitter. Each Change has a highlighted diff, its review threads, and **Signals**. Signals show complexity, length, nesting, and parameter count before and after, against the limits of the language's standard linter. Characters that would not show on a screen do in r3: an escape is `␛`, and an invisible or text-reversing character is `␦`.
 
 Opening a PR runs no model. r3 shows the PR title and description, and groups Changes by directory or file type. To have the model write the **Overview**, press `g` twice. The Overview has three levels:

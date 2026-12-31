@@ -32,7 +32,7 @@ The deterministic structure appears at once. The LLM-written Overview (the Goal,
 8. As a Reviewer, I want each Code Area to show a one-line "why it matters", a reviewed/total count, a risk marker, and the number of Signals over threshold, so that I can decide where to spend attention before opening anything.
 9. As a Reviewer, I want Code Areas ordered by how much attention they need, with Noise always last, so that I can stop early on low-risk PRs.
 10. As a Reviewer, I want every Change to belong to exactly one Code Area, so that "everything reviewed" really means everything.
-11. As a Reviewer, I want Noise (lockfiles, generated files, vendored code, pure renames, whitespace-only changes) collapsed into one Code Area, so that it never competes with real code.
+11. As a Reviewer, I want Noise (lockfiles, generated files, vendored code, pure renames, whitespace-only changes) collapsed into one Code Area, so that it never competes with real code. The header counts the Noise I have not read.
 12. As a Reviewer, I want each Change to be a modified symbol (function, method, type), falling back to a diff hunk where no symbol applies, so that I review units of meaning, not arbitrary hunks.
 13. As a Reviewer, I want vim-like keys (`j/k`, `l/enter`, `h/esc`, `/` search, `?` help, `:` command palette), so that I never reach for the mouse.
 84. As a Reviewer, I want the key bar of each view to show that view's main actions in the accent colour (`enter` and, while there is no Overview, `g g` on the Map, `x` and `n` in the Diff, `c` in code, `s` in the Pending Review, `Y Y` to approve), so that I see what to press next without opening `?`.
@@ -242,6 +242,10 @@ Plus:
 - The record knows a Finding by its file, line and text. After a push that moves its line, a cached Finding counts as new: one skipped before can come back as not looked at, and one with a Draft Comment from before the push can be listed twice.
 - A comment edited on GitHub after it was posted no longer matches the record, so it passes for the Reviewer's own words.
 - The Review History records a Finding as commented once its Draft Comment is in the pending Review, and as fixed once its Fix is an accepted Edit. It does not follow the Draft Comment to submission or the Edit to delivery, so a comment deleted in `P` or an Edit discarded still counts. A later session re-checks commented and fixed Findings against the code, which bounds the harm.
+- Noise goes by names, attributes and text, so it can be wrong both ways:
+  - `vendor/` at the root is vendored; deeper down only when it holds a module host (`vendor/github.com/`) or `modules.txt`. `-linguist-vendored` and `-linguist-generated` in `.gitattributes` win over r3's rules. r3 reads the base's root `.gitattributes` alone, so a PR cannot hide its own Changes, and a rule it adds counts from the next PR on.
+  - A "Code generated … DO NOT EDIT" header in the first five lines is believed, also one the PR adds.
+  - Whitespace-only is Noise only in languages where spacing means nothing (Go, JavaScript, TypeScript, Java, Kotlin, Swift, Scala, Rust, C, C++, C#, CSS, JSON, Protocol Buffers). The lines must be the same, in the same order, with the same text inside quotes. Below a line that may open a string of several lines, spacing always shows.
 - No test discovery for TypeScript or JavaScript: the Tests Insight finds Go and Python tests only.
 - On a cold open, symbols arrive in one pass. The hunk-level tree shows first, then the whole symbol-level Review replaces it; parsing does not stream per file. A warm reopen for the same base and head commits loads the cached symbol-level Review directly.
 - Side-by-side view places a thread after the paired block of lines it belongs to, not under its exact row. It ignores `+` expansion, highlights every line of the Change rather than only the visible ones, and has no `v` range selection.

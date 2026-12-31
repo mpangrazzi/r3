@@ -405,6 +405,17 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 	}
 	var all []keyed
 	edited := map[string]bool{}
+	worded := map[string]bool{} // edits that are more than spacing, in a language where spacing is Noise
+	stringAt, spaced := 0, false
+	if token, ok := spacing[path.Ext(file)]; ok && kind == "modified" {
+		spaced = true
+		if token != "" && blob != nil {
+			stringAt = 1 // of a file that cannot be read, any line may be text
+			if src := blob(Head, file); src != nil {
+				stringAt = firstOpen(src, token)
+			}
+		}
+	}
 	hunkName := make(map[string]string, len(f.TextFragments))
 	for i, frag := range f.TextFragments {
 		hunk := fmt.Sprintf("\x00%d", i)
@@ -454,6 +465,9 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 			}
 			all = append(all, keyed{l, keys[j]})
 		}
+		if spaced {
+			markWorded(worded, ls, keys, stringAt > 0 && int(frag.NewPosition+frag.NewLines) > stringAt)
+		}
 	}
 
 	var out []*Change
@@ -484,6 +498,9 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 	}
 	for key, c := range byKey {
 		isHunk := hunkName[key] != ""
+		if spaced && c.Kind == "modified" && !worded[key] {
+			c.Noise = whitespace
+		}
 		if !isHunk {
 			if s := head.find(key); s != nil {
 				c.Start, c.End = s.start, s.end

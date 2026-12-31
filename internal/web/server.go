@@ -810,6 +810,7 @@ type stateDTO struct {
 	OverviewRunning bool                        `json:"overview_running"`
 	OverviewNotice  string                      `json:"overview_notice"`
 	Progress        progressDTO                 `json:"progress"`
+	NoiseUnread     int                         `json:"noise_unread"`
 	DraftCount      int                         `json:"draft_count"`
 	Areas           []areaDTO                   `json:"areas"`
 	Changes         map[string]changeSummaryDTO `json:"changes"`
@@ -964,6 +965,7 @@ func (s *Server) snapshotState() stateDTO {
 	}
 	if !parsing {
 		st.Progress = progressDTO{Done: totalDone, Total: totalAll}
+		st.NoiseUnread = app.NoiseUnread(reviewed, rev)
 	}
 	for _, e := range rev.ThemeEdges {
 		count := len(e.Symbols)

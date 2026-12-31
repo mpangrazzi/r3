@@ -74,6 +74,21 @@ func ThemeProgress(set map[string]bool, ids []string) (done, total int) {
 	return done, total
 }
 
+// NoiseUnread counts the Noise Changes of r not marked Reviewed: progress
+// leaves them out, so they are counted apart.
+func NoiseUnread(set map[string]bool, r *analysis.Review) (n int) {
+	if r == nil {
+		return 0
+	}
+	for _, t := range r.Themes {
+		if t.Noise {
+			done, total := ThemeProgress(set, t.ChangeIDs)
+			n += total - done
+		}
+	}
+	return n
+}
+
 // OverallProgress counts non-Noise Reviewed Changes across r.
 func OverallProgress(set map[string]bool, r *analysis.Review) Progress {
 	var p Progress

@@ -1634,6 +1634,7 @@
     if (st.progress && st.progress.total > 0) {
       headerMeta.push(`${st.progress.done}/${st.progress.total} Reviewed`);
     }
+    if (st.noise_unread > 0) headerMeta.push(`${st.noise_unread} Noise unread`);
     if (st.unresolved_count > 0) {
       headerMeta.push(`${st.unresolved_count} unresolved thread${st.unresolved_count === 1 ? '' : 's'}`);
     } else if (st.threads_count > 0) {
@@ -1883,6 +1884,9 @@
       els.sidebarProgress.textContent = 'Parsing...';
     } else if (st.progress && st.progress.total > 0) {
       els.sidebarProgress.appendChild(renderProgress(st.progress.done, st.progress.total));
+    }
+    if (!st.parsing && st.noise_unread > 0) {
+      els.sidebarProgress.append(el('span', { text: `${st.noise_unread} Noise unread` }));
     }
 
     const running = isOverviewRunning(st) || ui.startingOverview;

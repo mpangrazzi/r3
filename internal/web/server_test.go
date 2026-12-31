@@ -425,7 +425,7 @@ func TestPRLifecyclePersistenceAndThreads(t *testing.T) {
 		Number: 7,
 		Title:  "Render widget HTML",
 		Base:   map[string]string{"w.go": baseGo},
-		Head:   map[string]string{"w.go": headGo},
+		Head:   map[string]string{"w.go": headGo, "go.sum": "x v1 h1:a\n"},
 	})
 	h.Reply("gh", apptest.Reply{
 		Args:   []string{"api", "graphql", "-f", "owner=" + apptest.Owner, "-f", "repo=" + apptest.Repo, "-F", "number=7"},
@@ -499,6 +499,9 @@ func TestPRLifecyclePersistenceAndThreads(t *testing.T) {
 	}
 	if st.Parsing || len(st.Areas) == 0 || st.ThreadsCount != 1 {
 		t.Fatalf("state did not settle: parsing=%v areas=%d threads=%d err=%q", st.Parsing, len(st.Areas), st.ThreadsCount, st.Error)
+	}
+	if st.NoiseUnread != 1 || st.Progress.Total != 2 {
+		t.Errorf("Noise unread = %d and %d other Changes, want 1 and 2", st.NoiseUnread, st.Progress.Total)
 	}
 	if st.Goal == "" || st.HeadSHA == "" || st.LLMEnabled {
 		t.Fatalf("unexpected state metadata: goal=%q head=%q llm=%v", st.Goal, st.HeadSHA, st.LLMEnabled)

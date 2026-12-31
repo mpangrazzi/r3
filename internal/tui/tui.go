@@ -782,6 +782,9 @@ func (m *Model) header() string {
 		if ov.Total > 0 {
 			prog = "  " + progressBar(ov.Done, ov.Total, 8) + prog
 		}
+		if n := app.NoiseUnread(m.rd.set, m.review); n > 0 {
+			prog += dim.Render(fmt.Sprintf(" · %d Noise unread", n))
+		}
 	}
 	stats := fmt.Sprintf("+%d -%d", m.pr.Additions, m.pr.Deletions)
 	suffix := dim.Render(fmt.Sprintf(" @%s · %s · %d %s", m.pr.Author, stats, m.pr.Files, plural(m.pr.Files, "file"))) + prog + m.editTag() + m.agentTag()
