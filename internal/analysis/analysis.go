@@ -24,7 +24,7 @@ type Line struct {
 	// Old and New are line numbers in the base and head file; 0 where the
 	// line does not exist on that side.
 	Old, New int
-	Text     string
+	Text     string // the file's bytes; Visible is how they are shown
 	// Words are the spans of Text that differ from the line it replaced, or
 	// that replaced it; set only on paired deleted and added lines.
 	Words []Span
@@ -111,7 +111,8 @@ const (
 
 // Input is the repo data Analyze cannot read itself (it is pure).
 type Input struct {
-	// Attributes is the head's root .gitattributes.
+	// Attributes is the base's root .gitattributes: what a PR writes in its
+	// own copy must not hide its Changes.
 	Attributes string
 	// Heads maps a file to the first lines of its head blob.
 	Heads map[string]string
@@ -176,7 +177,8 @@ func (d *ParsedDiff) HeadFiles() (fetch []string, added map[string]string) {
 }
 
 // SymbolPaths returns the base and head paths for which Analyze will request
-// blobs when computing symbols (files with a tree-sitter grammar and hunks).
+// blobs when computing symbols (files with hunks and a tree-sitter grammar, or
+// strings of several lines to look for on the head side).
 func (d *ParsedDiff) SymbolPaths() (base, head []string) {
 	for _, f := range d.files {
 		if len(f.TextFragments) == 0 {
@@ -185,7 +187,7 @@ func (d *ParsedDiff) SymbolPaths() (base, head []string) {
 		if !f.IsNew && grammars[path.Ext(f.OldName)] != nil {
 			base = append(base, f.OldName)
 		}
-		if !f.IsDelete && grammars[path.Ext(f.NewName)] != nil {
+		if !f.IsDelete && (grammars[path.Ext(f.NewName)] != nil || !f.IsNew && !f.IsRename && spacing[path.Ext(f.NewName)] != "") {
 			head = append(head, f.NewName)
 		}
 	}
@@ -223,7 +225,8 @@ func (d *ParsedDiff) Analyze(in Input) *Review {
 		}
 		t := byDir[dir]
 		if t == nil {
-			t = &Theme{Title: dir}
+			t = &Theme{}
+			t.Title, _ = Visible(dir, nil)
 			byDir[dir] = t
 		}
 		t.ChangeIDs = append(t.ChangeIDs, c.ID)

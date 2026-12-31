@@ -157,7 +157,11 @@ func (m *Model) progress(ids []string) (done, total int) {
 }
 
 func (m *Model) toggleReviewed() tea.Cmd {
-	if !m.marksReady() || m.nav.tab == mapTab || m.nav.focus == onTheme {
+	if !m.marksReady() {
+		return nil
+	}
+	if m.nav.tab == mapTab || m.nav.focus == onTheme {
+		m.note = "x marks one Change, not a whole Code Area: n goes to the next unreviewed one"
 		return nil
 	}
 	c := m.change()

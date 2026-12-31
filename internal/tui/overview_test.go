@@ -580,9 +580,14 @@ func TestACachedOverviewKeepsItsCountsAfterARuleChange(t *testing.T) {
 		t.Fatalf("the digest was not cut:\n%s", s.Frame())
 	}
 	writeRepoRules(t, "acme/widgets", strings.Repeat("- "+strings.Repeat("Ask ", 70)+"\n", 20))
-	if got := saw.FindString(h.Open("7", 160, 30).Frame()); got != was {
+	s = h.Open("7", 160, 30)
+	if got := saw.FindString(s.Frame()); got != was {
 		t.Errorf("the cached Overview says %q, was %q", got, was)
 	}
+	s.Keys("N") // the last Change, the first to be cut
+	expect(t, s.Frame(), []string{"F79", "Not seen by the model"}, nil)
+	s.Keys("n")
+	expect(t, s.Frame(), []string{"F0 "}, []string{"Not seen by the model"})
 
 	// A file from before r3 kept the counts: they are worked out.
 	cache, _ := os.UserCacheDir()

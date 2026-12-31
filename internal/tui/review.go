@@ -278,7 +278,7 @@ func suggestionPreviewLines(code string, w int) []string {
 	if code == "" {
 		return []string{dim.Render("        (delete selected lines)")}
 	}
-	trimmed := strings.TrimSuffix(code, "\n")
+	trimmed := strings.TrimSuffix(visible(code), "\n")
 	lines := strings.Split(trimmed, "\n")
 	maxCodeW := max(12, w-12)
 	out := make([]string, 0, len(lines))
@@ -299,7 +299,7 @@ func draftLines(d app.DraftComment, w int) []string {
 	indent := strings.Repeat(" ", prefixW)
 	var rows []string
 	if strings.TrimSpace(d.Body) != "" {
-		for pi, para := range strings.Split(d.Body, "\n") {
+		for pi, para := range strings.Split(visible(d.Body), "\n") {
 			wrapped := strings.Split(ansi.Wrap(para, bodyW, ""), "\n")
 			for wi, l := range wrapped {
 				if pi == 0 && wi == 0 {
@@ -772,7 +772,7 @@ func (m *Model) reviewStatus() string {
 	rv := &m.rv
 	switch {
 	case rv.err != nil:
-		return delSty.Render(" " + rv.err.Error())
+		return delSty.Render(" " + visible(rv.err.Error()))
 	case rv.note != "":
 		return dim.Render(" " + rv.note)
 	case rv.phase == selecting:

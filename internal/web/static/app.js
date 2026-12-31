@@ -85,17 +85,29 @@
 
   const els = {};
 
+  // visible is analysis.Visible for the text the page builds itself: file
+  // names, comments, errors. Diff lines arrive already visible.
+  const hiddenRe = /[\0-\x08\x0b-\x1f\x7f-\x9f\xad\u115f\u1160\u180e\u200b\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0d\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e0fff}]/gu;
+
+  function visible(s) {
+    return String(s).replace(hiddenRe, (ch, at, all) => {
+      const c = ch.codePointAt(0);
+      if (ch === '\r' && (at + 1 === all.length || all[at + 1] === '\n')) return '';
+      return c < 0x20 ? String.fromCodePoint(0x2400 + c) : c === 0x7f ? '\u2421' : '\u2426';
+    });
+  }
+
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
     if (attrs) {
       for (const [k, v] of Object.entries(attrs)) {
         if (v === null || v === undefined || v === false) continue;
         if (k === 'class') node.className = v;
-        else if (k === 'text') node.textContent = v;
+        else if (k === 'text') node.textContent = visible(v);
         else if (k === 'checked') node.checked = Boolean(v);
         else if (k === 'disabled') node.disabled = Boolean(v);
         else if (k === 'value') node.value = String(v);
-        else if (k === 'title') node.title = String(v);
+        else if (k === 'title') node.title = visible(v);
         else if (k.startsWith('on') && typeof v === 'function') {
           node.addEventListener(k.slice(2), v);
         } else {
@@ -105,7 +117,7 @@
     }
     for (const child of children.flat()) {
       if (child === null || child === undefined || child === false) continue;
-      node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+      node.appendChild(typeof child === 'string' ? document.createTextNode(visible(child)) : child);
     }
     return node;
   }
@@ -914,12 +926,25 @@
     }
   }
 
+  // sortHelp puts the keys of the view in focus first. A row says in data-in
+  // which views it is for; one that says nothing goes with the others.
+  function sortHelp() {
+    const st = ui.state;
+    const view = !st || st.screen === 'inbox' ? 'inbox' : ui.prTab === 'map' ? 'map' : ui.diffFocus === 'code' ? 'code' : 'tree';
+    const grid = els.helpPopover.querySelector('.shortcut-grid');
+    const rows = Array.from(grid.querySelectorAll('dt'), (dt) => [dt, dt.nextElementSibling]);
+    if (!ui.helpRows) ui.helpRows = rows; // the order in index.html
+    const here = ([dt]) => (dt.dataset.in || '').split(' ').includes(view);
+    grid.append(...ui.helpRows.filter(here).flat(), ...ui.helpRows.filter((r) => !here(r)).flat());
+  }
+
   function setHelpOpen(open) {
     const wasOpen = ui.helpOpen;
     ui.helpOpen = Boolean(open);
     if (ui.helpOpen && !wasOpen) {
       ui.drawerOpen = false;
       ui.lastFocusBeforeOverlay = document.activeElement;
+      sortHelp();
     }
     renderDrawer();
     els.helpPopover.hidden = !ui.helpOpen;
@@ -1065,8 +1090,8 @@
         hint('↑↓', 'move'),
         hint('→/Enter', onArea ? 'expand / enter' : 'code', true),
         hint('←', onArea ? 'collapse' : 'parent area'),
-        hint('x', 'reviewed', true),
-        hint('n/N', 'unreviewed'),
+        onArea ? null : hint('x', 'reviewed', true),
+        hint('n/N', 'unreviewed', onArea),
         hint('>', 'thread'),
         hint('u', 'unreviewed only'),
         hint('z', 'zoom'),
@@ -1623,6 +1648,7 @@
     if (st.progress && st.progress.total > 0) {
       headerMeta.push(`${st.progress.done}/${st.progress.total} Reviewed`);
     }
+    if (st.noise_unread > 0) headerMeta.push(`${st.noise_unread} Noise unread`);
     if (st.unresolved_count > 0) {
       headerMeta.push(`${st.unresolved_count} unresolved thread${st.unresolved_count === 1 ? '' : 's'}`);
     } else if (st.threads_count > 0) {
@@ -1872,6 +1898,9 @@
       els.sidebarProgress.textContent = 'Parsing...';
     } else if (st.progress && st.progress.total > 0) {
       els.sidebarProgress.appendChild(renderProgress(st.progress.done, st.progress.total));
+    }
+    if (!st.parsing && st.noise_unread > 0) {
+      els.sidebarProgress.append(el('span', { text: `${st.noise_unread} Noise unread` }));
     }
 
     const running = isOverviewRunning(st) || ui.startingOverview;
@@ -3951,6 +3980,12 @@
       if (!jumped && ui.treeCursor && ui.treeCursor.kind === 'change' && ui.activeChangeId && ui.activeChangeId !== prevId) {
         loadChange(ui.activeChangeId, false);
       }
+      return;
+    }
+
+    if (ev.key === 'x' && !st.parsing && (ui.prTab === 'map' || (ui.diffFocus !== 'code' && ui.treeCursor && ui.treeCursor.kind === 'area'))) {
+      ev.preventDefault();
+      showToast('x marks one Change, not a whole Code Area: n goes to the next unreviewed one');
       return;
     }
 

@@ -34,6 +34,16 @@ func TestNoiseCategories(t *testing.T) {
 		{"generated attr unset later", edit("api/x.pb.go", "a", "b"), analysis.Input{Attributes: "*.pb.go linguist-generated\napi/x.pb.go -linguist-generated"}, ""},
 		{"generated header", edit("gen.go", "a", "b"), analysis.Input{Heads: map[string]string{"gen.go": genHeader}}, "generated"},
 		{"generated.go without header", edit("generated.go", "a", "b"), analysis.Input{Heads: map[string]string{"generated.go": "package x\n"}}, ""},
+		{"PHP or Ruby vendor dir", edit("vendor/acme/x.php", "a", "b"), analysis.Input{}, "vendored"},
+		{"Go vendor in a monorepo", edit("services/api/vendor/github.com/x/y.go", "a", "b"), analysis.Input{}, "vendored"},
+		{"its short host", edit("services/api/vendor/k8s.io/x.go", "a", "b"), analysis.Input{}, "vendored"},
+		{"its module list", edit("services/api/vendor/modules.txt", "a", "b"), analysis.Input{}, "vendored"},
+		{"the suppliers' code", edit("apps/vendor/payouts.py", "a", "b"), analysis.Input{}, ""},
+		{"a package of the suppliers' code", edit("apps/vendor/payouts/send.py", "a", "b"), analysis.Input{}, ""},
+		{"-linguist-vendored wins", edit("vendor/ours/x.go", "a", "b"), analysis.Input{Attributes: "vendor/ours/** -linguist-vendored"}, ""},
+		{"linguist-vendored=false wins", edit("vendor/ours/x.go", "a", "b"), analysis.Input{Attributes: "vendor/*/x.go linguist-vendored=false"}, ""},
+		{"!linguist-vendored decides nothing", edit("vendor/ours/x.go", "a", "b"), analysis.Input{Attributes: "*.go -linguist-vendored\n*.go !linguist-vendored"}, "vendored"},
+		{"-linguist-generated wins", edit("gen.go", "a", "b"), analysis.Input{Heads: map[string]string{"gen.go": genHeader}, Attributes: "gen.go -linguist-generated"}, ""},
 		{"pure rename", pureRename, analysis.Input{}, "rename"},
 		{"whitespace only", edit("a.go", "\tx := 1", "    x  := 1"), analysis.Input{}, "whitespace"},
 		{"yaml reindent is config", edit(".github/dependabot.yml", "  a: 1", "    a: 1"), analysis.Input{}, ""},
@@ -52,6 +62,81 @@ func TestNoiseCategories(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOnlySpacingThatMeansNothingIsNoise(t *testing.T) {
+	const sql = "package p\n\nvar q = `\nselect a\n  from t\n`\n\nfunc f() {\n\ta()\n\tb()\n\tc()\n\td()\n}\n"
+	tests := []struct {
+		name, file, base, head string
+		noise                  bool
+	}{
+		{"gofmt alignment", "a.go", "type T struct {\n\tA int `json:\"a\"`\n\tLonger string `json:\"b\"`\n}\n", "type T struct {\n\tA      int    `json:\"a\"`\n\tLonger string `json:\"b\"`\n}\n", true},
+		{"alignment before a comment", "a.go", "x := 1 // one\n", "x := 1    // one\n", true},
+		{"a reindented block", "a.js", "a()\nb()\n", "  a()\n\n  b()\n", true},
+		{"CRLF", "a.go", "x := 1\n", "x := 1\r\n", true},
+		{"JSON", "a.json", "{\"a\": 1}\n", "  {\"a\":   1}\n", true},
+		{"spaces in a string", "a.go", "q := \"DROP TABLE x\"\n", "q := \"DROPTABLEx\"\n", false},
+		{"one space less in a string", "a.go", "q := \"a  b\"\n", "q := \"a b\"\n", false},
+		{"after an escaped quote", "a.go", "q := \"\\\"a  b\"\n", "q := \"\\\"a b\"\n", false},
+		{"in a rune", "a.go", "q := '\"' + \"a  b\"\n", "q := '\"' + \"a b\"\n", false},
+		{"in a raw string", "a.go", "q := `a  b`\n", "q := `a b`\n", false},
+		{"in a struct tag", "a.go", "A int `json:\"a\"  xml:\"b\"`\n", "A int `json:\"a\" xml:\"b\"`\n", false},
+		{"in a nested template", "a.js", "q = `x${`a  b`}`\n", "q = `x${`a b`}`\n", false},
+		{"in a string's code", "a.kt", "q = \"${m[\"a  b\"]}\"\n", "q = \"${m[\"a b\"]}\"\n", false},
+		{"in a Rust raw string", "a.rs", "let q = r#\"a\"b  c\"#;\n", "let q = r#\"a\"b c\"#;\n", false},
+		{"in a regexp", "a.js", "s.replace(/  /g, '')\n", "s.replace(/ /g, '')\n", false},
+		{"an unclosed quote", "a.js", "it's  a\n", "it's a\n", false},
+		{"operators that join", "b.js", "return a + +b\n", "return a ++b\n", false},
+		{"a line that moved", "a.js", "check()\na()\nb()\nc()\nd()\n", "a()\nb()\nc()\nd()\ncheck()\n", false},
+		{"lines that swapped", "a.js", "a()\nb()\n", "b()\na()\n", false},
+		{"lines that joined", "a.js", "return\nx\n", "return x\n", false},
+		{"a continued string", "a.c", "s = \"a\\\n  b\";\n", "s = \"a\\\nb\";\n", false},
+		{"shell arguments", "install.sh", "rm -rf /usr/lib/tool\n", "rm -rf /usr /lib/tool\n", false},
+		{"shell blanks", "a.sh", "echo \\ a  b\n", "echo \\  a  b\n", false},
+		{"Haskell layout", "Main.hs", "    launch\n", "  launch\n", false},
+		{"Markdown", "a.md", "a\nb\n", "a  \nb\n", false},
+		{"inside a raw string of several lines", "a.go", sql, strings.Replace(sql, "  from", " from", 1), false},
+		{"below a raw string", "a.go", sql, strings.Replace(sql, "\td()", "\t\td()", 1), false}, // ponytail in firstOpen
+		{"above a raw string", "a.go", "func f() {\n\ta()\n}\n\n\n\n" + sql, "func f() {\n\t\ta()\n}\n\n\n\n" + sql, true},
+		{"inside a Java text block", "A.java", "s = \"\"\"\n  a\n  \"\"\";\n", "s = \"\"\"\n    a\n  \"\"\";\n", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := analyze(t, map[string]string{tt.file: tt.base}, map[string]string{tt.file: tt.head})
+			if len(r.Changes) == 0 {
+				t.Fatal("no Changes")
+			}
+			for _, c := range r.Changes {
+				if (c.Noise == "whitespace") != tt.noise {
+					t.Errorf("%s: Noise = %q, want whitespace %v", c.Symbol, c.Noise, tt.noise)
+				}
+			}
+		})
+	}
+}
+
+// A reindented function stays Noise next to a hunk that is a real edit, and a
+// file whose text could not be read has no whitespace Noise.
+func TestSpacingIsJudgedPerChangeAndOnlyOnTextThatWasRead(t *testing.T) {
+	base := "package p\n\nfunc a() {\n\tone()\n}\n\n// 1\n// 2\n// 3\n\nfunc b() {\n\ttwo()\n}\n"
+	head := strings.NewReplacer("one()", "\tone()", "two()", "three()").Replace(base)
+	got := map[string]string{}
+	r := analyze(t, map[string]string{"a.go": base}, map[string]string{"a.go": head})
+	for _, c := range r.Changes {
+		got[c.Symbol] = c.Noise
+	}
+	if got["a"] != "whitespace" || got["b"] != "" || len(got) != 2 {
+		t.Errorf("Noise = %v", got)
+	}
+	r, err := analysis.Analyze(edit("a.go", "x := 1", "x :=  1"), analysis.Input{Blob: func(analysis.Side, string) []byte { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range r.Changes {
+		if c.Noise != "" {
+			t.Errorf("Noise = %q for a file that could not be read", c.Noise)
+		}
 	}
 }
 

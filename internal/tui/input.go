@@ -92,7 +92,7 @@ func (in *input) key(msg tea.KeyPressMsg) (submit, cancel bool) {
 func (in *input) withCursor() string {
 	rs := []rune(in.text)
 	pos := clamp(len(rs)-in.back, 0, len(rs))
-	return string(rs[:pos]) + "▏" + string(rs[pos:])
+	return visible(string(rs[:pos])) + "▏" + visible(string(rs[pos:]))
 }
 
 func (in *input) view() string { return "↳ " + in.withCursor() }
@@ -106,7 +106,7 @@ func (in *input) viewWidth(w int) string {
 	}
 	rs := []rune(in.text)
 	pos := clamp(len(rs)-in.back, 0, len(rs))
-	return panRunes(rs[:pos], rs[pos:], w, "↳ ", "↳ …")
+	return panRunes([]rune(visible(string(rs[:pos]))), []rune(visible(string(rs[pos:]))), w, "↳ ", "↳ …")
 }
 
 func panRunes(before, after []rune, w int, lead, leadEllipsis string) string {

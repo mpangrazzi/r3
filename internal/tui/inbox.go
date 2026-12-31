@@ -359,7 +359,7 @@ func (m *Model) inboxView() string {
 		totalPRs := 0
 		switch {
 		case s.err != nil:
-			for _, l := range wrap("Could not load the Inbox: "+s.err.Error(), iw) {
+			for _, l := range wrap("Could not load the Inbox: "+visible(s.err.Error()), iw) {
 				lines, hits = append(lines, l), append(hits, -1)
 			}
 		case !s.loaded:
@@ -423,7 +423,7 @@ func (m *Model) inboxView() string {
 	if m.armed != "" && m.armedNote != "" {
 		footerContent = dim.Render(" " + m.armedNote)
 	} else if m.note != "" {
-		footerContent = dim.Render(" " + m.note)
+		footerContent = dim.Render(" " + visible(m.note))
 	} else {
 		secondary := []string{keycap("tab", tabLabel), keycap("type", "Filter"), keycap("↑/↓", "Move")}
 		if m.agentsOff() == "" {

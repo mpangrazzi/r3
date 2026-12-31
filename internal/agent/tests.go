@@ -51,7 +51,7 @@ func FindTests(dir string, cs []*analysis.Change) []TestCmd {
 		if c.Kind == "deleted" || c.Symbol == "" {
 			continue
 		}
-		name := c.Symbol[strings.LastIndex(c.Symbol, ".")+1:]
+		name := analysis.BaseName(c.Symbol)
 		d := filepath.Dir(c.File)
 		switch filepath.Ext(c.File) {
 		case ".go":

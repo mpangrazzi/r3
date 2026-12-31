@@ -1,9 +1,11 @@
 package analysis
 
 import (
+	"bytes"
 	"path"
+	"regexp"
+	"slices"
 	"strings"
-	"unicode"
 )
 
 // lockfiles are matched on the base name.
@@ -21,13 +23,14 @@ var noiseRules = []struct {
 }{
 	{"lockfile", func(c *Change, _ Input, _ []attrRule) bool { return lockfiles[path.Base(c.File)] }},
 	{"vendored", func(c *Change, _ Input, a []attrRule) bool {
-		return hasAttr(a, c.File, "linguist-vendored") ||
-			strings.HasPrefix(c.File, "vendor/") || strings.Contains(c.File, "/vendor/") ||
-			strings.HasPrefix(c.File, "node_modules/") || strings.Contains(c.File, "/node_modules/")
+		if set, ok := attr(a, c.File, "linguist-vendored"); ok {
+			return set
+		}
+		return vendored.MatchString(c.File)
 	}},
 	{"generated", func(c *Change, in Input, a []attrRule) bool {
-		if hasAttr(a, c.File, "linguist-generated") {
-			return true
+		if set, ok := attr(a, c.File, "linguist-generated"); ok {
+			return set
 		}
 		for l := range strings.SplitSeq(in.Heads[c.File], "\n") {
 			if strings.Contains(l, "Code generated") && strings.Contains(l, "DO NOT EDIT") {
@@ -37,37 +40,123 @@ var noiseRules = []struct {
 		return false
 	}},
 	{"rename", func(c *Change, _ Input, _ []attrRule) bool { return c.Kind == "renamed" && len(c.Lines) == 0 }},
-	{"whitespace", func(c *Change, _ Input, _ []attrRule) bool {
-		if c.Kind != "modified" || len(c.Lines) == 0 || indentMatters(c.File) {
+	// fileChanges decides this one, from the file's hunks: see whitespaceOnly.
+	{whitespace, func(c *Change, _ Input, _ []attrRule) bool { return c.Noise == whitespace }},
+}
+
+const whitespace = "whitespace"
+
+// vendored matches dependencies kept in the repository. Below the root,
+// "vendor" is also a word for a supplier, so there it needs what Go puts in
+// it: a module's host (vendor/github.com/) or modules.txt.
+var vendored = regexp.MustCompile(`^vendor/|/vendor/(modules\.txt$|([\w-]+\.)+[a-z]+/)|(^|/)node_modules/`)
+
+// spacing holds, by file extension, the languages whose indentation and
+// spacing carry no meaning outside strings, with the token that starts a
+// string of several lines ("" if none does). Files of any other language are
+// never whitespace Noise: indentation, a shell's words or a heredoc matter.
+var spacing = map[string]string{
+	".go": "`",
+	".js": "`", ".jsx": "`", ".mjs": "`", ".cjs": "`", ".ts": "`", ".mts": "`", ".cts": "`", ".tsx": "`",
+	".java": `"""`, ".kt": `"""`, ".swift": `"""`, ".scala": `"""`,
+	".rs": `"`, ".cs": `"`,
+	".c": "", ".h": `R"`, ".cc": `R"`, ".cpp": `R"`, ".cxx": `R"`, ".hh": `R"`, ".hpp": `R"`,
+	".css": "", ".scss": "", ".less": "", ".json": "", ".proto": "",
+}
+
+// whitespaceOnly reports whether the edits of run, consecutive edited lines
+// with nothing unchanged between them, differ in spacing alone: the same
+// lines in the same order, but for blank ones. before is the line above run.
+func whitespaceOnly(before string, run []Line) bool {
+	var del, add []string
+	// A line that ends in a backslash goes on below, perhaps inside a string.
+	goesOn := func(s string) bool { return strings.HasSuffix(strings.TrimRight(s, " \t\r"), `\`) }
+	if goesOn(before) {
+		return false
+	}
+	for _, l := range run {
+		if goesOn(l.Text) {
 			return false
 		}
-		var del, add strings.Builder
-		for _, l := range c.Lines {
-			switch l.Kind {
-			case '-':
-				writeNonSpace(&del, l.Text)
-			case '+':
-				writeNonSpace(&add, l.Text)
+		s := respace(l.Text)
+		switch {
+		case s == "":
+		case l.Kind == '-':
+			del = append(del, s)
+		default:
+			add = append(add, s)
+		}
+	}
+	return slices.Equal(del, add)
+}
+
+// respace is s with its ends trimmed and each run of blanks made one space.
+// Strings stay exact, and so does all that follows a quote left open or a
+// place where this cannot tell what is in a string: a backquote, a raw string,
+// code inside a string ("${…}") and a slash, which may start a regexp.
+func respace(s string) string {
+	s = strings.Trim(s, " \t\r")
+	var b strings.Builder
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			switch {
+			case c == '{', strings.HasPrefix(s[i:], `\(`):
+				return b.String() + s[i:]
+			case c == '\\' && i+1 < len(s):
+				b.WriteByte(c)
+				i++
+				c = s[i]
+			case c == quote:
+				quote = 0
+			}
+		case c == '`', c == '/', strings.HasPrefix(s[i:], `"""`), strings.HasPrefix(s[i:], `#"`), strings.HasPrefix(s[i:], `R"`):
+			return b.String() + s[i:]
+		case c == '"' || c == '\'':
+			quote = c
+		case c == ' ' || c == '\t':
+			if p := s[i-1]; p == ' ' || p == '\t' {
+				continue
+			}
+			c = ' '
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// firstOpen is the first line of src that may leave open a string starting
+// with token: it holds an odd number of them. 0 means none does.
+// ponytail: all below it counts as text, even once the string has ended, so
+// spacing there is shown; follow the grammar's strings if that is too much.
+func firstOpen(src []byte, token string) int {
+	n := 0
+	for l := range bytes.SplitSeq(src, []byte("\n")) {
+		if n++; bytes.Count(l, []byte(token))%2 == 1 {
+			return n
+		}
+	}
+	return 0
+}
+
+// markWorded adds to worded the keys of the edited lines of ls, a hunk, that
+// change more than spacing, taking each run of edits as a whole.
+func markWorded(worded map[string]bool, ls []Line, keys []string, inString bool) {
+	before := ""
+	for j := 0; j < len(ls); j++ {
+		k := j
+		for k < len(ls) && ls[k].Kind != ' ' {
+			k++
+		}
+		if inString || !whitespaceOnly(before, ls[j:k]) {
+			for _, key := range keys[j:k] {
+				worded[key] = true
 			}
 		}
-		return del.String() == add.String()
-	}},
-}
-
-// indentMatters is true for files whose meaning depends on indentation, so a
-// whitespace-only edit there is a real change (a config file is never Noise).
-func indentMatters(file string) bool {
-	switch path.Ext(file) {
-	case ".yml", ".yaml", ".py", ".mk":
-		return true
-	}
-	return path.Base(file) == "Makefile"
-}
-
-func writeNonSpace(b *strings.Builder, s string) {
-	for _, r := range s {
-		if !unicode.IsSpace(r) {
-			b.WriteRune(r)
+		if j = k; j < len(ls) {
+			before = ls[j].Text
 		}
 	}
 }
@@ -87,42 +176,35 @@ func parseAttrs(s string) []attrRule {
 	return out
 }
 
-// hasAttr reports whether the last matching rule sets attr (bare or =true).
-// ponytail: path.Match semantics only (no "**"); add a gitignore-style matcher if real repos need it.
-func hasAttr(rules []attrRule, file, attr string) bool {
-	if len(rules) == 0 {
-		return false
-	}
-	attrTrue := attr + "=true"
-	attrFalse := attr + "=false"
-	attrNeg := "-" + attr
-	attrUnset := "!" + attr
-	base := path.Base(file)
-	set := false
+// attr is the value the last matching rule gives name: set (bare or =true) or
+// unset (- or =false). ok is false when no rule decides.
+// ponytail: path.Match semantics plus a trailing "/**"; add a gitignore-style matcher if real repos need it.
+func attr(rules []attrRule, file, name string) (set, ok bool) {
 	for _, r := range rules {
 		p := strings.TrimPrefix(r.pattern, "/")
-		ok := false
-		switch {
-		case strings.HasSuffix(p, "/"):
-			ok = strings.HasPrefix(file, p)
-		case strings.Contains(p, "/"):
-			ok, _ = path.Match(p, file)
-		default:
-			ok, _ = path.Match(p, base)
+		match := false
+		if dir, isDir := strings.CutSuffix(strings.TrimSuffix(p, "**"), "/"); isDir {
+			match = strings.HasPrefix(file, dir+"/")
+		} else if strings.Contains(p, "/") {
+			match, _ = path.Match(p, file)
+		} else {
+			match, _ = path.Match(p, path.Base(file))
 		}
-		if !ok {
+		if !match {
 			continue
 		}
 		for _, a := range r.attrs {
 			switch a {
-			case attr, attrTrue:
-				set = true
-			case attrNeg, attrUnset, attrFalse:
-				set = false
+			case name, name + "=true":
+				set, ok = true, true
+			case "-" + name, name + "=false":
+				set, ok = false, true
+			case "!" + name:
+				set, ok = false, false
 			}
 		}
 	}
-	return set
+	return set, ok
 }
 
 // applyNoise tags each Noise Change with its category and moves it out of

@@ -40,13 +40,13 @@ func TestTheKeyBarShowsAndHighlightsTheMainActions(t *testing.T) {
 		t.Errorf("g g still offered with the Goal written: %q", bar)
 	}
 
-	s.Keys("tab")
+	s.Keys("tab", "l")
 	for key, want := range map[string]bool{"x": true, "n": true, "l": false} {
 		if hot(s.Styled(), key) != want {
 			t.Errorf("Diff: %q highlighted = %v, want %v", key, !want, want)
 		}
 	}
-	s.Keys("l", "l", "l")
+	s.Keys("l", "l")
 	if !hot(s.Styled(), "c") || hot(s.Styled(), "z") {
 		t.Errorf("in code, c should be the highlighted key:\n%s", lastLine(s.Frame()))
 	}
@@ -75,5 +75,49 @@ func TestThePendingReviewAndTheInboxHighlightTheirMainAction(t *testing.T) {
 	in.Settle()
 	if !hot(in.Styled(), "enter") || hot(in.Styled(), "esc") {
 		t.Errorf("Inbox: enter Open should be the highlighted key:\n%s", lastLine(in.Frame()))
+	}
+}
+
+// A Code Area has no Reviewed mark of its own: x there says so.
+func TestXIsOfferedOnAChangeOnly(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("7", 120, 40)
+	if s.Keys("h", "h"); hot(s.Styled(), "x") || !hot(s.Styled(), "n") {
+		t.Errorf("on a Code Area: %q", lastLine(s.Frame()))
+	}
+	s.Keys("x")
+	expect(t, s.Frame(), []string{"x marks one Change, not a whole Code Area", "0/2 reviewed"}, nil)
+	s.Keys("n")
+	if !hot(s.Styled(), "x") {
+		t.Errorf("on a Change: %q", lastLine(s.Frame()))
+	}
+	s.Keys("x")
+	expect(t, s.Frame(), []string{"1/2 reviewed"}, nil)
+}
+
+func TestHelpListsTheKeysOfTheViewFirst(t *testing.T) {
+	h := apptest.New(t, widgets)
+	for _, tc := range []struct {
+		view  string
+		keys  []string
+		first string
+	}{
+		{"On the Map", nil, "the model writes the Overview"},
+		{"On a Code Area", []string{"h", "h"}, "next unreviewed Change"},
+		{"On a Change", []string{"n"}, "toggle the Reviewed mark"},
+		{"In code", []string{"n", "l"}, "add or edit a Draft Comment"},
+	} {
+		s := h.Open("7", 120, 100)
+		if tc.keys == nil {
+			s = h.OpenMap("7", 120, 100)
+		}
+		s.Keys(append(tc.keys, "?")...)
+		here, others, ok := strings.Cut(s.Frame(), "Other keys")
+		if !ok || !strings.Contains(here, tc.view) || !strings.Contains(here, tc.first) || strings.Contains(others, tc.first) {
+			t.Errorf("%s: %q is not among the first keys:\n%s", tc.view, tc.first, s.Frame())
+		}
+		if !strings.Contains(others, "cycle the color palette") {
+			t.Errorf("%s: the other keys are gone:\n%s", tc.view, others)
+		}
 	}
 }

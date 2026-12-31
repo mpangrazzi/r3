@@ -33,29 +33,49 @@ const noWords = "\x1b[49m"
 
 // highlightLine is highlight plus a background on the words that changed.
 func (m *Model) highlightLine(file string, l analysis.Line) string {
-	code := m.highlight(file, l.Text)
-	if len(l.Words) > 0 {
+	text, spans := analysis.Visible(l.Text, l.Words)
+	code := m.highlight(file, text)
+	if len(spans) > 0 {
 		bg := currentPalette.addWordBG
 		if l.Kind == '-' {
 			bg = currentPalette.delWordBG
-		}
-		spans := l.Words
-		if strings.Contains(l.Text, "\t") {
-			// highlight expands each tab to four spaces; shift the spans to match.
-			spans = make([]analysis.Span, len(l.Words))
-			for i, w := range l.Words {
-				spans[i] = analysis.Span{
-					Start: w.Start + 3*strings.Count(l.Text[:w.Start], "\t"),
-					End:   w.End + 3*strings.Count(l.Text[:w.End], "\t"),
-				}
-			}
 		}
 		code = paintWords(code, spans, bg)
 	}
 	if q := m.activeSearchQuery(); q != "" {
 		code = highlightSearch(code, q)
 	}
+	if splitsEmoji(code, text) {
+		return text // ponytail: without colours; move the escapes out of the emoji if it matters
+	}
 	return code
+}
+
+// splitsEmoji reports whether styled, text with colours, has one inside an
+// emoji of several runes: its parts are wider or narrower than the whole, so
+// the line would not wrap where wrappedRowCount says.
+func splitsEmoji(styled, text string) bool {
+	if isASCII(text) {
+		return false
+	}
+	for rest := text; rest != ""; {
+		c, w := ansi.FirstGraphemeCluster(rest, ansi.GraphemeWidth)
+		rest = rest[len(c):]
+		for _, r := range c {
+			w -= ansi.StringWidth(string(r))
+		}
+		if w != 0 && strings.Count(styled, c) != strings.Count(text, c) {
+			return true
+		}
+	}
+	return false
+}
+
+// visible is s with nothing hidden in it, for text r3 did not write: file
+// names, comments, Findings, a command's output.
+func visible(s string) string {
+	s, _ = analysis.Visible(s, nil)
+	return s
 }
 
 func (m *Model) activeSearchQuery() string {
@@ -213,26 +233,22 @@ func wrapCodeLine(styled string, w int) []string {
 	return strings.Split(ansi.Hardwrap(styled, w, true), "\n")
 }
 
-// wrappedRowCount estimates the number of display rows plain takes when wrapped
-// to w cells, fast enough to run on off-screen lines of 50,000-line diffs.
-func wrappedRowCount(plain string, w int) int {
+// wrappedRowCount is the number of rows l takes, as Visible shows it, when
+// wrapped to w cells, fast enough to run on off-screen lines of 50,000-line diffs.
+func wrappedRowCount(l analysis.Line, w int) int {
 	if w < 16 {
 		return 1
 	}
-	// Fast ASCII path with tab expansion.
-	n := len(plain) + 3*strings.Count(plain, "\t")
+	// Fast ASCII path with tab expansion: every other byte is at most a cell.
+	n := len(l.Text) + 3*strings.Count(l.Text, "\t")
 	if n <= w {
 		return 1
 	}
-	if isASCII(plain) {
+	if isASCII(l.Text) && !strings.HasSuffix(l.Text, "\r") {
 		return (n + w - 1) / w
 	}
-	expanded := strings.ReplaceAll(plain, "\t", "    ")
-	sw := ansi.StringWidth(expanded)
-	if sw <= w {
-		return 1
-	}
-	return len(strings.Split(ansi.Hardwrap(expanded, w, true), "\n"))
+	shown, _ := analysis.Visible(l.Text, l.Words)
+	return len(wrapCodeLine(shown, w))
 }
 
 func isASCII(s string) bool {

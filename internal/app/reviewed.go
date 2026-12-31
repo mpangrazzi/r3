@@ -155,6 +155,25 @@ func SavedProgress(owner, name string, nums []int) map[int]Progress {
 	return out
 }
 
+// NoiseUnread counts the Noise Changes of r not marked Reviewed: progress
+// leaves them out, so they are counted apart.
+func NoiseUnread(ms Marks, r *analysis.Review) (n int) {
+	if r == nil {
+		return 0
+	}
+	for _, t := range r.Themes {
+		if !t.Noise {
+			continue
+		}
+		for _, id := range t.ChangeIDs {
+			if !ms.Has(r.Changes[id]) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 // OverallProgress counts the Reviewed Changes of r, Noise left out.
 func OverallProgress(ms Marks, r *analysis.Review) Progress {
 	var p Progress

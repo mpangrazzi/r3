@@ -176,7 +176,7 @@ func (m *Model) editScope() agent.Scope {
 	default:
 		where = fmt.Sprintf("lines %d-%d", news[0], news[len(news)-1])
 	}
-	s.Label = fmt.Sprintf("%s of %s in %s", where, c.File, c.Symbol)
+	s.Label = fmt.Sprintf("%s of %s in %s", where, visible(c.File), c.Symbol)
 	return s
 }
 
@@ -505,7 +505,7 @@ func (m *Model) findingEdit() tea.Cmd {
 		m.note = s
 		return nil
 	}
-	es := agent.Scope{Kind: agent.ChangeScope, Label: fmt.Sprintf("Finding at %s:%d", f.File, f.Line)}
+	es := agent.Scope{Kind: agent.ChangeScope, Label: fmt.Sprintf("Finding at %s:%d", visible(f.File), f.Line)}
 	for _, c := range sc.Changes {
 		if c.File == f.File {
 			es.Changes = append(es.Changes, c)
@@ -635,24 +635,24 @@ func (m *Model) editPane(ih int) ([]string, scrollInfo) {
 		return nil, scrollInfo{}
 	}
 	iw := max(20, m.rightW()-4)
-	lines := strings.Split(ansi.Wrap(bold.Render(fmt.Sprintf("Edit %d", e.n))+dim.Render(" · "+stepNames[e.step]+" · ")+e.instr, iw, ""), "\n")
+	lines := strings.Split(ansi.Wrap(bold.Render(fmt.Sprintf("Edit %d", e.n))+dim.Render(" · "+stepNames[e.step]+" · ")+visible(e.instr), iw, ""), "\n")
 	lines = append(lines, dim.Render(e.sc.Label))
 	switch e.step {
 	case queued, editing:
 		lines = append(lines, dim.Render(m.spinFrame()+" running… · X X cancel · esc back"))
 	case ready:
 		if e.summary != "" {
-			lines = append(lines, strings.Split(ansi.Wrap(e.summary, iw, ""), "\n")...)
+			lines = append(lines, strings.Split(ansi.Wrap(visible(e.summary), iw, ""), "\n")...)
 		}
 		lines = append(lines, dim.Render("a accept · X X discard · t retry · E next · j/k scroll · esc back"))
 	case conflict:
 		lines = append(lines, warn.Render("conflict: it no longer applies to the PR worktree")+dim.Render(" · t re-run · X X discard · esc back"))
 	case editFailed:
-		lines = append(lines, strings.Split(ansi.Wrap(warn.Render("failed: "+e.err.Error())+dim.Render(" · t retry · X X discard · esc back"), iw, ""), "\n")...)
+		lines = append(lines, strings.Split(ansi.Wrap(warn.Render("failed: "+visible(e.err.Error()))+dim.Render(" · t retry · X X discard · esc back"), iw, ""), "\n")...)
 	}
 	lines = append(lines, "")
 	for _, l := range strings.Split(strings.TrimRight(e.diff, "\n"), "\n") {
-		l = strings.ReplaceAll(l, "\t", "    ")
+		l = visible(l)
 		var styled string
 		switch {
 		case strings.HasPrefix(l, "+++"), strings.HasPrefix(l, "---"), strings.HasPrefix(l, "diff "), strings.HasPrefix(l, "index "):

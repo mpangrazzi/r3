@@ -17,7 +17,7 @@ One modified symbol (function, method, type) or, where no symbol encloses the ed
 _Avoid_: Hunk (a Change is often but not always a hunk), diff
 
 **Noise**:
-The Code Area of Changes that need no human reading: generated files, lockfiles, vendored code, pure renames, whitespace-only changes. Always listed last.
+The Code Area of Changes that need no human reading: generated files, lockfiles, vendored code, pure renames, whitespace-only changes where whitespace means nothing. When in doubt a Change is not Noise. Always listed last.
 _Avoid_: Boilerplate, junk
 
 **Map**:

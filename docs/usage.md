@@ -7,14 +7,16 @@ This page covers what r3 shows you, how to open a review, and the keyboard and m
 GitHub lists a pull request's files in alphabetical order. In a 300-file PR, the one function that matters sits between a lockfile and some generated mocks. r3 groups the same PR by what it tries to do:
 
 - **Goal**: a short explanation of what the PR is for.
-- **Code Areas**: about six groups of Changes that cut across files, sorted by how much attention they need. Noise always comes last: lockfiles, generated or vendored code, pure renames, and whitespace.
-- **Changes**: one per changed function, method, or type, found with tree-sitter. Each Change has a highlighted diff, its review threads, and **Signals**. Signals show complexity, length, nesting, and parameter count before and after, against the limits of the language's standard linter.
+- **Code Areas**: about six groups of Changes that cut across files, sorted by how much attention they need. Noise always comes last: lockfiles, generated or vendored code, pure renames, and spacing that means nothing in its language. The header says how many of them you have not read. If r3 files something wrongly, set `linguist-generated` or `linguist-vendored` in the `.gitattributes` of the base branch; `-linguist-vendored` takes a file out.
+- **Changes**: one per changed function, method, or type, found with tree-sitter. Each Change has a highlighted diff, its review threads, and **Signals**. Signals show complexity, length, nesting, and parameter count before and after, against the limits of the language's standard linter. Characters that would not show on a screen do in r3: an escape is `␛`, and an invisible or text-reversing character is `␦`.
 
 Opening a PR runs no model. r3 shows the PR title and description, and groups Changes by directory or file type. To have the model write the **Overview**, press `g` twice. The Overview has three levels:
 
 1. The **Goal**: what the PR is for.
 2. The **Code Areas**: Changes grouped by purpose, each with what to check.
 3. The **role** of each Change: one line on what it does for its Code Area.
+
+On a very large PR the model sees only the Changes that fit in its prompt, the risky ones first; the others say "Not seen by the model".
 
 The first `g` says what the second starts, and any other key cancels it. You can keep reading the diff while the model works. r3 caches the Overview for that commit range, model, effort, and prompt, so the next time you open the PR it shows up at once and costs nothing. If you have [rules of your own](#your-rules-on-the-map), the Overview applies them too. With `--no-llm`, or without `claude`, the status line says why there is no Goal, and `g` does nothing.
 
@@ -163,10 +165,10 @@ It is not yet proven that a learned skill finds more than the standard one. Comm
 
 ## Keys
 
-r3 uses vim-like keys. Press `?` to list every key, or `:` to search them. The key bar at the bottom shows the keys for the view you're in. Each view's main actions are in the accent colour:
+r3 uses vim-like keys. Press `?` to list every key, those of the view you're in first, or `:` to search them. The key bar at the bottom shows the keys for the view you're in. Each view's main actions are in the accent colour:
 
 - On the Map, `enter` opens a Code Area, and `Y Y` approves the PR. While there's no Overview yet, the bar also shows `g g`.
-- In the Diff, `x` marks a Change as reviewed, and `n` goes to the next unreviewed one.
+- In the Diff, `x` marks a Change as reviewed, and `n` goes to the next unreviewed one. A Code Area has no mark of its own, so `x` there only says so.
 - In code, `c` adds a Draft Comment.
 - In the Pending Review, `s` submits it.
 

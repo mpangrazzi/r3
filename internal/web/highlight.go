@@ -66,38 +66,12 @@ func (h *Highlighter) HighlightLines(file string, lines []analysis.Line) []strin
 	return out
 }
 
-// highlightLine expands tabs to 4 spaces (shifting intraline word spans to
-// match), applies Chroma token spans, wraps word-diff ranges in <mark class="wd">,
+// highlightLine makes the line visible (tabs are 4 spaces, control characters
+// are shown), applies Chroma token spans, wraps word-diff ranges in <mark class="wd">,
 // and HTML-escapes every emitted text segment.
 func highlightLine(lx chroma.Lexer, line analysis.Line) string {
-	text := strings.TrimRight(line.Text, "\r\n")
-	words := line.Words
-	if strings.ContainsRune(text, '\t') {
-		if len(words) > 0 {
-			tabs := make([]int, len(text)+1)
-			for i := range len(text) {
-				tabs[i+1] = tabs[i]
-				if text[i] == '\t' {
-					tabs[i+1]++
-				}
-			}
-			shifted := make([]analysis.Span, 0, len(words))
-			for _, w := range words {
-				s := clampIdx(w.Start, len(text))
-				e := clampIdx(w.End, len(text))
-				if e > s {
-					shifted = append(shifted, analysis.Span{
-						Start: s + 3*tabs[s],
-						End:   e + 3*tabs[e],
-					})
-				}
-			}
-			words = shifted
-		}
-		text = strings.ReplaceAll(text, "\t", "    ")
-	} else {
-		words = normalizeSpans(words, len(text))
-	}
+	raw := strings.TrimRight(line.Text, "\n")
+	text, words := analysis.Visible(raw, normalizeSpans(line.Words, len(raw)))
 	if text == "" {
 		return ""
 	}

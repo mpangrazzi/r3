@@ -230,6 +230,7 @@ var riskRules = []riskRule{
 	{label: "migration", glob: "migration*", symbol: []string{"migrat*"}},
 	{label: "sql", glob: "*.sql", symbol: []string{"*sql*"}},
 	{label: "concurrency", symbol: []string{"mutex*", "atomic*", "semaphore*"}},
+	{label: "hidden characters", content: []string{"\x1b", "\u200b", "\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069", "\u3164", "\uffa0"}},
 	{label: "concurrency", content: []string{".Lock()", ".RLock()", "sync.", "go func", "make(chan", " chan ", "<-chan", "chan<-", "threading."}},
 	{label: "sql", content: quoted("SELECT ", "INSERT INTO", "UPDATE ", "DELETE FROM")},
 	{label: "exec", content: []string{"exec.Command", "os/exec", "subprocess.", "child_process"}},

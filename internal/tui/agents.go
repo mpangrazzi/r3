@@ -738,7 +738,7 @@ func progressText(s app.AgentSession, live bool) string {
 	}
 	if live {
 		if now := cmp.Or(p.Now, p.Last); now != "" {
-			parts = append(parts, now)
+			parts = append(parts, visible(now))
 		}
 	}
 	return strings.Join(parts, " · ")
@@ -762,10 +762,10 @@ func taskLines(s app.AgentSession, w int) []string {
 		case "in_progress":
 			mark = warn.Render("◼ ")
 		}
-		lines = append(lines, ansi.Truncate("       "+mark+t.Subject, w, "…"))
+		lines = append(lines, ansi.Truncate("       "+mark+visible(t.Subject), w, "…"))
 	}
 	if l := s.Progress.Last; l != "" {
-		lines = append(lines, dim.Render(ansi.Truncate("       last: "+l, w, "…")))
+		lines = append(lines, dim.Render(ansi.Truncate("       last: "+visible(l), w, "…")))
 	}
 	return lines
 }

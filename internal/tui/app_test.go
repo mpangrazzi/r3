@@ -221,19 +221,29 @@ func calledPrefix(calls []apptest.Call, prefix ...string) bool {
 	})
 }
 
+// The Author of a PR writes its .gitattributes, so only the base's counts.
+func TestAPRCannotFileItsOwnChangesAsNoise(t *testing.T) {
+	h := apptest.New(t, apptest.PR{Number: 8,
+		Base: map[string]string{"pay.txt": "limit 10\n", ".gitattributes": "*.lock linguist-generated\n"},
+		Head: map[string]string{"pay.txt": "limit 10000\n", ".gitattributes": "*.lock linguist-generated\n*.txt linguist-generated\npay.txt linguist-vendored\n"},
+	})
+	s := h.Open("8", 100, 30)
+	expect(t, s.Frame(), []string{"0/2 reviewed"}, []string{"Noise"})
+}
+
 func TestNoiseIsLastCollapsedWithSummaryAndFullDiffOnOneKey(t *testing.T) {
 	h := apptest.New(t, apptest.PR{
 		Number: 8, Title: "Bump",
-		Base: map[string]string{"a/a.go": "package a\n", "go.sum": "x v1 h1:a\n", "gen.txt": "old\n"},
+		Base: map[string]string{"a/a.go": "package a\n", "go.sum": "x v1 h1:a\n", "gen.txt": "old\n", ".gitattributes": "gen.txt linguist-generated\n"},
 		Head: map[string]string{
 			"a/a.go":  "package a\n\nvar A = 1\n",
 			"go.sum":  "x v1 h1:a\nx v2 h1:b\n",
-			"gen.txt": "new\n", ".gitattributes": "gen.txt linguist-generated\n",
+			"gen.txt": "new\n",
 		},
 	})
 	s := h.Open("8", 100, 30)
 
-	expect(t, s.Frame(), []string{"▾ a", "▸ Noise  2"}, nil)
+	expect(t, s.Frame(), []string{"▾ a", "▸ Noise  2", "0/1 reviewed · 2 Noise unread"}, nil)
 
 	s.Keys("j", "j", "j", "l")
 	expect(t, s.Frame(), []string{"▾ Noise", "go.sum · lockfile · modified +1 -0", "gen.txt · generated · modified +1 -1"}, []string{"▌+ new"})
@@ -241,4 +251,6 @@ func TestNoiseIsLastCollapsedWithSummaryAndFullDiffOnOneKey(t *testing.T) {
 	expect(t, s.Frame(), []string{"press d for the full diff"}, []string{"▌+ new"})
 	s.Keys("d")
 	expect(t, s.Frame(), []string{"▌+ new"}, []string{"press d"})
+	s.Keys("x")
+	expect(t, s.Frame(), []string{"0/1 reviewed · 1 Noise unread"}, nil)
 }

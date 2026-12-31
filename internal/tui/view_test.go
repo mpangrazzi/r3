@@ -21,10 +21,10 @@ func inLarge(h *apptest.Harness, w int) *apptest.Screen {
 func TestHelpListsEveryKeyAtBothWidths(t *testing.T) {
 	for _, w := range []int{100, 180} {
 		s := apptest.New(t, widgets)
-		sc := s.Open("7", w, 40)
+		sc := s.Open("7", w, 100)
 		sc.Keys("?")
 		fr := sc.Frame()
-		checkSize(t, "help", fr, w, 40)
+		checkSize(t, "help", fr, w, 100)
 		expect(t, fr, []string{"Keys", "side-by-side", "open the current line in $EDITOR", "search symbols", "command palette", "expand"}, []string{"Add widget sizes\n"})
 		sc.Keys("esc")
 		expect(t, sc.Frame(), []string{"▾ widget"}, []string{"Keys"})
@@ -254,9 +254,9 @@ func TestHelpTallerThanTheTerminalScrolls(t *testing.T) {
 	expect(t, s.Frame(), []string{first, "more below"}, []string{last})
 	checkSize(t, "help", s.Frame(), 120, 20)
 
-	s.Keys("pgdown", "pgdown", "pgdown")
+	s.Keys("pgdown", "pgdown", "pgdown", "pgdown", "pgdown")
 	expect(t, s.Frame(), []string{last}, []string{first, "more below"})
-	s.Keys("pgup", "pgup", "pgup")
+	s.Keys("pgup", "pgup", "pgup", "pgup", "pgup")
 	expect(t, s.Frame(), []string{first, "more below"}, nil)
 
 	for range 50 {

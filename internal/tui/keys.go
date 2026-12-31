@@ -191,6 +191,22 @@ func (m *Model) viewKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 // Agent Sessions cannot run when pressed.
 func (m *Model) lists(d keyDef) bool { return d.key != "A" || m.agentsOffered() }
 
+// viewKeys names the view in focus and its keys of the table, the ones `?`
+// lists first. A key it leaves out is listed with the others.
+func (m *Model) viewKeys() (view string, keys []string) {
+	switch {
+	case m.review == nil:
+		return "", nil
+	case m.nav.tab == mapTab:
+		return "On the Map", []string{"j/k", "l/enter", "g", "n", "Y", "M"}
+	case m.nav.focus == inCode:
+		return "In code", []string{"j/k", "h/esc", "c", "S", "v", "r/R", ">", "x", "n", "o", "+", "s"}
+	case m.nav.focus == onTheme:
+		return "On a Code Area", []string{"j/k", "l/enter", "n", "N", "u", "space", "e"}
+	}
+	return "On a Change", []string{"x", "n", "N", "u", "j/k", "l/enter", "h/esc", "+", "d", "space", "e"}
+}
+
 func keyByName(k string) *keyDef {
 	for _, d := range keyTable() {
 		if (d.key == k || strings.HasPrefix(d.key, k+"/")) && d.do != nil {
@@ -544,7 +560,22 @@ func (m *Model) overlayLines() []string {
 	switch m.ov {
 	case helpOverlay:
 		lines = []string{" " + bold.Render("Keys") + dim.Render("  (j/k scroll · esc closes)"), ""}
-		for _, d := range keyTable() {
+		view, first := m.viewKeys()
+		place := func(d keyDef) int {
+			if i := slices.Index(first, d.key); i >= 0 {
+				return i
+			}
+			return len(first)
+		}
+		keys := slices.Clone(keyTable())
+		slices.SortStableFunc(keys, func(a, b keyDef) int { return place(a) - place(b) })
+		if len(first) > 0 {
+			lines = append(lines, " "+bold.Render(view))
+		}
+		for i, d := range keys {
+			if i > 0 && i == len(first) {
+				lines = append(lines, "", " "+bold.Render("Other keys"))
+			}
 			if d.key == "" || !m.lists(d) {
 				continue
 			}

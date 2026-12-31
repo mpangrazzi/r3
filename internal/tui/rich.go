@@ -68,7 +68,7 @@ func wordAfter(s string, i int) bool {
 func rich(s string, base lipgloss.Style) string {
 	p := currentPalette
 	var b strings.Builder
-	for _, sp := range spans(s) {
+	for _, sp := range spans(visible(s)) {
 		switch sp.kind {
 		case 0:
 			b.WriteString(base.Render(sp.text))

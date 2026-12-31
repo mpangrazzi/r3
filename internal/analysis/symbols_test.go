@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -154,6 +155,57 @@ func TestASymbolEditedInTwoHunksIsOneChange(t *testing.T) {
 	edited := strings.Replace(strings.Replace(body, "a := 1", "a := 10", 1), "b := 2", "b := 20", 1)
 	r := analyze(t, map[string]string{"l.go": "package l\n\n" + body}, map[string]string{"l.go": "package l\n\n" + edited})
 	if got := symbols(r); !reflect.DeepEqual(got, []sym{{"Long", "modified"}}) {
+		t.Errorf("Changes: %v", got)
+	}
+}
+
+// Two symbols of one name must not lend each other their Signals.
+func TestSignalsAreOfTheSymbolThatChanged(t *testing.T) {
+	const branch = "        if v:\n            pass\n"
+	const jsBranch = "    if (v) return 1;\n"
+	prop := "class A:\n    @property\n    def x(self):\n        return 1\n\n    @x.setter\n    def x(self, v):\n        a = v\n\n    @x.deleter\n    def x(self):\n        b = 1\n"
+	js := "module.exports = {\n  login(v) {\n    a();\n  },\n  'pay': (v) => {\n    b();\n  },\n};\nexports.refund = function (v) {\n    c();\n};\nmodule.exports.undo = (v) => {\n    d();\n};\nexport default (v) => {\n    e();\n};\n"
+	dup := "if a:\n    def f(v):\n        x = 1\nelse:\n    def f(v):\n        y = 1\n"
+	for _, tc := range []struct {
+		file, base, at, with string
+		want                 string // symbol and cyclomatic complexity, before and after
+	}{
+		{"a.py", prop, "        return 1\n", strings.Repeat(branch, 3), "A.x 1→4"},
+		{"a.py", prop, "        a = v\n", strings.Repeat(branch, 18), "A.x.setter 1→19"},
+		{"a.py", prop, "        b = 1\n", strings.Repeat(branch, 2), "A.x.deleter 1→3"},
+		{"a.py", dup, "        y = 1\n", strings.Repeat(branch, 18), "f"},
+		{"b.py", "def f(v):\n    x = 1\ndef f(v):\n    y = 1\n", "def f(v):\n    y = 1\n", "", "f"}, // two before, one after
+		{"a.js", js, "    a();\n", strings.Repeat(jsBranch, 5), "login 1→6"},
+		{"a.js", js, "    b();\n", strings.Repeat(jsBranch, 5), "pay 1→6"},
+		{"a.js", js, "    c();\n", strings.Repeat(jsBranch, 5), "refund 1→6"},
+		{"a.js", js, "    d();\n", strings.Repeat(jsBranch, 5), "undo 1→6"},
+		{"a.js", js, "    e();\n", strings.Repeat(jsBranch, 5), "default 1→6"},
+		{"a.ts", js, "    e();\n", strings.Repeat(jsBranch, 5), "default 1→6"},
+	} {
+		r := analyze(t, map[string]string{tc.file: tc.base}, map[string]string{tc.file: strings.Replace(tc.base, tc.at, tc.with, 1)})
+		var got []string
+		for _, c := range r.Changes {
+			s := c.Symbol
+			for _, sig := range c.Signals {
+				if sig.Metric == "cyclomatic" {
+					s += fmt.Sprintf(" %d→%d", sig.Before, sig.After)
+				}
+			}
+			got = append(got, s)
+		}
+		if len(got) != 1 || got[0] != tc.want {
+			t.Errorf("%s, %q changed: %q, want %q", tc.file, tc.at, got, tc.want)
+		}
+	}
+}
+
+// Callbacks stay in the Change around them: a test file is not one Change per
+// it(), and a component is not one per option of its hooks.
+func TestCallbacksAreNotSymbols(t *testing.T) {
+	base := "describe('a', () => {\n  mock({ get: () => 1 });\n  it('b', () => {\n    c(1);\n  });\n});\n" + pad(20) +
+		"function App() {\n  use({ onOk: () => 1 });\n}\n"
+	r := analyze(t, map[string]string{"a.test.js": base}, map[string]string{"a.test.js": strings.NewReplacer("=> 1", "=> 2", "c(1)", "c(2)").Replace(base)})
+	if got := symbols(r); !reflect.DeepEqual(got, sorted([]sym{{"a.test.js:1", "modified"}, {"App", "modified"}})) {
 		t.Errorf("Changes: %v", got)
 	}
 }
