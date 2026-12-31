@@ -41,7 +41,7 @@
       </ul>
     </nav>
     <div class="nav-end">
-      <a class="ver" href="https://github.com/mpangrazzi/r3/releases/latest">v0.17.0</a>
+      <a class="ver" href="https://github.com/mpangrazzi/r3/releases/latest">v0.18.0</a>
       <a class="btn btn-sm" href="https://github.com/mpangrazzi/r3">GitHub <span aria-hidden="true">↗</span></a>
       <a class="btn btn-sm btn-accent" href="#install">install</a>
     </div>
@@ -894,7 +894,7 @@
       <div class="learn-copy">
         <p><code>r3 learn</code> drafts your own Review Skill from the review comments you wrote on GitHub in the last 12 months. It asks before it sends them to claude, and again before it writes anything. You see your comments behind each rule. Run it again once you have new comments, and it proposes Lessons. Each Lesson is one change, and you accept or refuse it. It learns from your GitHub comments only, not yet from the Findings you skip.</p>
         <p>With fewer than 30 comments, it starts from r3's standard Review Skill and five questions. The Preset <code>mine</code> reviews a PR with your skill.</p>
-        <p><span class="pill">new in v0.17.0</span> Your rules also work on the Map. When you ask for an Overview, a Code Area's note can end with a check from one of your rules, marked "Your rule". r3 asks for at most two per PR.</p>
+        <p>Your rules also work on the Map. When you ask for an Overview, a Code Area's note can end with a check from one of your rules, marked "Your rule". r3 asks for at most two per PR.</p>
       </div>
     </div>
     <div class="reveal">
@@ -1093,12 +1093,16 @@ Accept this Lesson? [y/N]<!-- /frame:learn --></pre></div>
         <p>Copilot, Devin and CodeRabbit also group or summarize the changes of a PR. r3 is open source and runs on your machine, with the model you choose or none. You mark each function, method or type as reviewed, and the mark holds after a force-push as long as that code did not change. r3 doesn't review for you: it never submits a Review by itself.</p>
       </details>
       <details>
+        <summary>What happens to my comments when the author pushes?</summary>
+        <p><span class="pill">new in v0.18.0</span> Unsent Draft Comments follow their lines to the new version. If the code under one changed, r3 says so and won't submit it until you move it to the summary or delete it. A Change you had marked as reviewed asks for another look only if it changed or moved.</p>
+      </details>
+      <details>
         <summary>Which languages get symbol-level Changes?</summary>
         <p>Go, Python, JavaScript, TypeScript and TSX, parsed with tree-sitter. Other files fall back to diff hunks. Signals follow each language's standard linter: gocyclo, gocognit, funlen and revive for Go; ruff, complexipy and pylint for Python; eslint with sonarjs for JavaScript and TypeScript.</p>
       </details>
       <details>
         <summary>Do I need a local clone?</summary>
-        <p>Not to review a PR: pass its URL or <code>owner/repo#N</code> and r3 uses a cached bare clone. The inbox works anywhere: outside a clone it lists the PRs of every repository. PR numbers, local commits and Agent Sessions need a clone with its <code>origin</code> on github.com.</p>
+        <p>Not to review a PR: pass its URL or <code>owner/repo#N</code> and r3 uses a cached bare clone. The inbox works anywhere: outside a clone it lists your PRs and the ones waiting on you, in every repository. PR numbers, local commits and Agent Sessions need a clone with its <code>origin</code> on github.com.</p>
       </details>
       <details>
         <summary>Can I approve and merge from r3?</summary>
