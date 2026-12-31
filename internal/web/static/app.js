@@ -3214,7 +3214,10 @@
     } else {
       ui.drawerSelectedIdx = 0;
     }
-    els.drawerSub.textContent = `${count} Draft Comment${count === 1 ? '' : 's'} ready to submit`;
+    const lost = ui.draft.comments.filter((d) => d.lost).length;
+    els.drawerSub.textContent = lost > 0
+      ? `${lost} of ${count} Draft Comment${count === 1 ? '' : 's'} lost in a push: move or delete ${lost === 1 ? 'it' : 'them'} to submit`
+      : `${count} Draft Comment${count === 1 ? '' : 's'} ready to submit`;
     if (document.activeElement !== els.reviewSummary) {
       els.reviewSummary.value = ui.draft.summary || '';
     }
