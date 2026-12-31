@@ -613,7 +613,7 @@ func TestPRLifecyclePersistenceAndThreads(t *testing.T) {
 	if err := app.SaveDraft(draftPath, extDraft); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.SaveReviewedFile(revPath, map[string]bool{}, app.Progress{Done: 0, Total: 1}); err != nil {
+	if err := store.WriteJSON(revPath, app.ReviewedFile{}); err != nil {
 		t.Fatal(err)
 	}
 	if code := doJSON("POST", "/api/pr/refresh", map[string]any{}, &st); code != http.StatusOK {

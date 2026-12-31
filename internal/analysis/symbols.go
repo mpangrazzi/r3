@@ -360,7 +360,7 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 	}
 	if len(f.TextFragments) == 0 {
 		c := &Change{Symbol: path.Base(file), File: file, Kind: kind, Unnamed: true}
-		c.ID = contentID(c, "")
+		c.ID, c.Place = contentID(c, ""), filePlace(f)
 		return []*Change{c}
 	}
 	var base, head symbols
@@ -490,6 +490,7 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 		} else {
 			c.ID = contentID(c, "") // a hunk's position is not part of its identity
 		}
+		c.Place = placeOf(c)
 	}
 	return out
 }

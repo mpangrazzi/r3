@@ -1,31 +1,24 @@
 package tui
 
 import (
-	"errors"
 	"fmt"
-	"maps"
-	"os"
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mpangrazzi/r3/internal/app"
-	"github.com/mpangrazzi/r3/internal/store"
 )
 
-// reviewedState is the Reviewed marks of the PR on screen: the Change IDs the
-// Reviewer marked, in the State root (ADR 0005), and whether the "new since
-// my last review" filter is on.
+// reviewedState is the Reviewed marks of the PR on screen, in the State root
+// (ADR 0005), the Changes that changed since they were Reviewed, and whether
+// the "new since my last review" filter is on.
 type reviewedState struct {
-	path string // "" when the State root is unavailable
-	set  map[string]bool
-	only bool
+	path    string // "" when the State root is unavailable
+	set     app.Marks
+	changed map[string]bool
+	only    bool
 }
 
-// loadReviewed reads the marks. They are used only once symbols have loaded,
-// because Change IDs of the hunk-only pass differ from the symbol pass. The
-// progress is saved when it is not what the file says, so that the Inbox
-// counts every PR r3 has opened.
 type themeStat struct {
 	risky    bool
 	raised   int
@@ -68,7 +61,7 @@ func (m *Model) recomputeThemeDone() {
 				continue
 			}
 			for _, id := range t.ChangeIDs {
-				if c := m.review.Changes[id]; c != nil && c.Noise == "" && m.rd.set[id] {
+				if c := m.review.Changes[id]; c != nil && c.Noise == "" && m.rd.set.Has(c) {
 					done[ti]++
 				}
 			}
@@ -101,44 +94,36 @@ func (m *Model) themeProgress(ti int) (done, total int) {
 	return m.progress(m.review.Themes[ti].ChangeIDs)
 }
 
-func (m *Model) loadReviewed() tea.Cmd {
-	m.rd = reviewedState{set: map[string]bool{}}
+// loadReviewed reads the marks. They are used only once symbols have loaded,
+// because Change IDs of the hunk-only pass differ from the symbol pass.
+func (m *Model) loadReviewed() {
+	m.rd = reviewedState{set: app.Marks{}}
 	p, err := app.ReviewedPathFor(m.repo.Owner, m.repo.Name, m.pr)
-	if err != nil {
-		m.note = "Reviewed marks are not saved: " + err.Error()
-		m.recomputeThemeDone()
-		return nil
+	if err == nil {
+		m.rd.path = p
+		m.rd.set, err = app.LoadMarks(p, m.review)
 	}
-	m.rd.path = p
-	var f app.ReviewedFile
-	if err := store.ReadJSON(p, &f); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil {
 		m.note = "Reviewed marks: " + err.Error()
 	}
-	for _, id := range f.IDs {
-		m.rd.set[id] = true
-	}
-	m.recomputeThemeDone()
-	if m.overall() != f.Progress {
-		return m.saveReviewed()
-	}
-	return nil
+	m.marksChanged()
 }
 
-func (m *Model) saveReviewed() tea.Cmd {
-	if m.rd.path == "" {
-		return nil
-	}
-	prog := m.overall()
-	if m.inbox != nil && m.inbox.progress != nil {
-		m.inbox.progress[m.pr.Number] = prog
-	}
-	path := m.rd.path
-	snap := maps.Clone(m.rd.set)
-	return func() tea.Msg {
-		if err := app.SaveReviewedFile(path, snap, prog); err != nil {
-			return noteMsg("Reviewed marks not saved: " + err.Error())
+func (m *Model) saveReviewed() {
+	if m.rd.path != "" {
+		if err := app.SaveMarks(m.rd.path, m.rd.set, m.review); err != nil {
+			m.note = "Reviewed marks not saved: " + err.Error()
 		}
-		return nil
+	}
+	m.marksChanged()
+}
+
+// marksChanged brings what r3 shows of the marks up to date.
+func (m *Model) marksChanged() {
+	m.rd.changed = m.rd.set.Changed(m.review)
+	m.recomputeThemeDone()
+	if m.inbox != nil && m.inbox.progress != nil {
+		m.inbox.progress[m.pr.Number] = m.overall()
 	}
 }
 
@@ -153,7 +138,13 @@ func (m *Model) marksReady() bool {
 	return true
 }
 
-func (m *Model) reviewed(id string) bool { return !m.parsing && m.rd.set[id] }
+func (m *Model) reviewed(id string) bool { return !m.parsing && m.rd.set.Has(m.review.Changes[id]) }
+
+// changedSince is true for an unreviewed Change that was Reviewed before it
+// changed.
+func (m *Model) changedSince(id string) bool {
+	return !m.parsing && m.rd.changed[id] && !m.reviewed(id)
+}
 
 // hidden is true for a Change the "new since my last review" filter hides.
 func (m *Model) hidden(id string) bool { return m.rd.only && m.reviewed(id) }
@@ -176,22 +167,16 @@ func (m *Model) toggleReviewed() tea.Cmd {
 		return nil
 	}
 	c := m.change()
-	id := c.ID
-	delta := 1
-	if m.rd.set[id] {
-		delete(m.rd.set, id)
-		delta = -1
+	if m.rd.set.Has(c) {
+		delete(m.rd.set, c.ID)
 	} else {
-		m.rd.set[id] = true
+		m.rd.set[c.ID] = app.MarkOf(c)
 	}
-	if c.Noise == "" && m.nav.theme >= 0 && m.nav.theme < len(m.themeDone) && !m.review.Themes[m.nav.theme].Noise {
-		m.themeDone[m.nav.theme] += delta
-	}
-	saveCmd := m.saveReviewed()
-	if m.hidden(id) {
+	m.saveReviewed()
+	if m.hidden(c.ID) {
 		m.stepUnreviewed(1)
 	}
-	return saveCmd
+	return nil
 }
 
 func (m *Model) toggleNewOnly() tea.Cmd {
@@ -248,6 +233,9 @@ func (m *Model) stepUnreviewed(d int) {
 func (m *Model) reviewedTag(id string) string {
 	if m.reviewed(id) {
 		return dim.Render("  ✓")
+	}
+	if m.changedSince(id) {
+		return warn.Render("  ↻")
 	}
 	return ""
 }

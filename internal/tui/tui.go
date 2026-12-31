@@ -270,11 +270,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err, m.parsing = nil, false
 			clear(m.fileLines)
 			m.replaceReview(msg.review)
-			saveCmd := m.loadReviewed()
+			m.loadReviewed()
 			if m.review != nil && len(m.review.Themes) > 0 {
-				return m, tea.Batch(saveCmd, m.startOverview(false, false))
+				return m, m.startOverview(false, false)
 			}
-			return m, saveCmd
+			return m, nil
 		}
 		m.err, m.parsing = msg.err, msg.symbols != nil
 		clear(m.fileLines)
@@ -1041,6 +1041,9 @@ func (m *Model) codeHeader(c *analysis.Change, w int) []string {
 	add, del := c.Stat()
 	stat := "  " + addSty.Render(fmt.Sprintf("+%d", add)) + " " + delSty.Render(fmt.Sprintf("-%d", del))
 	title := bold.Render(c.Symbol) + dim.Render("  "+c.File+" · "+c.Kind) + riskMark(c.Risk != "", c.Risk) + stat + m.reviewedTag(c.ID)
+	if m.changedSince(c.ID) {
+		title += warn.Render(" changed since you reviewed it")
+	}
 	var out []string
 	if w >= 20 && ansi.StringWidth(title) > w {
 		out = append(out, strings.Split(ansi.Wrap(title, w, ""), "\n")...)

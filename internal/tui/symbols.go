@@ -22,11 +22,11 @@ func (m *Model) symbolsLoaded(msg symbolsMsg) tea.Cmd {
 	}
 	m.parsing = false
 	m.replaceReview(msg.review)
-	saveCmd := m.loadReviewed()
+	m.loadReviewed()
 	if len(m.review.Themes) == 0 {
-		return saveCmd
+		return nil
 	}
-	return tea.Batch(saveCmd, m.startOverview(false, false))
+	return m.startOverview(false, false)
 }
 
 const noWords = "\x1b[49m"

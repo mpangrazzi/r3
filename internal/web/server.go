@@ -27,7 +27,6 @@ import (
 	"github.com/mpangrazzi/r3/internal/app"
 	"github.com/mpangrazzi/r3/internal/github"
 	"github.com/mpangrazzi/r3/internal/repo"
-	"github.com/mpangrazzi/r3/internal/store"
 )
 
 //go:embed static/*
@@ -75,7 +74,8 @@ type Server struct {
 	overviewCancel context.CancelFunc
 	overviewRun    uint64
 	reviewedPath   string
-	reviewed       map[string]bool
+	reviewed       app.Marks
+	changed        map[string]bool // Changes that changed since they were Reviewed; replaced, never written to
 	draftPath      string
 	draft          app.Draft
 	submitting     bool
@@ -132,7 +132,7 @@ func New(dir, target string, opts app.Options) (*Server, error) {
 		static:   sub,
 		done:     make(chan struct{}),
 		screen:   screenInbox,
-		reviewed: map[string]bool{},
+		reviewed: app.Marks{},
 		subs:     map[chan uint64]struct{}{},
 	}
 	if target != "" {
@@ -280,7 +280,7 @@ func (s *Server) openTarget(target string) error {
 	s.overviewAsk = false
 	s.overviewReady = false
 	s.overviewNotice = ""
-	s.reviewed = map[string]bool{}
+	s.reviewed, s.changed = app.Marks{}, nil
 	s.reviewedPath = ""
 	s.draft = app.Draft{}
 	s.draftPath = ""
@@ -380,25 +380,12 @@ func (s *Server) loadReviewFor(gen uint64, r *repo.Repo, pr github.PR, wt repo.W
 }
 
 func (s *Server) loadReviewedLocked(r *repo.Repo, pr github.PR) {
-	set := map[string]bool{}
-	s.reviewedPath = ""
-	p, err := app.ReviewedPathFor(r.Owner, r.Name, pr)
-	if err != nil {
-		s.reviewed = set
-		return
+	s.reviewed, s.reviewedPath = app.Marks{}, ""
+	if p, err := app.ReviewedPathFor(r.Owner, r.Name, pr); err == nil {
+		s.reviewedPath = p
+		s.reviewed, _ = app.LoadMarks(p, s.review)
 	}
-	s.reviewedPath = p
-	var f app.ReviewedFile
-	if store.ReadJSON(p, &f) == nil {
-		for _, id := range f.IDs {
-			set[id] = true
-		}
-	}
-	s.reviewed = set
-	prog := app.OverallProgress(set, s.review)
-	if prog != f.Progress {
-		_ = app.SaveReviewedFile(p, set, prog)
-	}
+	s.changed = s.reviewed.Changed(s.review)
 }
 
 func (s *Server) reloadDraftLocked() {
@@ -778,6 +765,7 @@ type changeSummaryDTO struct {
 	Risk            string `json:"risk"`
 	Role            string `json:"role"`
 	Reviewed        bool   `json:"reviewed"`
+	Changed         bool   `json:"changed"` // since it was Reviewed
 	Add             int    `json:"add"`
 	Del             int    `json:"del"`
 	RaisedSignals   int    `json:"raised_signals"`
@@ -846,11 +834,12 @@ func (s *Server) snapshotState() stateDTO {
 	draftCount := len(s.draft.Comments)
 	errText := s.errText
 	var threads []github.Thread
-	var reviewed map[string]bool
+	var reviewed app.Marks
+	var changed map[string]bool
 	if screen == screenPR {
 		threads = slices.Clone(s.threads)
 		if !parsing && rev != nil {
-			reviewed = maps.Clone(s.reviewed)
+			reviewed, changed = maps.Clone(s.reviewed), s.changed
 		}
 	}
 	s.mu.RUnlock()
@@ -923,7 +912,7 @@ func (s *Server) snapshotState() stateDTO {
 			}
 			tp := placed[id]
 			tc, uc := threadCounts(tp)
-			revd := !parsing && reviewed[id]
+			revd := reviewed.Has(c)
 			if !t.Noise && c.Noise == "" {
 				total++
 				if revd {
@@ -938,6 +927,7 @@ func (s *Server) snapshotState() stateDTO {
 				Risk:            c.Risk,
 				Role:            c.Role,
 				Reviewed:        revd,
+				Changed:         changed[id] && !revd,
 				Add:             add,
 				Del:             del,
 				RaisedSignals:   cRaised,
@@ -1115,7 +1105,7 @@ func (s *Server) handleGetChange(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	rev := s.review
 	parsing := s.parsing
-	reviewed := !parsing && s.reviewed[id]
+	reviewed := !parsing && rev != nil && s.reviewed.Has(rev.Changes[id])
 	threads := slices.Clone(s.threads)
 	draftComments := slices.Clone(s.draft.Comments)
 	s.mu.RUnlock()
@@ -1431,7 +1421,7 @@ func (s *Server) handleShowInbox(w http.ResponseWriter, r *http.Request) {
 	s.overviewAsk = false
 	s.overviewReady = false
 	s.overviewNotice = ""
-	s.reviewed = map[string]bool{}
+	s.reviewed, s.changed = app.Marks{}, nil
 	s.reviewedPath = ""
 	s.draft = app.Draft{}
 	s.draftPath = ""
@@ -1516,22 +1506,22 @@ func (s *Server) handleReviewed(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "waiting for symbol analysis before Reviewed marks apply")
 		return
 	}
-	if s.review.Changes[body.ChangeID] == nil {
+	c := s.review.Changes[body.ChangeID]
+	if c == nil {
 		s.mu.Unlock()
 		writeErr(w, http.StatusNotFound, "change not found")
 		return
 	}
 	if body.Reviewed {
-		s.reviewed[body.ChangeID] = true
+		s.reviewed[c.ID] = app.MarkOf(c)
 	} else {
-		delete(s.reviewed, body.ChangeID)
+		delete(s.reviewed, c.ID)
 	}
-	prog := app.OverallProgress(s.reviewed, s.review)
-	path := s.reviewedPath
 	var saveErr error
-	if path != "" {
-		saveErr = app.SaveReviewedFile(path, s.reviewed, prog)
+	if s.reviewedPath != "" {
+		saveErr = app.SaveMarks(s.reviewedPath, s.reviewed, s.review)
 	}
+	s.changed = s.reviewed.Changed(s.review)
 	s.bumpLocked()
 	s.mu.Unlock()
 	if saveErr != nil {

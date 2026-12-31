@@ -232,3 +232,51 @@ func TestModifiedLinesCarryTheChangedWords(t *testing.T) {
 		t.Errorf("changed words: got %q, want %q", got, want)
 	}
 }
+
+// The ID leaves out where a Change is, so that marks and caches survive a
+// rebase; the Place holds what the edit sits between.
+func TestPlaceChangesWhenAnEditMovesAndNotWhenTheCodeAroundItDoes(t *testing.T) {
+	const check = "\tif !u.Admin { return errDenied }\n"
+	drop := func(before, mid, after string) string {
+		return "package p\n\nfunc Delete(u User, id string) error {\n\tlog(id)\n" + before + "\tif err := db.Drop(id); err != nil {\n\t\treturn err\n\t}\n" + mid + "\treturn nil\n" + after + "}\n"
+	}
+	env := func(staging, production string) string {
+		pad := "    a: 1\n    b: 2\n    c: 3\n    d: 4\n"
+		return "envs:\n  staging:\n" + pad + staging + "  production:\n" + pad + production
+	}
+	const off = "    authRequired: false\n"
+	const far = "package p\n\nvar added int\n\nfunc New() {}\n"
+	for _, tc := range []struct {
+		name, file         string
+		base, head         string
+		base2, head2       string
+		sameID, samePlaces bool
+	}{
+		{"a check moves below the call it guards", "d.go", drop("", "", ""), drop(check, "", ""), drop("", "", ""), drop("", check, ""), true, false},
+		{"a setting moves to another section", "deploy.yaml", env("", ""), env(off, ""), env("", ""), env("", off), true, false},
+		{"one of two lines moves over an unchanged one", "x.txt", "a\nb\nc\n", "a\nN\nN\nb\nc\n", "a\nb\nc\n", "a\nN\nb\nN\nc\n", true, false},
+		{"other content in a binary", "tool.wasm", "\x00base", "\x00good", "\x00base", "\x00evil", true, false},
+		{"a rebase over code elsewhere in the file", "d.go", drop("", "", ""), drop(check, "", ""),
+			strings.Replace(drop("", "", ""), "package p\n", far, 1), strings.Replace(drop(check, "", ""), "package p\n", far, 1), true, true},
+		{"a rebase that adds a blank line by the edit", "d.go", drop("", "", ""), drop(check, "", ""),
+			strings.Replace(drop("", "", ""), "log(id)\n", "log(id)\n\n", 1), strings.Replace(drop(check, "", ""), "log(id)\n", "log(id)\n\n", 1), true, true},
+		{"a new edit", "d.go", drop("", "", ""), drop(check, "", ""), drop("", "", ""), drop("\tother()\n", "", ""), false, true},
+	} {
+		var cs []*analysis.Change
+		for _, v := range [][2]string{{tc.base, tc.head}, {tc.base2, tc.head2}} {
+			r := analyze(t, map[string]string{tc.file: v[0]}, map[string]string{tc.file: v[1]})
+			for _, c := range r.Changes {
+				if c.Place == "" {
+					t.Errorf("%s: no Place for %+v", tc.name, c)
+				}
+				cs = append(cs, c)
+			}
+		}
+		if len(cs) != 2 {
+			t.Fatalf("%s: want one Change a side, got %d", tc.name, len(cs))
+		}
+		if (cs[0].ID == cs[1].ID) != tc.sameID || (cs[0].Place == cs[1].Place) != tc.samePlaces {
+			t.Errorf("%s: IDs %s %s, Places %s %s", tc.name, cs[0].ID, cs[1].ID, cs[0].Place, cs[1].Place)
+		}
+	}
+}

@@ -2051,10 +2051,15 @@
             text: String(c.threads_count),
             title: `${c.threads_count} thread${c.threads_count === 1 ? '' : 's'} (${c.unresolved_count} unresolved)`,
           }) : null,
-          c.reviewed ? el('span', { class: 'check-mark', text: '✓', title: 'Reviewed', 'aria-label': 'Reviewed' }) : null
+          c.reviewed ? el('span', { class: 'check-mark', text: '✓', title: 'Reviewed', 'aria-label': 'Reviewed' }) : changedMark(c)
         )));
       }
     }
+  }
+
+  // changedMark tags a Change that changed since it was Reviewed.
+  function changedMark(c) {
+    return c.changed ? el('span', { class: 'pill pill-warn', text: '↻', title: 'Changed since you reviewed it', 'aria-label': 'Changed since you reviewed it' }) : null;
   }
 
   function renderAreaOverview(area) {
@@ -2119,7 +2124,7 @@
           el('span', { class: 'stat-add', text: '+' + c.add }),
           el('span', { class: 'stat-del', text: '-' + c.del })
         ),
-        c.reviewed ? el('span', { class: 'check-mark', text: '✓' }) : null
+        c.reviewed ? el('span', { class: 'check-mark', text: '✓' }) : changedMark(c)
       )));
     }
 
@@ -2207,7 +2212,7 @@
       disabled: st.parsing,
       title: st.parsing ? 'Waiting for symbols' : 'Toggle Reviewed (x)',
       onclick: () => toggleReviewed(detail.id, !detail.reviewed, revBtn),
-    }, detail.reviewed ? '✓ Reviewed' : 'Mark Reviewed');
+    }, detail.reviewed ? '✓ Reviewed' : st.changes[detail.id] && st.changes[detail.id].changed ? '↻ Changed since you reviewed it · Mark Reviewed' : 'Mark Reviewed');
 
     const modeSwitch = el('div', { class: 'segmented', role: 'group', 'aria-label': 'Diff layout' },
       el('button', {

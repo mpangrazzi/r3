@@ -34,7 +34,10 @@ type Change struct {
 	// ID is a content hash of the file, symbol and the added and deleted
 	// lines, so it survives line moves and changes when the content does
 	// (ADR 0005).
-	ID     string
+	ID string
+	// Place is a hash of what the edited lines sit between, which the ID leaves
+	// out: the same lines at another place are not what the Reviewer read.
+	Place  string
 	Symbol string
 	File   string
 	Kind   string // added | modified | deleted | renamed
@@ -319,6 +322,37 @@ func contentID(c *Change, identity string) string {
 	}
 	var sum [sha256.Size]byte
 	h.Sum(sum[:0])
+	return hex.EncodeToString(sum[:8])
+}
+
+// placeOf hashes, for each run of c's edited lines, how long it is and the
+// nearest non-blank unchanged lines above and below it. A rebase that does not
+// touch those keeps the Place.
+// ponytail: a move between two places that read the same is not seen.
+func placeOf(c *Change) string {
+	h := sha256.New()
+	above, run := "", 0
+	for _, l := range c.Lines {
+		switch {
+		case l.Kind != ' ':
+			run++
+		case strings.TrimSpace(l.Text) != "":
+			if run > 0 {
+				fmt.Fprintf(h, "%s\n%d\n%s\n", above, run, l.Text)
+			}
+			above, run = l.Text, 0
+		}
+	}
+	if run > 0 {
+		fmt.Fprintf(h, "%s\n%d\n", above, run)
+	}
+	return hex.EncodeToString(h.Sum(nil)[:8])
+}
+
+// filePlace is the Place of a file with no lines to show (binary, mode-only,
+// pure rename): both its blobs, modes and names.
+func filePlace(f *gitdiff.File) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s %s %o %o %s", f.OldOIDPrefix, f.NewOIDPrefix, f.OldMode, f.NewMode, f.OldName))
 	return hex.EncodeToString(sum[:8])
 }
 

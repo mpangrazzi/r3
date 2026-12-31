@@ -27,7 +27,7 @@ From any selection you can:
 - Ask an agent for an **Edit**. The agent works in its own worktree. You review its diff, then send it as a GitHub suggestion or as a pushed commit.
 - Start a **Preset**, your saved review instructions, as a background **Agent Session**, read its Findings in r3, then turn them into Draft Comments or have the session fix them.
 
-Reviewed marks follow the content of each Change. After a force-push, you reread only what changed. You submit the Review from the terminal.
+Reviewed marks follow the content of each Change. After a force-push, you reread only what changed: `↻` tags a symbol that changed since you reviewed it. You submit the Review from the terminal.
 
 [GLOSSARY.md](../GLOSSARY.md) defines each term.
 
