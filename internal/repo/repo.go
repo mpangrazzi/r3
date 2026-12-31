@@ -134,11 +134,22 @@ func Find(dir string) (*Repo, error) {
 // maxDeepen caps one `git fetch --deepen` step; past it the Reviewer unshallows by hand.
 const maxDeepen = 3200
 
-// Checkout fetches PR number's head and its base branch into refs/r3/, then
-// checks the head out, detached, in the PR's cached worktree, creating it on
-// first use and reusing it after.
+// Checkout is Fetch, then AddWorktree.
 func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
-	ns := fmt.Sprintf("refs/r3/pull/%d/", number)
+	w, err := r.Fetch(number, baseRef)
+	if err != nil {
+		return Worktree{}, err
+	}
+	return r.AddWorktree(number, w)
+}
+
+func pullRef(number int) string { return fmt.Sprintf("refs/r3/pull/%d/", number) }
+
+// Fetch fetches PR number's head and its base branch into refs/r3/. The
+// Worktree it returns names them and has no Path yet: enough to read the
+// diff, but not to run anything in.
+func (r *Repo) Fetch(number int, baseRef string) (Worktree, error) {
+	ns := pullRef(number)
 	refspecs := []string{
 		fmt.Sprintf("+refs/pull/%d/head:%shead", number, ns),
 		"+refs/heads/" + baseRef + ":" + ns + "base",
@@ -189,14 +200,33 @@ func (r *Repo) Checkout(number int, baseRef string) (Worktree, error) {
 			return Worktree{}, fmt.Errorf("no merge-base after deepening this shallow clone by %d commits. Fix: git fetch --unshallow", maxDeepen)
 		}
 	}
+	return Worktree{Base: base, Head: head, Note: note}, nil
+}
+
+// addingWorktree lets one AddWorktree at a time touch a PR's folder: a
+// Refresh can come while the first one still writes it.
+var addingWorktree sync.Mutex
+
+// AddWorktree checks w's head out, detached, in PR number's cached worktree,
+// creating it on first use and reusing it after, and returns w with its Path.
+func (r *Repo) AddWorktree(number int, w Worktree) (Worktree, error) {
 	path, err := r.worktreePath(number)
 	if err != nil {
-		return Worktree{}, err
+		return w, err
 	}
-	if err := r.checkoutDetached(path, head); err != nil {
-		return Worktree{}, err
+	addingWorktree.Lock()
+	defer addingWorktree.Unlock()
+	// A later Fetch owns the folder now: don't take it back to w's head.
+	if head, err := git(r.Dir, "rev-parse", pullRef(number)+"head"); err != nil {
+		return w, err
+	} else if head != w.Head {
+		return w, errors.New("the PR's head moved meanwhile")
 	}
-	return Worktree{Path: path, Base: base, Head: head, Note: note}, nil
+	if err := r.checkoutDetached(path, w.Head); err != nil {
+		return w, err
+	}
+	w.Path = path
+	return w, nil
 }
 
 // checkoutDetached creates or updates a detached worktree at path pointing to rev.

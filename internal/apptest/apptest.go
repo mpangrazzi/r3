@@ -149,9 +149,11 @@ func New(t testing.TB, pr PR) *Harness {
 		must(t, os.Symlink(fakeBin, filepath.Join(h.fakes, tool)))
 	}
 	// git is real, behind a wrapper that records r3's calls (see GitCalls)
-	// and makes fetches as slow as SlowNetwork says.
+	// makes fetches as slow as SlowNetwork says, and fails to add a worktree
+	// after FailWorktree.
 	must(t, os.WriteFile(filepath.Join(h.tools, "git"), []byte(
 		"#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$R3_FAKE_DIR/git.calls\"\n"+
+			"[ \"$1 $2\" = 'worktree add' ] && [ -e \"$R3_FAKE_DIR/worktree.fail\" ] && { echo 'fatal: No space left on device' >&2; exit 128; }\n"+
 			"[ \"$1\" = fetch ] && "+sleepBin+" \"${R3_FETCH_DELAY:-0}\"\nexec "+realGit+" \"$@\"\n"), 0o755))
 
 	t.Setenv("HOME", h.Home)
@@ -337,6 +339,17 @@ func (h *Harness) Reply(tool string, r Reply) {
 	b, err := json.Marshal(append([]Reply{r}, rs...))
 	must(h.t, err)
 	must(h.t, os.WriteFile(path, b, 0o644))
+}
+
+// FailWorktree makes r3's next `git worktree add` fail, or work again.
+func (h *Harness) FailWorktree(fail bool) {
+	h.t.Helper()
+	p := filepath.Join(h.fakes, "worktree.fail")
+	if fail {
+		must(h.t, os.WriteFile(p, nil, 0o644))
+	} else {
+		must(h.t, os.Remove(p))
+	}
 }
 
 // GitCalls returns r3's git invocations so far, each as its space-joined args.

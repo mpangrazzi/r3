@@ -245,7 +245,17 @@ func SaveLastOpen(r *repo.Repo, pr github.PR, wt repo.Worktree) {
 
 // CheckoutPR checks out pr into its cached worktree and records LastOpen.
 func CheckoutPR(r *repo.Repo, pr github.PR) (repo.Worktree, error) {
-	wt, err := r.Checkout(pr.Number, pr.BaseRef)
+	wt, err := r.Fetch(pr.Number, pr.BaseRef)
+	if err != nil {
+		return repo.Worktree{}, err
+	}
+	return AddWorktree(r, pr, wt)
+}
+
+// AddWorktree makes the worktree of a pr whose head was fetched as wt, and
+// records LastOpen. A UI shows the diff first: this is the slow half.
+func AddWorktree(r *repo.Repo, pr github.PR, wt repo.Worktree) (repo.Worktree, error) {
+	wt, err := r.AddWorktree(pr.Number, wt)
 	if err == nil {
 		SaveLastOpen(r, pr, wt)
 	}
@@ -253,18 +263,26 @@ func CheckoutPR(r *repo.Repo, pr github.PR) (repo.Worktree, error) {
 }
 
 // RefreshPR rereads PR metadata, and fetches only when the head moved from
-// wt's or the PR was retargeted: otherwise the diff cannot have changed.
+// wt's or the PR was retargeted: otherwise the diff cannot have changed. A wt
+// without its Path comes back without one: AddWorktree makes it. One with a
+// Path moves here, because Edits in it can refuse to.
 func RefreshPR(r *repo.Repo, pr github.PR, wt repo.Worktree) (github.PR, repo.Worktree, error) {
 	nextPR, err := fetchPR(r, pr.Number)
 	if err != nil {
 		return nextPR, wt, err
 	}
 	if nextPR.HeadSHA != wt.Head || nextPR.BaseRef != pr.BaseRef {
-		if wt, err = r.Checkout(nextPR.Number, nextPR.BaseRef); err != nil {
+		get := r.Checkout
+		if wt.Path == "" {
+			get = r.Fetch
+		}
+		if wt, err = get(nextPR.Number, nextPR.BaseRef); err != nil {
 			return nextPR, wt, err
 		}
 	}
-	SaveLastOpen(r, nextPR, wt)
+	if wt.Path != "" {
+		SaveLastOpen(r, nextPR, wt)
+	}
 	return nextPR, wt, nil
 }
 

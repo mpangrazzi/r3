@@ -26,7 +26,7 @@ func (m *Model) isLoading() bool {
 	if m.review == nil && m.err == nil {
 		return true
 	}
-	if m.parsing || m.llm.cancel != nil || m.runningCount() > 0 || m.rv.phase == submitting || len(m.acting) > 0 || m.ed.dl.busy != "" {
+	if m.parsing || m.wtMaking != "" || m.llm.cancel != nil || m.runningCount() > 0 || m.rv.phase == submitting || len(m.acting) > 0 || m.ed.dl.busy != "" {
 		return true
 	}
 	for _, e := range m.ed.list {

@@ -144,7 +144,8 @@ func RunBench(ctx context.Context, baseDir, headDir string, plan []BenchCmd) (Be
 func runGroup(ctx context.Context, dir string, stdout *bytes.Buffer, name string, args ...string) (string, error) {
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, stdout, &stderr
+	runIn(cmd, dir)
+	cmd.Stdout, cmd.Stderr = stdout, &stderr
 	setProcessGroup(cmd)
 	err := cmd.Run()
 	if err != nil && ctx.Err() == nil {

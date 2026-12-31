@@ -20,8 +20,8 @@ type exitError struct {
 func (e *exitError) Error() string { return e.msg }
 func (e *exitError) Unwrap() error { return e.err }
 
-// Run runs name with args in dir ("" for the current one), with stdin as its
-// input (nil for none), and returns its stdout.
+// Run runs name with args in dir ("" for the current one, which git refuses),
+// with stdin as its input (nil for none), and returns its stdout.
 func Run(dir string, stdin io.Reader, name string, args ...string) ([]byte, error) {
 	return RunContext(context.Background(), dir, stdin, name, args...)
 }
@@ -31,6 +31,9 @@ func RunContext(ctx context.Context, dir string, stdin io.Reader, name string, a
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir, cmd.Stdin = dir, stdin
 	if name == "git" {
+		if dir == "" { // a PR without its worktree yet: never the Reviewer's own folder
+			return nil, errors.New("git: no folder to run in")
+		}
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	}
 	out, err := cmd.Output()

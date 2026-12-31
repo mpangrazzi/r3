@@ -37,7 +37,7 @@ func (m *Model) refreshed(msg refreshedMsg) tea.Cmd {
 	}
 	m.pr = msg.pr
 	if msg.wt.Head == m.wt.Head && msg.wt.Base == m.wt.Base {
-		return tea.Batch(m.loadThreads(), m.loadStatus())
+		return tea.Batch(m.loadThreads(), m.loadStatus(), m.addWorktree())
 	}
 	m.wt, m.note = msg.wt, fmt.Sprintf("The PR's head moved to %.7s: reloaded", msg.wt.Head)
 	if m.ag.p.pr.Number == m.pr.Number {
@@ -47,5 +47,5 @@ func (m *Model) refreshed(msg refreshedMsg) tea.Cmd {
 			m.invalidateAgentFiles()
 		}
 	}
-	return tea.Batch(m.load(msg.wt), m.loadThreads(), m.loadStatus())
+	return tea.Batch(m.load(msg.wt), m.loadThreads(), m.loadStatus(), m.addWorktree())
 }

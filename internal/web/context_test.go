@@ -126,3 +126,34 @@ func TestAboutHasTheConversationAndTheThreadsOutsideTheDiff(t *testing.T) {
 		t.Errorf("a failed conversation hides the rest: %d %+v", code, a)
 	}
 }
+
+func TestThePageShowsTheDiffWithoutAWorktree(t *testing.T) {
+	h := apptest.New(t, sized)
+	h.FailWorktree(true)
+	srv, err := New(h.Clone, "7", app.Options{Provider: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, client := newTestServer(t, srv)
+	p := page{t, srv, base, client}
+	st := p.wait("the failed worktree", func(st stateDTO) bool { return !st.Parsing && st.WorktreeError != "" })
+	if len(st.Areas) == 0 || st.Error != "" || st.MakingWorktree || !strings.Contains(st.WorktreeError, "No space left") {
+		t.Errorf("state = %+v", st)
+	}
+	var out struct{ Error string }
+	if code := p.call("POST", "/api/pr/overview", "{}", &out); code != http.StatusConflict || !strings.Contains(out.Error, "No space left") {
+		t.Errorf("overview without a worktree: %d %q", code, out.Error)
+	}
+	for _, c := range h.Calls("claude") {
+		if c.Args[0] == "-p" {
+			t.Errorf("claude ran in %s without a worktree", c.Dir)
+		}
+	}
+
+	h.FailWorktree(false)
+	p.call("POST", "/api/pr/refresh", "{}", &st)
+	st = p.wait("the worktree", func(st stateDTO) bool { return !st.MakingWorktree && st.WorktreeError == "" })
+	if code := p.call("POST", "/api/pr/overview", "{}", &out); code != http.StatusAccepted {
+		t.Errorf("overview with a worktree = %d", code)
+	}
+}

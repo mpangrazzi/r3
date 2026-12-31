@@ -34,3 +34,9 @@ func TestRunMissingBinary(t *testing.T) {
 		t.Errorf("unexpected error format: %v", err)
 	}
 }
+
+func TestGitNeedsAFolder(t *testing.T) {
+	if _, err := Run("", nil, "git", "--version"); err == nil {
+		t.Error("git ran in r3's own folder")
+	}
+}

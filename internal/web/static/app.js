@@ -1160,6 +1160,11 @@
         el('span', { class: 'stat-del', text: `-${st.pr.deletions}` })
       ));
 
+      if (st.making_worktree) {
+        els.topbarMeta.appendChild(el('span', { class: 'pill', text: 'making the worktree...', title: 'You can read and review now. The model waits for it.' }));
+      } else if (st.worktree_error) {
+        els.topbarMeta.appendChild(el('span', { class: 'pill pill-warn', text: 'no worktree', title: 'r3 could not make it, so the model cannot run. Refresh tries again: ' + st.worktree_error }));
+      }
       for (const f of (st.status || [])) {
         els.topbarMeta.appendChild(el('span', { class: 'pill' + (f.against ? ' pill-risk' : ''), text: f.text }));
       }

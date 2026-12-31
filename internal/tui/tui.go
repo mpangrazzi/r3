@@ -90,6 +90,8 @@ type Model struct {
 	note         string         // one-off status message
 	update       string
 	wt           repo.Worktree
+	wtMaking     string          // the head whose worktree is being made, or "": see worktree.go
+	wtErr        error           // why wt has no Path
 	rd           reviewedState   // Reviewed marks: see reviewed.go
 	vis          [2]int          // code rows highlighted lazily: first, last
 	pos          map[string]*pos // code-pane cursor per Change ID
@@ -137,7 +139,8 @@ func Open(dir, arg string, o Options) (*Model, error) {
 	}, nil
 }
 
-// checkedOutMsg says the PR's worktree is ready, at wt.
+// checkedOutMsg says the PR's head is here, as wt: enough to read the diff.
+// From the cache wt has its Path too; else addWorktree makes it.
 type checkedOutMsg struct {
 	wt  repo.Worktree
 	err error
@@ -169,7 +172,7 @@ func (m *Model) Init() tea.Cmd {
 	}
 	r, pr := m.repo, m.pr
 	return tea.Batch(m.loadThreads(), m.loadStatus(), func() tea.Msg {
-		wt, err := app.CheckoutPR(r, pr)
+		wt, err := r.Fetch(pr.Number, pr.BaseRef)
 		return checkedOutMsg{wt, err}
 	}, pruned, m.ensureSpinner())
 }
@@ -257,6 +260,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.invalidateAgentFiles()
 				}
 			}
+			if msg.wt.Path == "" {
+				return m, tea.Batch(m.load(msg.wt), m.addWorktree())
+			}
 			return m, tea.Batch(m.load(msg.wt), m.leftovers(msg.wt))
 		}
 	case loadedMsg:
@@ -283,6 +289,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case aboutMsg:
 		m.aboutLoaded(msg)
+	case worktreeMsg:
+		return m, m.worktreeAdded(msg)
 	case refreshedMsg:
 		return m, m.refreshed(msg)
 	case symbolsMsg:
@@ -496,6 +504,7 @@ func (m *Model) resetForPR(pr github.PR, wt repo.Worktree) tea.Cmd {
 	m.screen = reviewScreen
 	m.th = threadState{}
 	m.gs, m.ab = github.Status{}, aboutState{}
+	m.wtMaking, m.wtErr = "", nil
 	m.invalidateThreads()
 	m.rv = reviewState{edit: -1}
 	m.rd = reviewedState{}
@@ -637,7 +646,7 @@ func (m *Model) render() string {
 	switch {
 	case m.err != nil:
 		left = wrap("Could not open the PR: "+m.err.Error(), panelInnerW(lw))
-	case m.review == nil && m.wt.Path != "":
+	case m.review == nil && m.wt.Head != "":
 		left = []string{dim.Render(m.spinFrame() + " Reading the diff…")}
 	case m.review == nil:
 		left = []string{dim.Render(fmt.Sprintf("%s Fetching pull/%d/head…", m.spinFrame(), m.pr.Number))}
@@ -792,7 +801,7 @@ func (m *Model) header() string {
 			prog = "  " + progressBar(ov.Done, ov.Total, 8) + prog
 		}
 	}
-	prog += m.statusTag()
+	prog += m.statusTag() + m.worktreeTag()
 	stats := fmt.Sprintf("+%d -%d", m.pr.Additions, m.pr.Deletions)
 	suffix := dim.Render(fmt.Sprintf(" @%s · %s · %d %s", m.pr.Author, stats, m.pr.Files, plural(m.pr.Files, "file"))) + prog + m.editTag() + m.agentTag()
 	prefix := fmt.Sprintf("#%d ", m.pr.Number)

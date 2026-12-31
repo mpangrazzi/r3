@@ -81,6 +81,8 @@ type Server struct {
 	submitting     bool
 	threads        []github.Thread
 	gs             github.Status
+	wtMaking       string // the head whose worktree is being made, or ""
+	wtErr          string // why wt has no Path
 	errText        string
 	subs           map[chan uint64]struct{}
 }
@@ -287,6 +289,7 @@ func (s *Server) openTarget(target string) error {
 	s.draftPath = ""
 	s.threads = nil
 	s.gs = github.Status{}
+	s.wtMaking, s.wtErr = "", ""
 	s.errText = ""
 	if !app.IsCommit(pr) {
 		if dp, derr := app.DraftPath(r.Owner, r.Name, pr.Number); derr == nil {
@@ -316,7 +319,7 @@ func (s *Server) openTarget(target string) error {
 }
 
 func (s *Server) checkoutAndLoad(gen uint64, r *repo.Repo, pr github.PR) {
-	wt, err := app.CheckoutPR(r, pr)
+	wt, err := r.Fetch(pr.Number, pr.BaseRef)
 	s.mu.Lock()
 	if s.gen != gen {
 		s.mu.Unlock()
@@ -332,7 +335,37 @@ func (s *Server) checkoutAndLoad(gen uint64, r *repo.Repo, pr github.PR) {
 	s.wt = wt
 	s.bumpLocked()
 	s.mu.Unlock()
+	s.addWorktree(gen, r, pr)
 	s.loadReviewFor(gen, r, pr, wt)
+}
+
+// addWorktree makes the PR's worktree in the background, unless it is there or
+// on its way. The PR shows meanwhile: only a model that reads the repository
+// waits for it.
+func (s *Server) addWorktree(gen uint64, r *repo.Repo, pr github.PR) {
+	s.mu.Lock()
+	wt := s.wt
+	if s.gen != gen || wt.Path != "" || wt.Head == s.wtMaking {
+		s.mu.Unlock()
+		return
+	}
+	s.wtMaking, s.wtErr = wt.Head, ""
+	s.bumpLocked()
+	s.mu.Unlock()
+	s.goBG(func() {
+		wt, err := app.AddWorktree(r, pr, wt)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.repo != r || s.pr.Number != pr.Number || s.wt.Head != wt.Head {
+			return
+		}
+		if s.wtMaking = ""; err != nil {
+			s.wtErr = err.Error()
+		} else {
+			s.wt = wt
+		}
+		s.bumpLocked()
+	})
 }
 
 func (s *Server) loadReviewFor(gen uint64, r *repo.Repo, pr github.PR, wt repo.Worktree) {
@@ -488,9 +521,11 @@ func (s *Server) refreshAsync(gen uint64, r *repo.Repo, pr github.PR, wt repo.Wo
 	headMoved, nextGen, stale := s.applyRefreshLocked(gen, r, nextPR, nextWT)
 	s.mu.Unlock()
 	if stale || !headMoved {
+		s.addWorktree(gen, r, nextPR)
 		return
 	}
 
+	s.addWorktree(nextGen, r, nextPR)
 	s.goBG(func() { s.fetchThreadsAsync(nextGen, r.Owner, r.Name, nextPR.Number) })
 	s.goBG(func() { s.fetchStatus(nextGen, r.Owner, r.Name, nextPR.Number) })
 	s.loadReviewFor(nextGen, r, nextPR, nextWT)
@@ -834,6 +869,8 @@ type stateDTO struct {
 	Status          []app.StatusFlag            `json:"status"`
 	Unread          int                         `json:"unread"` // Changes not Reviewed, Noise included
 	UnreadNoise     int                         `json:"unread_noise"`
+	MakingWorktree  bool                        `json:"making_worktree"`
+	WorktreeError   string                      `json:"worktree_error,omitempty"`
 	DraftCount      int                         `json:"draft_count"`
 	Areas           []areaDTO                   `json:"areas"`
 	Changes         map[string]changeSummaryDTO `json:"changes"`
@@ -870,6 +907,7 @@ func (s *Server) snapshotState() stateDTO {
 	draftCount := len(s.draft.Comments)
 	errText := s.errText
 	gs := s.gs
+	making, wtErr := s.wtMaking != "", s.wtErr
 	var threads []github.Thread
 	var reviewed map[string]bool
 	if screen == screenPR {
@@ -889,6 +927,8 @@ func (s *Server) snapshotState() stateDTO {
 		OverviewAsk:     overviewAsk,
 		OverviewReady:   overviewReady,
 		OverviewRunning: overviewRunning,
+		MakingWorktree:  making,
+		WorktreeError:   wtErr,
 		OverviewNotice:  overviewNotice,
 		DraftCount:      draftCount,
 		Areas:           []areaDTO{},
@@ -1474,6 +1514,7 @@ func (s *Server) handleShowInbox(w http.ResponseWriter, r *http.Request) {
 	s.draftPath = ""
 	s.threads = nil
 	s.gs = github.Status{}
+	s.wtMaking, s.wtErr = "", ""
 	s.errText = ""
 	s.bumpLocked()
 	s.mu.Unlock()
@@ -1502,6 +1543,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !headMoved {
+		s.addWorktree(gen, rp, nextPR)
 		s.goBG(func() { s.fetchThreadsAsync(gen, rp.Owner, rp.Name, nextPR.Number) })
 		s.goBG(func() { s.fetchStatus(gen, rp.Owner, rp.Name, nextPR.Number) })
 		if !parsing {
@@ -1512,6 +1554,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.addWorktree(nextGen, rp, nextPR)
 	s.goBG(func() { s.fetchThreadsAsync(nextGen, rp.Owner, rp.Name, nextPR.Number) })
 	s.goBG(func() { s.fetchStatus(nextGen, rp.Owner, rp.Name, nextPR.Number) })
 	s.loadReviewFor(nextGen, rp, nextPR, nextWT)
@@ -1536,10 +1579,18 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.RLock()
-	screen, gen, rev, pr, wt, rp, parsing := s.screen, s.gen, s.review, s.pr, s.wt, s.repo, s.parsing
+	screen, gen, rev, pr, wt, rp, parsing, wtErr := s.screen, s.gen, s.review, s.pr, s.wt, s.repo, s.parsing, s.wtErr
 	s.mu.RUnlock()
 	if screen != screenPR || rp == nil || rev == nil || parsing || len(rev.Themes) == 0 {
 		writeErr(w, http.StatusConflict, "PR analysis is not ready yet")
+		return
+	}
+	if wt.Path == "" && agent.Provider(s.modelSpec()).Repo {
+		msg := "the PR's worktree is not ready yet"
+		if wtErr != "" {
+			msg = "r3 could not make the PR's worktree: " + wtErr
+		}
+		writeErr(w, http.StatusConflict, msg)
 		return
 	}
 	if _, err := s.startOverviewAsync(gen, rev, pr, wt, rp.Owner, rp.Name, true); err != nil {
