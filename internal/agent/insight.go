@@ -221,7 +221,7 @@ var errNoRoom = errors.New("no Change fits next to what this run is asked to do:
 
 func changeText(c *analysis.Change, max int) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n## %s\n%s · %s\n", c.Symbol, c.File, c.Kind)
+	fmt.Fprintf(&b, "\n## %s\n%s · %s\n", c.Symbol, c.File, c.What())
 	for i, l := range c.Lines {
 		if i == max {
 			fmt.Fprintf(&b, "[%d more lines]\n", len(c.Lines)-i)

@@ -254,6 +254,9 @@ func applyNoise(r *Review, in Input) {
 		for _, id := range t.ChangeIDs {
 			c := r.Changes[id]
 			for _, rule := range noiseRules {
+				if strings.HasPrefix(c.Mode, "mode") { // a new permission is never Noise
+					break
+				}
 				if rule.match(c, in, attrs) {
 					c.Noise = rule.category
 					break

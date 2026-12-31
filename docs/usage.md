@@ -192,9 +192,9 @@ The main keys:
 | `+`, `s`, `z` | Show more context, side-by-side diff, full-width code |
 | `c`, `S`, `v`, `X` twice | Draft Comment, suggested change, select lines, delete the Draft Comment at the cursor in code |
 | `r` `R`, `>` | Reply to or resolve a thread, go to the next open thread |
-| `P` | Pending Review: edit, delete (`x`), open in `$EDITOR` (`o`), move a comment whose line changed in a push to the summary (`m`), or submit with a verdict |
-| `Y` twice | Approve the PR on GitHub, with your pending Review's Draft Comments and summary. The first `Y` asks GitHub for the Status again and says what speaks against it, such as `checks failing · 4 unread (1 Noise)`: the Changes you have not marked as reviewed, Noise included. It never stops the second. GitHub does not let you approve your own PR. |
-| `M` twice | The same warnings, then approve and merge with your default merge method for the repository. r3 merges only if the PR's head is still the one you see. On your own PR, r3 merges without approving, so submit your Draft Comments with `P` first. |
+| `P` | Pending Review: edit, delete (`x` twice), open in `$EDITOR` (`o`), move a comment whose line changed in a push to the summary (`m`), or submit with a verdict |
+| `Y` twice | Approve the PR on GitHub, with your pending Review's Draft Comments. If it has a summary, `Y` opens the pending Review instead, so that you read it before `s` submits it. The first `Y` asks GitHub for the Status again and says what speaks against it, such as `checks failing · 4 unread (1 Noise)`: the Changes you have not marked as reviewed, Noise included. It never stops the second. GitHub does not let you approve your own PR. |
+| `M` twice | The same warnings, and the same stop at a summary, then approve and merge with your default merge method for the repository. r3 merges only if the PR's head is still the one you see. On your own PR, r3 merges without approving, so submit your Draft Comments with `P` first. |
 | `space`, `1`-`8`, `w` | Open the Insight drawer, run an Insight, widen its scope |
 | `[` `]`, `f`, `C` | Step through Findings, turn one into an Edit or a Draft Comment |
 | `e`, `E`, `a`, `X` twice, `t` | Start an Edit, show the next one, accept, discard (press `X` twice in the Edit preview or Deliver pane), retry |

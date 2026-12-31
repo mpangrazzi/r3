@@ -287,7 +287,7 @@ func RefreshPR(r *repo.Repo, pr github.PR, wt repo.Worktree) (github.PR, repo.Wo
 }
 
 const (
-	reviewCacheVersion = 4
+	reviewCacheVersion = 5
 	reviewCacheMaxAge  = 7 * 24 * time.Hour
 )
 

@@ -1062,7 +1062,7 @@ func (m *Model) themeOverview(t analysis.Theme, w int) []string {
 		add, del := c.Stat()
 		stat := addSty.Render(fmt.Sprintf("+%d", add)) + " " + delSty.Render(fmt.Sprintf("-%d", del))
 		out = append(out, bold.Render(c.Symbol)+"  "+stat+riskMark(c.Risk != "", "")+overBadge(c, w)+m.reviewedTag(c.ID),
-			"    "+dim.Render(visible(c.File)+" · "+c.Kind))
+			"    "+dim.Render(visible(c.File)+" · "+c.What()))
 		if c.Role != "" {
 			for wl := range strings.SplitSeq(lipgloss.Wrap(rich(c.Role, dim), textW, ""), "\n") {
 				out = append(out, "    "+wl)
@@ -1075,7 +1075,7 @@ func (m *Model) themeOverview(t analysis.Theme, w int) []string {
 func (m *Model) codeHeader(c *analysis.Change, w int) []string {
 	add, del := c.Stat()
 	stat := "  " + addSty.Render(fmt.Sprintf("+%d", add)) + " " + delSty.Render(fmt.Sprintf("-%d", del))
-	title := bold.Render(c.Symbol) + dim.Render("  "+visible(c.File)+" · "+c.Kind) + riskMark(c.Risk != "", c.Risk) + stat + m.reviewedTag(c.ID)
+	title := bold.Render(c.Symbol) + dim.Render("  "+visible(c.File)+" · "+c.What()) + riskMark(c.Risk != "", c.Risk) + stat + m.reviewedTag(c.ID)
 	if m.changedSince(c.ID) {
 		title += warn.Render(" changed since you reviewed it")
 	}

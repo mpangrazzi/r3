@@ -1189,6 +1189,7 @@ type changeDetailDTO struct {
 	Symbol     string             `json:"symbol"`
 	File       string             `json:"file"`
 	Kind       string             `json:"kind"`
+	Mode       string             `json:"mode"`
 	Noise      string             `json:"noise"`
 	Risk       string             `json:"risk"`
 	Role       string             `json:"role"`
@@ -1341,6 +1342,7 @@ func (s *Server) handleGetChange(w http.ResponseWriter, r *http.Request) {
 		Symbol:     c.Symbol,
 		File:       c.File,
 		Kind:       c.Kind,
+		Mode:       c.Mode,
 		Noise:      c.Noise,
 		Risk:       c.Risk,
 		Role:       c.Role,

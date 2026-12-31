@@ -416,7 +416,7 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 		kind = "renamed"
 	}
 	if len(f.TextFragments) == 0 {
-		c := &Change{File: file, Kind: kind, Unnamed: true}
+		c := &Change{File: file, Kind: kind, Mode: fileMode(f), Unnamed: true}
 		c.Symbol, _ = Visible(path.Base(file), nil)
 		c.ID, c.Place = contentID(c, ""), filePlace(f)
 		return []*Change{c}
@@ -544,7 +544,7 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 		}
 		c := byKey[l.key]
 		if c == nil {
-			c = &Change{File: file, Kind: kind}
+			c = &Change{File: file, Kind: kind, Mode: fileMode(f)}
 			c.Symbol, _ = Visible(l.key, nil)
 			switch {
 			case hunkName[l.key] != "":
@@ -564,7 +564,7 @@ func fileChanges(f *gitdiff.File, cachedLines [][]Line, blob func(Side, string) 
 	}
 	for key, c := range byKey {
 		isHunk := hunkName[key] != ""
-		if spaced && c.Kind == "modified" && !worded[key] {
+		if spaced && c.Kind == "modified" && c.Mode == "" && !worded[key] {
 			c.Noise = whitespace
 		}
 		if !isHunk {

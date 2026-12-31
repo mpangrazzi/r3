@@ -168,7 +168,7 @@ func OverviewJob(r *analysis.Review, c Context, goal, themes string, rules []str
 func entry(c *analysis.Change) string {
 	add, del := c.Stat()
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n## %s\n%s · %s · %s · +%d -%d\n", c.ID, c.Symbol, c.File, c.Kind, add, del)
+	fmt.Fprintf(&b, "\n## %s\n%s · %s · %s · +%d -%d\n", c.ID, c.Symbol, c.File, c.What(), add, del)
 	if len(c.Signals) > 0 {
 		sigs := make([]string, len(c.Signals))
 		for i, s := range c.Signals {

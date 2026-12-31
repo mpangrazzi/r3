@@ -2429,6 +2429,7 @@
             el('span', { class: 'stat-add', text: '+' + detail.add }),
             el('span', { class: 'stat-del', text: '-' + detail.del })
           ),
+          detail.mode ? el('span', { class: 'pill', text: detail.mode }) : null,
           detail.risk ? el('span', { class: 'pill pill-risk', text: 'risk: ' + detail.risk }) : null,
           detail.noise ? el('span', { class: 'pill', text: detail.noise }) : null
         ),
@@ -2490,7 +2491,7 @@
       ui.prevRangeMin = -1;
       ui.prevRangeMax = -1;
       scroll.appendChild(el('div', { class: 'empty-state is-compact' },
-        el('p', { class: 'empty-body', text: `No text diff lines (${detail.kind}).` })
+        el('p', { class: 'empty-body', text: `No text diff lines (${detail.kind}${detail.mode ? ', ' + detail.mode : ''}).` })
       ));
       els.codePane.appendChild(scroll);
       return;

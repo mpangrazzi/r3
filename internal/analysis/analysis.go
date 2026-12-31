@@ -41,7 +41,10 @@ type Change struct {
 	Symbol string
 	File   string
 	Kind   string // added | modified | deleted | renamed
-	Noise  string // category (lockfile, generated, …) when the Change is Noise, else ""
+	// Mode says how the file's permissions changed, or that a new file is
+	// executable: git shows it in the header alone.
+	Mode  string
+	Noise string // category (lockfile, generated, …) when the Change is Noise, else ""
 	// Public is set when an edit touches the signature of an exported symbol.
 	Public bool
 	// Risk names the sensitive area the Change touches (see riskRules), or "".
@@ -61,6 +64,25 @@ type Change struct {
 	// above the edit rather than around it. Symbol risk rules skip it. A hunk
 	// with no grammar is not Unnamed: its header is the best name there is.
 	Unnamed bool
+}
+
+// What is c's Kind, with its Mode if there is something to say.
+func (c *Change) What() string {
+	if c.Mode == "" {
+		return c.Kind
+	}
+	return c.Kind + ", " + c.Mode
+}
+
+// fileMode is the Mode of f's Changes.
+func fileMode(f *gitdiff.File) string {
+	switch {
+	case f.IsNew && f.NewMode&0o111 != 0:
+		return "executable"
+	case f.IsNew || f.IsDelete || f.NewMode == 0 || f.NewMode == f.OldMode:
+		return ""
+	}
+	return fmt.Sprintf("mode %o → %o", f.OldMode&0o777, f.NewMode&0o777)
 }
 
 // Stat counts c's added and deleted lines.
@@ -314,6 +336,9 @@ func contentID(c *Change, identity string) string {
 	buf = append(buf, 0)
 	buf = append(buf, identity...)
 	buf = append(buf, 0)
+	if c.Mode != "" {
+		buf = append(append(buf, c.Mode...), 0)
+	}
 	h.Write(buf)
 	for _, l := range c.Lines {
 		if l.Kind != ' ' {
