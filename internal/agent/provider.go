@@ -99,7 +99,8 @@ func ProviderLabel(modelSpec string) string {
 	return p + "/" + m
 }
 
-var httpClient = &http.Client{Timeout: 120 * time.Second}
+// A local model on a CPU needs minutes for a PR.
+var httpClient = &http.Client{Timeout: 10 * time.Minute}
 
 func runHTTPProvider(ctx context.Context, spec ProviderSpec, model string, j Job, out any) error {
 	if j.Kind == Edit {

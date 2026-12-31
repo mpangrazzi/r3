@@ -158,13 +158,16 @@ type Error struct {
 	Subtype string // claude's result subtype, e.g. error_max_turns
 	Detail  string
 	Err     error
+
+	provider string // who failed, set by Run; claude if empty
 }
 
 func (e *Error) Error() string {
-	if e.Detail == "" {
-		return "claude: " + e.Subtype
+	s := cmp.Or(e.provider, "claude") + ": " + e.Subtype
+	if e.Detail != "" {
+		s += ": " + e.Detail
 	}
-	return "claude: " + e.Subtype + ": " + e.Detail
+	return s
 }
 
 func (e *Error) Unwrap() error { return e.Err }
@@ -190,7 +193,7 @@ func setProcessGroup(cmd *exec.Cmd) {
 
 // Run runs j and decodes its structured output into out. Cancelling ctx
 // kills the run. Dispatches to the claude CLI or HTTP API providers based on j.Model.
-func Run(ctx context.Context, j Job, out any) error {
+func Run(ctx context.Context, j Job, out any) (err error) {
 	if j.Kind < 0 || int(j.Kind) >= len(kinds) {
 		return &Error{Subtype: "config", Detail: fmt.Sprintf("unknown job kind: %d", j.Kind)}
 	}
@@ -204,6 +207,11 @@ func Run(ctx context.Context, j Job, out any) error {
 	if j.Resume != "" {
 		prov = "claude"
 	}
+	defer func() {
+		if e, ok := err.(*Error); ok {
+			e.provider = prov
+		}
+	}()
 	if err := checkArgs(j.Prompt, j.Schema); err != nil {
 		return err
 	}

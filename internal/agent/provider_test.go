@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -103,5 +104,15 @@ func TestRunAnthropicProviderParsesStructuredJSON(t *testing.T) {
 	}
 	if out.Goal != "Anthropic direct works" {
 		t.Errorf("unexpected goal: %q", out.Goal)
+	}
+}
+
+func TestAProvidersErrorNamesThatProvider(t *testing.T) {
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	t.Setenv("R3_API_KEY", "")
+	var out OverviewResult
+	err := Run(context.Background(), Job{Kind: Overview, Prompt: "p", Schema: "{}", Model: "deepseek:deepseek-chat"}, &out)
+	if err == nil || !strings.HasPrefix(err.Error(), "deepseek: auth: ") {
+		t.Errorf("err = %v, want it to begin with deepseek", err)
 	}
 }
