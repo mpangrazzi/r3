@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -32,6 +33,37 @@ func (m *Model) refresh() tea.Cmd {
 	}
 }
 
+const refreshing = "Refreshing from GitHub…"
+
+// refreshKey is refresh on the Reviewer's demand. A new head replaces the files
+// of the PR worktree, so it waits for whatever reads or changes them.
+func (m *Model) refreshKey() tea.Cmd {
+	why := ""
+	switch {
+	case m.IsCommit():
+		m.note = "read-only commit view: there is nothing to refresh"
+		return nil
+	case m.parsing || m.wt.Path == "":
+		why = "the PR has loaded"
+	case m.runningCount() > 0:
+		why = "the Insights have run"
+	case m.llm.cancel != nil:
+		why = "the Overview is written"
+	case slices.ContainsFunc(m.ed.list, func(e *edit) bool { return e.step == queued || e.step == editing }):
+		why = "the Edits have run"
+	case len(m.toDeliver()) > 0:
+		why = "you deliver or discard the accepted Edits (D)"
+	case m.ed.dl.busy != "" || len(m.ag.busy) > 0 || m.acting[m.rv.key] != "" || m.rv.phase == submitting:
+		why = "what r3 is sending has arrived"
+	}
+	if why != "" {
+		m.note = "Refresh once " + why
+		return nil
+	}
+	m.note = refreshing
+	return m.refresh()
+}
+
 // refreshed takes GitHub's view in. When the head moved, the Review is
 // reloaded in place, keeping the cursor where it can.
 func (m *Model) refreshed(msg refreshedMsg) tea.Cmd {
@@ -45,6 +77,9 @@ func (m *Model) refreshed(msg refreshedMsg) tea.Cmd {
 	}
 	m.pr = msg.pr
 	if msg.wt.Head == m.wt.Head && msg.wt.Base == m.wt.Base {
+		if m.note == refreshing {
+			m.note = "Up to date with GitHub"
+		}
 		return m.loadThreads()
 	}
 	m.wt, m.note = msg.wt, fmt.Sprintf("The PR's head moved to %.7s: reloaded", msg.wt.Head)

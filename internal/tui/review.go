@@ -140,13 +140,18 @@ func (m *Model) moveDraft() {
 		return
 	}
 	// There is no line left to type under: keep what was typed.
+	text := rv.in.text
+	typed := rv.edit >= 0 || rv.target.Suggestion != nil || strings.TrimSpace(text) != "" && text != strings.Join(rv.target.Text, "\n")
 	if rv.phase == suggesting {
-		rv.target.Suggestion = &rv.in.text
+		rv.target.Suggestion = &text
 	} else {
-		rv.target.Body = rv.in.text
+		rv.target.Body = text
 	}
-	m.putDraft()
-	rv.phase, m.note = reading, "The line you were writing on changed: P holds what you wrote"
+	rv.phase, m.note = reading, "The line you were writing on changed"
+	if typed {
+		m.note += ": P holds what you wrote"
+		m.putDraft()
+	}
 }
 
 // putDraft puts the comment just written into the Draft.

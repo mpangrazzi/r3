@@ -57,6 +57,7 @@ var keyTable = sync.OnceValue(func() []keyDef {
 		}},
 		{"{", "prev stack PR", "open the parent (down-stack) PR in a stacked PR chain", (*Model).prevStackPR},
 		{"}", "next stack PR", "open the child (up-stack) PR in a stacked PR chain", (*Model).nextStackPR},
+		{"ctrl+r", "refresh", "read the PR again from GitHub: a new head, the review threads", (*Model).refreshKey},
 		{"O", "open on GitHub", "open the PR in the browser, for CI logs and the conversation", (*Model).openBrowser},
 		{">", "next thread", "jump to the next unresolved review thread", (*Model).nextThread},
 		{"g", "write the Overview", "g twice: the model writes the Overview in 3 levels (the PR's Goal, its Code Areas, each Change's role); opening a PR only loads it from the cache", (*Model).writeOverview},

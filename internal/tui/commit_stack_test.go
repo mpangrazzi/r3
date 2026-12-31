@@ -77,7 +77,9 @@ func TestMainScreenCommitsTabOpensLocalCommit(t *testing.T) {
 	expect(t, in.Frame(), []string{"commit ", "Commit tab test subject", "PR Map"}, nil)
 }
 
-func TestStackedPRsShowStackBarAndSwitchWithBraces(t *testing.T) {
+// stacked is #11 on top of #10, both open.
+func stacked(t *testing.T) *apptest.Harness {
+	t.Helper()
 	pr := widgets
 	pr.Number = 11
 	pr.Title = "Part 2: Add Large"
@@ -110,7 +112,11 @@ func TestStackedPRsShowStackBarAndSwitchWithBraces(t *testing.T) {
 		}
 	}
 
-	s := h.OpenMap("11", 120, 32)
+	return h
+}
+
+func TestStackedPRsShowStackBarAndSwitchWithBraces(t *testing.T) {
+	s := stacked(t).OpenMap("11", 120, 32)
 	fr := s.Frame()
 	checkSize(t, "stack-map", fr, 120, 32)
 	// #9 comes from a fork whose branch is also called main: it is not #10's parent.

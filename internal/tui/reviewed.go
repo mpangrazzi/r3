@@ -100,7 +100,10 @@ func (m *Model) themeProgress(ti int) (done, total int) {
 // because Change IDs of the hunk-only pass differ from the symbol pass.
 func (m *Model) loadReviewed() {
 	m.rd = reviewedState{set: app.Marks{}}
-	m.rd.path, _ = app.ReviewedPathFor(m.repo.Owner, m.repo.Name, m.pr)
+	var err error
+	if m.rd.path, err = app.ReviewedPathFor(m.repo.Owner, m.repo.Name, m.pr); err != nil {
+		m.note = "Reviewed marks are not saved: " + err.Error()
+	}
 	m.saveReviewed()
 }
 

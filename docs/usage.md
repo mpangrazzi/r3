@@ -193,6 +193,7 @@ The main keys:
 | `D` | Send accepted Edits as suggestions or as one pushed commit, or press `X` twice to discard one |
 | `A` | Presets and Agent Sessions (`ctrl+a` in the inbox) |
 | `{` `}` | Previous or next PR in a stack |
+| `ctrl+r` | Refresh the PR, or the inbox, from GitHub. On a PR, r3 waits until what it runs there has ended and you delivered or discarded your accepted Edits. |
 | `o`, `O` | Open the current diff file and line in `$EDITOR` (or `$VISUAL`), open the PR on GitHub |
 | `g` twice, `G`, `T` | Have the model write the Overview (Goal, Code Areas, Change roles), analysis settings and prompts, next colors |
 | `q` | Quit, or go back to the inbox |

@@ -436,16 +436,18 @@ func (m *Model) replaceReview(next *analysis.Review) {
 		}
 		if n.focus != onTheme {
 			old := prev.Changes[prev.Themes[n.theme].ChangeIDs[n.change]]
-			for ti, t := range next.Themes {
-				for ci, id := range t.ChangeIDs {
-					if id != old.ID {
-						if next.Changes[old.ID] != nil || !sharesEdit(old, next.Changes[id]) {
-							continue
+			for _, moved := range []bool{false, true} {
+				for ti, t := range next.Themes {
+					for ci, id := range t.ChangeIDs {
+						if id != old.ID {
+							if next.Changes[old.ID] != nil || !sharesEdit(old, next.Changes[id], moved) {
+								continue
+							}
 						}
+						n.theme, n.change, n.open = ti, ci, preservedOpen(ti)
+						n.overviewTop = 0
+						return n
 					}
-					n.theme, n.change, n.open = ti, ci, preservedOpen(ti)
-					n.overviewTop = 0
-					return n
 				}
 			}
 		}
@@ -466,14 +468,16 @@ func (m *Model) replaceReview(next *analysis.Review) {
 	}
 }
 
-func sharesEdit(hunk, symbol *analysis.Change) bool {
+// sharesEdit reports whether symbol holds the first edited line of hunk, at the
+// same line numbers unless a push moved it.
+func sharesEdit(hunk, symbol *analysis.Change, moved bool) bool {
 	if hunk.File != symbol.File {
 		return false
 	}
 	for _, line := range hunk.Lines {
-		if line.Kind != ' ' {
+		if line.Kind != ' ' && (!moved || strings.TrimSpace(line.Text) != "") {
 			return slices.ContainsFunc(symbol.Lines, func(l analysis.Line) bool {
-				return l.Old == line.Old && l.New == line.New && l.Text == line.Text
+				return l.Text == line.Text && (moved && l.Kind == line.Kind || l.Old == line.Old && l.New == line.New)
 			})
 		}
 	}
