@@ -502,7 +502,7 @@ func (m *Model) approve() tea.Cmd {
 	case m.pr.ViewerDidAuthor:
 		m.note = "GitHub does not let the author approve their own PR"
 		return nil
-	case !m.draftReady():
+	case !m.draftReady() || m.showSummary():
 		return nil
 	case !m.twice("Y", fmt.Sprintf("approves #%d%s", m.pr.Number, m.withDrafts())):
 		return m.loadStatus()
@@ -529,7 +529,7 @@ func (m *Model) merge() tea.Cmd {
 	if m.busyActing() {
 		return nil
 	}
-	if !m.draftReady() {
+	if !m.draftReady() || m.showSummary() {
 		return nil
 	}
 	verb := fmt.Sprintf("Merging #%d", m.pr.Number)
@@ -587,6 +587,18 @@ func (m *Model) shownPR() github.PR {
 	pr := m.pr
 	pr.HeadSHA = m.reviewWT.Head
 	return pr
+}
+
+// showSummary opens the pending Review if it has a summary, which Y and M would
+// post unseen: it may be old, or written for another verdict.
+func (m *Model) showSummary() bool {
+	if strings.TrimSpace(m.rv.draft.Summary) == "" {
+		return false
+	}
+	m.disarm()
+	m.openReview()
+	m.note = "This Review has a summary: read it, then s submits it"
+	return true
 }
 
 // withDrafts names the pending Review's Draft Comments an approval carries.

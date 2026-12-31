@@ -1961,6 +1961,11 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 		writeErr(w, http.StatusConflict, "The summary changed since you last saw it: read it, then submit again.")
 		return
 	}
+	if !useExplicitSummary && strings.TrimSpace(d.Summary) != "" {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, "This Review has a summary: read it in the Review drawer, then submit it there.")
+		return
+	}
 	if err := d.Ready(curHead); err != nil {
 		s.mu.Unlock()
 		writeErr(w, http.StatusConflict, "Not submitted: "+err.Error())
@@ -1969,10 +1974,6 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 	s.submitting = true
 	s.mu.Unlock()
 
-	reviewBody := d.Summary
-	if useExplicitSummary {
-		reviewBody = summary
-	}
 	pr.HeadSHA = curHead
 	var sameGen bool
 	var note string
@@ -1982,7 +1983,7 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 			s.submitting = false
 			s.mu.Unlock()
 		}()
-		if note, err = app.Submit(rp, pr, event, reviewBody, d, nil); err != nil {
+		if note, err = app.Submit(rp, pr, event, summary, d, nil); err != nil {
 			return err
 		}
 		s.mu.Lock()

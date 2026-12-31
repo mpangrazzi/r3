@@ -3551,6 +3551,12 @@
   async function handleApproveAction() {
     const st = ui.state;
     if (ui.approving || !st || !st.pr || st.is_commit || st.pr.viewer_did_author) return;
+    if (ui.draft.summary.trim() || els.reviewSummary.value.trim()) { // Approve would post it unseen
+      disarmKey();
+      setDrawerOpen(true);
+      showToast('This Review has a summary: read it, then submit it here');
+      return;
+    }
     if (ui.armedKey !== 'Y') {
       armKey('Y');
       // GitHub may have moved on since the PR opened. Not knowing stops nothing.

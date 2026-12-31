@@ -448,3 +448,27 @@ func TestLeavingTheSummarySavesIt(t *testing.T) {
 		t.Errorf("draft on disk = %s, %v", b, err)
 	}
 }
+
+// Nothing goes to GitHub that r3 did not show first: a summary typed for
+// another verdict and left there must not go out with a later approval.
+func TestAnApprovalShowsAnUnsentSummaryFirst(t *testing.T) {
+	for _, key := range []string{"Y", "M"} {
+		t.Run(key, func(t *testing.T) {
+			h := apptest.New(t, widgets)
+			h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews", "-X", "POST"}, Stdout: `{"id":55}`})
+			h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews/55/events"}})
+			s := inSizeGo(h)
+			s.Keys("P", "s", "r")
+			typeText(s, "do not merge this")
+			s.Keys("esc", "esc", "esc")
+
+			s.Keys(key)
+			expect(t, s.Frame(), []string{"Pending review", "do not merge this", "This Review has a summary: read it, then s submits it"}, nil)
+			s.Keys(key, key)
+
+			if calls := reviewCalls(h); len(calls) != 0 {
+				t.Fatalf("%s sent a Review the Reviewer did not see: %v", key, calls)
+			}
+		})
+	}
+}

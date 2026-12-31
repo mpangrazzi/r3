@@ -252,3 +252,22 @@ func TestServeMovesDraftCommentsWithTheirLines(t *testing.T) {
 		t.Errorf("submit = %d", code)
 	}
 }
+
+// The Approve button shows no summary, so it must not post one.
+func TestApproveRefusesASummaryItDidNotShow(t *testing.T) {
+	h := apptest.New(t, apptest.PR{Number: 7,
+		Base: map[string]string{"w.go": "package w\n"}, Head: map[string]string{"w.go": "package w\n\nvar X = 1\n"}})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews", "-X", "POST"}, Stdout: `{"id":42}`})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", "repos/acme/widgets/pulls/7/reviews/42/events"}})
+	srv, call := serve(t, h)
+	st := parsed(t, srv)
+	call("PUT", "/api/pr/draft/summary", map[string]any{"summary": "do not merge this"}, nil)
+	if code := call("POST", "/api/pr/approve", map[string]any{"head_sha": st.HeadSHA}, nil); code != http.StatusConflict {
+		t.Errorf("approve with an unshown summary = %d, want 409", code)
+	}
+	for _, c := range h.Calls("gh") {
+		if strings.Contains(strings.Join(c.Args, " "), "/reviews") && strings.Contains(strings.Join(c.Args, " "), "POST") {
+			t.Errorf("it reached GitHub: %v %s", c.Args, c.Stdin)
+		}
+	}
+}
