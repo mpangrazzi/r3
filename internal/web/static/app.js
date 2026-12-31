@@ -88,7 +88,7 @@
 
   // visible is analysis.Visible for the text the page builds itself: file
   // names, comments, errors. Diff lines arrive already visible.
-  const hiddenRe = /[\0-\x08\x0b-\x1f\x7f-\x9f\xad\u115f\u1160\u180e\u200b\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0d\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e0fff}]/gu;
+  const hiddenRe = /[\0-\x08\x0b-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0d\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e0fff}]|(?<=[A-Za-z0-9_])[\u200c-\u200f]|(?<=(?!\u2139)\p{L})[\ufe0e\ufe0f]/gu;
 
   function visible(s) {
     return String(s).replace(hiddenRe, (ch, at, all) => {
