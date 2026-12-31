@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/mpangrazzi/r3/internal/analysis"
 	"github.com/mpangrazzi/r3/internal/proc"
@@ -238,28 +237,23 @@ func (r *Repo) AddWorktree(number int, w Worktree) (Worktree, error) {
 
 // checkoutDetached creates or updates a detached worktree at path pointing to rev.
 func (r *Repo) checkoutDetached(path, rev string) error {
-	if _, err := os.Stat(path); err != nil {
-		if _, err := git(r.Dir, "worktree", "prune"); err != nil {
-			return err
-		}
-		_, err := git(r.Dir, "worktree", "add", "--quiet", "--detach", path, rev)
-		if err == nil {
-			return nil
-		}
-		if _, serr := os.Stat(path); serr != nil {
-			return err
-		}
+	// Another r3 may be opening the same PR. A large checkout outlasts the
+	// second store.Lock waits.
+	unlock, err := store.Lock(path)
+	for try := 1; err != nil && try < 30; try++ {
+		unlock, err = store.Lock(path)
 	}
-	// Another r3 opening the same PR may still be making the folder.
-	var err error
-	for i := range 10 {
-		if i > 0 {
-			time.Sleep(300 * time.Millisecond)
-		}
-		if err = r.moveWorktree(path, rev); err == nil {
-			return nil
-		}
+	if err != nil {
+		return err
 	}
+	defer unlock()
+	if _, err := os.Stat(path); err == nil {
+		return r.moveWorktree(path, rev)
+	}
+	if _, err := git(r.Dir, "worktree", "prune"); err != nil {
+		return err
+	}
+	_, err = git(r.Dir, "worktree", "add", "--quiet", "--detach", path, rev)
 	return err
 }
 
