@@ -1,0 +1,39 @@
+# Puts a release's formula in the Homebrew tap. The release workflow calls it;
+# run it by hand to do it again for a tag.
+name: homebrew
+
+on:
+  workflow_call:
+    inputs:
+      tag: { type: string, required: true }
+    secrets:
+      HOMEBREW_TAP_KEY: { required: true }
+  workflow_dispatch:
+    inputs:
+      tag: { type: string, required: true, description: 'A released tag, as in v1.2.3' }
+
+permissions:
+  contents: read
+
+jobs:
+  tap:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      # HOMEBREW_TAP_KEY is a deploy key that can write to the tap and nothing else.
+      - uses: actions/checkout@v5
+        with:
+          repository: mpangrazzi/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_KEY }}
+      - name: update the formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p Formula
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p r3.rb -O Formula/r3.rb --clobber
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/r3.rb
+          git diff --cached --quiet || git commit -m "r3 $TAG"
+          git push origin HEAD

@@ -82,23 +82,11 @@ jobs:
           sha256sum r3_*.tar.gz > checksums.txt
           "$GITHUB_WORKSPACE/scripts/homebrew-formula.sh" "$GITHUB_REF_NAME" checksums.txt > r3.rb
           gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --generate-notes r3_*.tar.gz checksums.txt r3.rb
-      - name: update homebrew tap
-        env:
-          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "HOMEBREW_TAP_TOKEN not set; skipping tap update"
-            exit 0
-          fi
-          gh auth setup-git
-          gh repo clone mpangrazzi/homebrew-tap tap
-          mkdir -p tap/Formula
-          cp dist/r3.rb tap/Formula/r3.rb
-          cd tap
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/r3.rb
-          if ! git diff --cached --quiet; then
-            git commit -m "r3 ${GITHUB_REF_NAME}"
-            git push
-          fi
+
+  homebrew:
+    needs: release
+    uses: ./.github/workflows/homebrew.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      HOMEBREW_TAP_KEY: ${{ secrets.HOMEBREW_TAP_KEY }}

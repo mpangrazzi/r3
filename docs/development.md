@@ -27,6 +27,10 @@ The tests use two seams plus the local web UI suite:
 - **Analysis seam** in `internal/analysis`: a pure function from the diff and files to the Review model, with table-driven tests. It never runs commands or touches the network or the disk.
 - **Web UI** in `internal/web`: embeds static HTML, CSS (with self-contained MIT-licensed OKLab design tokens in `internal/web/static/app.css`), and vanilla JS with no Node build step. `internal/web/server_test.go` verifies loopback security guards, SSE updates, Draft Comments, threads, and review submission.
 
+## Release
+
+Push an annotated tag, `vX.Y.Z`, on `main`. The release workflow builds r3, creates the GitHub release and puts the formula in the Homebrew tap. The tap part needs the secret `HOMEBREW_TAP_KEY`, a deploy key with write access to `mpangrazzi/homebrew-tap`. To run that part alone: `gh workflow run homebrew -f tag=vX.Y.Z`.
+
 ## Contribute
 
 Issues and pull requests are welcome. Before you open a PR, check that `gofmt -l .` prints nothing and that `go vet ./...` and `go test ./...` pass. CI runs the same checks on Linux and macOS. Use the terms in [GLOSSARY.md](../GLOSSARY.md) in code and UI text. To record a decision that is hard to undo, add an ADR to `docs/adr`.
