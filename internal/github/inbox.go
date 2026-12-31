@@ -6,8 +6,9 @@ import (
 	"time"
 )
 
-// InboxItem is one PR in the current repository, as listed in the Inbox.
+// InboxItem is one PR as listed in the Inbox.
 type InboxItem struct {
+	Repo           string // "owner/name" in an Inbox of every repository, else ""
 	Number         int
 	Title          string
 	Author         string
@@ -47,9 +48,11 @@ func (it InboxItem) StatusLabel() string {
 
 // Inbox holds the raw search results. Direct is user-review-requested:@me;
 // TeamOrDirect is review-requested:@me, so it repeats Direct; All is the
-// repository's open PRs.
+// repository's open PRs, and empty when the Inbox is Everywhere, over every
+// repository the Reviewer can see.
 type Inbox struct {
 	Direct, TeamOrDirect, Mine, All []InboxItem
+	Everywhere                      bool
 }
 
 // inboxQuery runs the Inbox's four lists in one round trip.
@@ -74,7 +77,27 @@ func FetchInbox(owner, repo string) (Inbox, error) {
 		"-f", "mine="+in+"author:@me", "-f", "owner="+owner, "-f", "repo="+repo); err != nil {
 		return Inbox{}, err
 	}
-	return Inbox{items(d.Direct.Nodes), items(d.Team.Nodes), items(d.Mine.Nodes), items(d.Repository.PullRequests.Nodes)}, nil
+	return Inbox{Direct: items(d.Direct.Nodes), TeamOrDirect: items(d.Team.Nodes), Mine: items(d.Mine.Nodes), All: items(d.Repository.PullRequests.Nodes)}, nil
+}
+
+// everywhereQuery is inboxQuery without a repository of its own.
+const everywhereQuery = `fragment f on PullRequest{number title author{login __typename} createdAt additions deletions
+state isDraft reviewDecision autoMergeRequest{enabledAt} latestReviews(first:1){totalCount} repository{nameWithOwner}}
+query($direct:String!,$team:String!,$mine:String!){
+direct:search(query:$direct,type:ISSUE,first:100){nodes{...f}}
+team:search(query:$team,type:ISSUE,first:100){nodes{...f}}
+mine:search(query:$mine,type:ISSUE,first:100){nodes{...f}}}`
+
+// FetchInboxEverywhere reads the Inbox of every repository the Reviewer can
+// see. ponytail: at most 100 PRs a list, like FetchInbox.
+func FetchInboxEverywhere() (Inbox, error) {
+	const in = "is:pr is:open archived:false "
+	var d struct{ Direct, Team, Mine struct{ Nodes []inboxNode } }
+	if err := graphqlInto(everywhereQuery, &d, "parsing the Inbox",
+		"-f", "direct="+in+"user-review-requested:@me", "-f", "team="+in+"review-requested:@me", "-f", "mine="+in+"author:@me"); err != nil {
+		return Inbox{}, err
+	}
+	return Inbox{Direct: items(d.Direct.Nodes), TeamOrDirect: items(d.Team.Nodes), Mine: items(d.Mine.Nodes), Everywhere: true}, nil
 }
 
 // NotOpen returns which of the given PRs are merged or closed, asking about
@@ -130,6 +153,7 @@ type inboxNode struct {
 	ReviewDecision   string
 	AutoMergeRequest *struct{}
 	LatestReviews    struct{ TotalCount int }
+	Repository       struct{ NameWithOwner string }
 }
 
 func items(ns []inboxNode) []InboxItem {
@@ -139,6 +163,7 @@ func items(ns []inboxNode) []InboxItem {
 			continue
 		}
 		out = append(out, InboxItem{
+			Repo:           r.Repository.NameWithOwner,
 			Number:         r.Number,
 			Title:          visible(r.Title),
 			Author:         r.Author.Login,

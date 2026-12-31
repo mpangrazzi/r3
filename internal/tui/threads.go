@@ -30,25 +30,25 @@ func (m *Model) invalidateThreads() {
 	m.codeCache.valid = false
 }
 
-// threadsMsg is the review threads of PR n.
+// threadsMsg is the review threads of the PR named by key (see prKey).
 type threadsMsg struct {
-	n   int
+	key string
 	ts  []github.Thread
 	err error
 }
 
-// mutatedMsg reports a finished reply or resolve on PR n; err is nil on success.
+// mutatedMsg reports a finished reply or resolve on the PR named by key; err is nil on success.
 type mutatedMsg struct {
-	n     int
+	key   string
 	err   error
 	reply bool
 }
 
 func (m *Model) loadThreads() tea.Cmd {
-	owner, name, n := m.repo.Owner, m.repo.Name, m.pr.Number
+	key, owner, name, n := m.prKey(), m.repo.Owner, m.repo.Name, m.pr.Number
 	return func() tea.Msg {
 		ts, err := github.FetchThreads(owner, name, n)
-		return threadsMsg{n, ts, err}
+		return threadsMsg{key, ts, err}
 	}
 }
 
@@ -58,7 +58,7 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	th := &m.th
 	switch msg := msg.(type) {
 	case threadsMsg:
-		if !m.showing(msg.n) {
+		if !m.showing(msg.key) {
 			return nil, true
 		}
 		if msg.err == nil {
@@ -68,7 +68,7 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		th.err = msg.err
 		return nil, true
 	case mutatedMsg:
-		if !m.showing(msg.n) {
+		if !m.showing(msg.key) {
 			return nil, true
 		}
 		th.err = msg.err
@@ -94,8 +94,8 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			case cancel:
 				th.reply, th.err = input{}, nil
 			case submit:
-				n, id, body := m.pr.Number, th.target, th.reply.text
-				return func() tea.Msg { return mutatedMsg{n, github.ReplyToThread(id, body), true} }, true
+				key, id, body := m.prKey(), th.target, th.reply.text
+				return func() tea.Msg { return mutatedMsg{key, github.ReplyToThread(id, body), true} }, true
 			}
 			return nil, true
 		}
@@ -113,8 +113,8 @@ func (m *Model) threadUpdate(msg tea.Msg) (tea.Cmd, bool) {
 			th.reply, th.target, th.err = input{on: true}, t.ID, nil
 			return nil, true
 		}
-		n, id, resolved := m.pr.Number, t.ID, !t.Resolved
-		return func() tea.Msg { return mutatedMsg{n, github.SetResolved(id, resolved), false} }, true
+		key, id, resolved := m.prKey(), t.ID, !t.Resolved
+		return func() tea.Msg { return mutatedMsg{key, github.SetResolved(id, resolved), false} }, true
 	}
 	return nil, false
 }
@@ -216,6 +216,9 @@ func (m *Model) nextThread() tea.Cmd {
 	hs := app.UnresolvedSpots(m.review, m.th.all)
 	if len(hs) == 0 {
 		m.note = "no unresolved threads"
+		if n := len(slices.DeleteFunc(app.UnplacedThreads(m.review, m.th.all), func(t github.Thread) bool { return t.Resolved })); n > 0 {
+			m.note += fmt.Sprintf(" in the diff · %d on files outside it: i", n)
+		}
 		return nil
 	}
 	line := -1

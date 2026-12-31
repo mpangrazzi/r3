@@ -12,14 +12,14 @@ curl -fsSL https://mpangrazzi.github.io/r3/install.sh | bash
 
 The script checks the download against the release checksums. It reads two variables:
 
-- `R3_VERSION` installs a specific release. Use a tag from the [releases page](https://github.com/mpangrazzi/r3/releases), for example `R3_VERSION=v0.16.0`. Versions before v0.15.1 have a known security problem.
+- `R3_VERSION` installs a specific release. Use a tag from the [releases page](https://github.com/mpangrazzi/r3/releases), as in `R3_VERSION=vX.Y.Z`. Versions before v0.15.1 have a known security problem.
 - `R3_INSTALL_DIR` installs somewhere other than `~/.local/bin`.
 
 ```sh
-curl -fsSL https://mpangrazzi.github.io/r3/install.sh | R3_VERSION=v0.16.0 R3_INSTALL_DIR="$HOME/bin" bash
+curl -fsSL https://mpangrazzi.github.io/r3/install.sh | R3_VERSION=vX.Y.Z R3_INSTALL_DIR="$HOME/bin" bash
 ```
 
-You can also download a binary from the [latest release](https://github.com/mpangrazzi/r3/releases/latest) yourself. For a specific release, replace `latest/download` in the link with `download/<tag>`, for example `download/v0.16.0`.
+You can also download a binary from the [latest release](https://github.com/mpangrazzi/r3/releases/latest) yourself. For a specific release, replace `latest/download` in the link with `download/<tag>`, for example `download/vX.Y.Z`.
 
 | OS | CPU | Binary |
 |---|---|---|
@@ -34,7 +34,7 @@ To install with Go instead, you need Go 1.26 or later and a C compiler, because 
 go install github.com/mpangrazzi/r3@latest
 ```
 
-To install a specific release with Go, replace `@latest` with its tag, for example `@v0.16.0`.
+To install a specific release with Go, replace `@latest` with its tag, for example `@vX.Y.Z`.
 
 To build from source:
 
@@ -72,7 +72,7 @@ Run `r3 doctor` from any directory to check your setup. It verifies these items:
 
 r3 needs:
 
-- `git`. Opening a PR by URL or `owner/repo#N` works from any directory without a local clone, through a cached bare clone. The inbox, PR numbers, and local commits need a local clone with its `origin` on github.com. r3 never changes your clone's working tree or current branch.
+- `git`. Opening a PR by URL or `owner/repo#N` works from any directory without a local clone, through a cached bare clone. The inbox works anywhere too, and in a clone lists that repository. PR numbers and local commits need a local clone with its `origin` on github.com. r3 never changes your clone's working tree or current branch.
 - [`gh`](https://cli.github.com), logged in with `gh auth login`. r3 makes every GitHub call through `gh`, so it uses the same account.
 - An agent CLI, logged in, for the LLM features: [`claude`](https://code.claude.com) (the default) or `codex`, which can both make Edits, or `agy`. You can skip it: use an [HTTP provider](configuration.md#llm-providers), or run with `--no-llm` to keep the view without the LLM features.
 

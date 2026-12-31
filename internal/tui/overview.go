@@ -54,6 +54,9 @@ func (m *Model) startOverview(run, sameRules bool) tea.Cmd {
 		return nil
 	}
 	ctx := context.Background()
+	if why := m.modelNeedsWorktree(); run && why != "" {
+		m.note, run = why, false
+	}
 	if run {
 		prov, _ := agent.SplitProviderModel(m.modelSpec())
 		m.llm.status = prov + " is writing the Overview: Goal, Code Areas, Change roles…"

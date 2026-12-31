@@ -168,6 +168,17 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Err }
 
+// errNoDir stops what would run in r3's own folder, the Reviewer's, because
+// the PR's worktree is not there yet.
+var errNoDir = errors.New("the PR's worktree is not ready")
+
+// runIn sets the folder cmd runs in. Without one cmd does not start.
+func runIn(cmd *exec.Cmd, dir string) {
+	if cmd.Dir = dir; dir == "" {
+		cmd.Err = errNoDir
+	}
+}
+
 // setProcessGroup puts cmd in its own process group so ctx cancellation kills
 // the command and every child process it spawned.
 func setProcessGroup(cmd *exec.Cmd) {
@@ -194,6 +205,9 @@ func Run(ctx context.Context, j Job, out any) error {
 	}
 	if err := checkArgs(j.Prompt, j.Schema); err != nil {
 		return err
+	}
+	if j.Dir == "" && Provider(j.Model).Repo {
+		return errNoDir
 	}
 	if prov != "claude" {
 		if err := claudeSkill(ctx, j.Skills); err != nil {
@@ -238,7 +252,7 @@ func Run(ctx context.Context, j Job, out any) error {
 		args = append(args, "--effort", j.Effort)
 	}
 	cmd := exec.CommandContext(ctx, "claude", append(args, "--json-schema", j.Schema)...)
-	cmd.Dir = j.Dir // stdin stays nil: the null device
+	runIn(cmd, j.Dir) // stdin stays nil: the null device
 	setProcessGroup(cmd)
 	stdout, runErr := cmd.Output()
 	if ctx.Err() != nil {

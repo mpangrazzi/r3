@@ -271,12 +271,13 @@ func TestAnAnswerForAPRLeftBehindCleansItsDraft(t *testing.T) {
 func TestAnAnswerForAPRLeftBehindDoesNotChangeTheOneOnScreen(t *testing.T) {
 	left, leftWT := github.PR{Number: 7, Title: "left behind", HeadSHA: "h7"}, repo.Worktree{Path: "/wt/7", Head: "h7"}
 	for name, msg := range map[string]tea.Msg{
-		"refresh":        refreshedMsg{n: 7, pr: left, wt: leftWT},
-		"failed refresh": refreshedMsg{n: 7, err: errors.New("offline")},
-		"checkout":       checkedOutMsg{n: 7, wt: leftWT},
-		"threads":        threadsMsg{n: 7, ts: []github.Thread{{ID: "T7"}}},
-		"failed threads": threadsMsg{n: 7, err: errors.New("offline")},
-		"reply":          mutatedMsg{n: 7, reply: true},
+		"refresh":        refreshedMsg{key: "o/r#7", pr: left, wt: leftWT},
+		"failed refresh": refreshedMsg{key: "o/r#7", err: errors.New("offline")},
+		"checkout":       checkedOutMsg{key: "o/r#7", wt: leftWT},
+		"threads":        threadsMsg{key: "o/r#7", ts: []github.Thread{{ID: "T7"}}},
+		"failed threads": threadsMsg{key: "o/r#7", err: errors.New("offline")},
+		"reply":          mutatedMsg{key: "o/r#7", reply: true},
+		"another repo":   refreshedMsg{key: "o/other#8", pr: left, wt: leftWT},
 	} {
 		for _, screen := range []screen{reviewScreen, inboxScreen} {
 			m := &Model{repo: &repo.Repo{Owner: "o", Name: "r", Dir: t.TempDir()}, pr: github.PR{Number: 8, Title: "on screen"}, wt: repo.Worktree{Path: "/wt/8", Head: "h8"},

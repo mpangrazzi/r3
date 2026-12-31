@@ -65,6 +65,7 @@ type Model struct {
 	lexers    map[string]chroma.Lexer // cached per file path
 	fileLines map[string][]string     // cached head-side file lines for expanded Changes
 	th        threadState
+	gs        github.Status     // what GitHub last said of the PR: see status.go
 	rv        reviewState       // Draft Comments and submit: see review.go
 	acting    map[string]string // what a Y or M GitHub has not answered is doing, by the PR's reviewState.key
 	// screen and inbox: see inbox.go. inbox is nil when r3 opened a PR directly.
@@ -90,6 +91,8 @@ type Model struct {
 	update       string
 	wt           repo.Worktree
 	reviewWT     repo.Worktree   // the one review was made from: wt is ahead of it while a new head loads
+	wtMaking     string          // the head whose worktree is being made, or "": see worktree.go
+	wtErr        error           // why wt has no Path
 	rd           reviewedState   // Reviewed marks: see reviewed.go
 	vis          [2]int          // code rows highlighted lazily: first, last
 	pos          map[string]*pos // code-pane cursor per Change ID
@@ -98,6 +101,7 @@ type Model struct {
 	ins          insightState
 	ed           editState
 	ag           agentsState // Agent Sessions: see agents.go
+	ab           aboutState  // About: see about.go
 	spinIdx      int
 	spinning     bool
 	treeY        int   // top terminal Y of the Theme tree content
@@ -136,9 +140,11 @@ func Open(dir, arg string, o Options) (*Model, error) {
 	}, nil
 }
 
-// checkedOutMsg says PR n's worktree is ready, at wt.
+// checkedOutMsg says the head of the PR named by key (see prKey) is here, as
+// wt: enough to read the diff. From the cache wt has its Path too; else
+// addWorktree makes it.
 type checkedOutMsg struct {
-	n   int
+	key string
 	wt  repo.Worktree
 	err error
 }
@@ -157,21 +163,22 @@ func (m *Model) Init() tea.Cmd {
 	}
 	if m.IsCommit() {
 		wt := m.wt
-		return tea.Batch(func() tea.Msg { return checkedOutMsg{wt: wt} }, m.ensureSpinner())
+		key := m.prKey()
+		return tea.Batch(func() tea.Msg { return checkedOutMsg{key: key, wt: wt} }, m.ensureSpinner())
 	}
 	var pruned tea.Cmd
-	if m.inbox == nil { // else the Inbox pruned at launch
+	if m.inbox == nil || m.inbox.dir != "" { // else the Inbox pruned at launch
 		r, keep := m.repo, m.pr.Number
 		pruned = func() tea.Msg { app.Prune(r, keep); return nil }
 	}
 	if wt := m.wt; wt.Path != "" { // from the cache: paint it, then ask GitHub
-		n := m.pr.Number
-		return tea.Batch(func() tea.Msg { return checkedOutMsg{n: n, wt: wt} }, m.loadThreads(), m.refresh(), pruned, m.ensureSpinner())
+		key := m.prKey()
+		return tea.Batch(func() tea.Msg { return checkedOutMsg{key: key, wt: wt} }, m.loadThreads(), m.loadStatus(), m.refresh(), pruned, m.ensureSpinner())
 	}
-	r, pr := m.repo, m.pr
-	return tea.Batch(m.loadThreads(), func() tea.Msg {
-		wt, err := app.CheckoutPR(r, pr)
-		return checkedOutMsg{pr.Number, wt, err}
+	r, pr, key := m.repo, m.pr, m.prKey()
+	return tea.Batch(m.loadThreads(), m.loadStatus(), func() tea.Msg {
+		wt, err := r.Fetch(pr.Number, pr.BaseRef)
+		return checkedOutMsg{key, wt, err}
 	}, pruned, m.ensureSpinner())
 }
 
@@ -250,7 +257,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case spinTickMsg:
 		return m, m.handleSpinTick()
 	case checkedOutMsg:
-		if !m.showing(msg.n) {
+		if !m.showing(msg.key) {
 			return m, nil
 		}
 		if m.wt, m.err, m.note = msg.wt, msg.err, cmp.Or(msg.wt.Note, m.note); m.err == nil {
@@ -260,6 +267,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if baseChanged {
 					m.invalidateAgentFiles()
 				}
+			}
+			if msg.wt.Path == "" {
+				return m, tea.Batch(m.load(msg.wt), m.addWorktree())
 			}
 			return m, tea.Batch(m.load(msg.wt), m.leftovers(msg.wt))
 		}
@@ -283,6 +293,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.replaceReview(msg.review)
 		m.moveDraft()
 		return m, msg.symbols
+	case statusMsg:
+		if msg.key == m.prKey() {
+			m.gs = msg.st
+		}
+	case aboutMsg:
+		m.aboutLoaded(msg)
+	case worktreeMsg:
+		return m, m.worktreeAdded(msg)
 	case refreshedMsg:
 		return m, m.refreshed(msg)
 	case symbolsMsg:
@@ -500,6 +518,8 @@ func (m *Model) resetForPR(pr github.PR, wt repo.Worktree) tea.Cmd {
 	m.disarm()
 	m.screen = reviewScreen
 	m.th = threadState{}
+	m.gs, m.ab = github.Status{}, aboutState{}
+	m.wtMaking, m.wtErr = "", nil
 	m.invalidateThreads()
 	m.rv = reviewState{edit: -1}
 	m.rd = reviewedState{}
@@ -641,7 +661,7 @@ func (m *Model) render() string {
 	switch {
 	case m.err != nil:
 		left = wrap("Could not open the PR: "+visible(m.err.Error()), panelInnerW(lw))
-	case m.review == nil && m.wt.Path != "":
+	case m.review == nil && m.wt.Head != "":
 		left = []string{dim.Render(m.spinFrame() + " Reading the diff…")}
 	case m.review == nil:
 		left = []string{dim.Render(fmt.Sprintf("%s Fetching pull/%d/head…", m.spinFrame(), m.pr.Number))}
@@ -799,6 +819,7 @@ func (m *Model) header() string {
 			prog += dim.Render(fmt.Sprintf(" · %d Noise unread", n))
 		}
 	}
+	prog += m.statusTag() + m.worktreeTag()
 	stats := fmt.Sprintf("+%d -%d", m.pr.Additions, m.pr.Deletions)
 	suffix := dim.Render(fmt.Sprintf(" @%s · %s · %d %s", m.pr.Author, stats, m.pr.Files, plural(m.pr.Files, "file"))) + prog + m.editTag() + m.agentTag()
 	prefix := fmt.Sprintf("#%d ", m.pr.Number)
@@ -874,7 +895,7 @@ func (m *Model) recordCodeLines(rowOf []int, top, ih int) {
 func (m *Model) overlayStatus() string {
 	p := currentPalette
 	if m.armed != "" && m.armedNote != "" {
-		return barLine(dim.Render(" "+m.armedNote), m.w, p.footerBG)
+		return barLine(dim.Render(" "+visible(m.armedLine())), m.w, p.footerBG)
 	}
 	if m.note != "" {
 		return barLine(dim.Render(" "+visible(m.note)), m.w, p.footerBG)
@@ -921,7 +942,7 @@ func fitKeycaps(primary, secondary, tail []string, w int) string {
 func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 	p := currentPalette
 	if m.armed != "" && m.armedNote != "" {
-		return barLine(dim.Render(" "+m.armedNote), m.w, p.footerBG)
+		return barLine(dim.Render(" "+visible(m.armedLine())), m.w, p.footerBG)
 	}
 	if s := m.editStatus(); s != "" {
 		return barLine(s, m.w, p.footerBG)

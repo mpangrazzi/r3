@@ -3095,6 +3095,40 @@ mark.wd {
   margin-bottom: 10px;
 }
 
+.about {
+  width: 760px;
+  max-width: calc(100vw - 28px);
+  max-height: calc(100dvh - 48px);
+  padding: 14px 18px;
+  color: var(--ink-primary);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-elevated);
+}
+
+.about[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.about::backdrop { background: var(--scrim-bg); }
+
+.about-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.about-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .shortcut-grid {
   margin: 0;
   display: grid;

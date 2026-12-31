@@ -34,6 +34,7 @@
             <line x1="8" y1="4" x2="8" y2="16" stroke="currentColor" stroke-width="1.5"/>
           </svg>
         </button>
+        <button type="button" class="btn btn-flat btn-sm" id="btn-about" hidden title="Description, conversation and other threads (i)">About</button>
         <button type="button" class="btn btn-flat btn-sm" id="btn-refresh" hidden title="Refresh PR metadata and head">Refresh</button>
         <button type="button" class="btn btn-accent-soft btn-sm" id="btn-overview" hidden title="Group Changes by intent and add Goal, Area summaries, Watch for notes, and Change roles (g g)">Map with AI</button>
         <button type="button" class="btn btn-secondary btn-sm" id="btn-review" hidden title="Pending Review (P)" aria-expanded="false" aria-controls="review-drawer">
@@ -173,9 +174,18 @@
         <dt><kbd>P</kbd></dt><dd>Pending Review drawer (arrows, e/Enter, x, s)</dd>
         <dt data-in="tree"><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous or next Code Area</dd>
         <dt data-in="map"><kbd>g</kbd> <kbd>g</kbd> / <kbd>Y</kbd> <kbd>Y</kbd></dt><dd>Map with AI / Approve PR</dd>
+        <dt data-in="map tree code"><kbd>i</kbd></dt><dd>About: description, conversation, other threads</dd>
         <dt data-in="inbox"><kbd>/</kbd> / <kbd>T</kbd> / <kbd>?</kbd></dt><dd>Filter / Toggle colors / Help</dd>
       </dl>
     </div>
+
+    <dialog class="about" id="about" aria-labelledby="about-title">
+      <div class="popover-head">
+        <span id="about-title">About</span>
+        <form method="dialog"><button class="btn btn-flat btn-sm">Close</button></form>
+      </div>
+      <div class="about-body" id="about-body" tabindex="0"></div>
+    </dialog>
 
     <div class="toast" id="toast" hidden role="status" aria-live="polite">
       <span class="toast-msg" id="toast-msg"></span>

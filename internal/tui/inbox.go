@@ -36,6 +36,10 @@ const inboxPollInterval = 30 * time.Second
 
 // inboxState is the Main screen's data and navigation across Pull Requests and Commits.
 type inboxState struct {
+	// dir is where r3 runs when that is no clone of a GitHub repository, and
+	// "" when it is: the Inbox then lists the PRs of every repository, m.repo
+	// is the one of the PR opened last, and there are no commits or sessions.
+	dir          string
 	tab          inboxTab
 	loaded       bool
 	refreshing   bool
@@ -69,28 +73,36 @@ type commitsMsg struct {
 }
 
 // openedMsg carries the full metadata of the PR the Reviewer chose, and its
-// worktree when it comes from the cache.
+// worktree when it comes from the cache. repo is set when it can be another.
 type openedMsg struct {
-	pr  github.PR
-	wt  repo.Worktree
-	err error
+	repo *repo.Repo
+	pr   github.PR
+	wt   repo.Worktree
+	err  error
 }
 
 // OpenInbox checks git and returns a Model showing the Inbox of
-// the clone containing dir.
+// the clone containing dir, or of every repository when dir is in none.
 // gh is checked by the Init command, because `gh auth status` takes ~350 ms
 // and the first frame must not wait for it.
 func OpenInbox(dir string, o Options) (*Model, error) {
 	initTheme(o.Theme)
-	r, err := app.OpenRepo(dir)
-	if err != nil {
+	if err := repo.Check(); err != nil {
 		return nil, err
 	}
-	return &Model{repo: r, screen: inboxScreen, inbox: &inboxState{}, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, llm: llmState{opts: o}}, nil
+	in := &inboxState{}
+	r, err := repo.Find(dir)
+	if err != nil {
+		in.dir, r = dir, &repo.Repo{Bare: true}
+	}
+	return &Model{repo: r, screen: inboxScreen, inbox: in, nav: nav{open: map[int]bool{0: true}}, hl: map[string]string{}, llm: llmState{opts: o}}, nil
 }
 
 // initInbox searches PRs, loads local git commits, and prunes concurrently.
 func (m *Model) initInbox() tea.Cmd {
+	if m.inbox.dir != "" {
+		return m.fetchInboxCmd()
+	}
 	r := m.repo
 	return tea.Batch(
 		m.fetchInboxCmd(),
@@ -98,6 +110,12 @@ func (m *Model) initInbox() tea.Cmd {
 }
 
 func (m *Model) fetchInboxCmd() tea.Cmd {
+	if m.inbox.dir != "" {
+		return func() tea.Msg {
+			d := app.FetchInbox(nil)
+			return inboxMsg{d.Inbox, d.Progress, d.Err}
+		}
+	}
 	r := m.repo
 	var sessions tea.Cmd
 	if m.agentsOff() == "" {
@@ -163,17 +181,17 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 			m.note = "Refresh failed: " + msg.err.Error()
 			return m.scheduleInboxPoll(), true
 		}
-		selectedPR := 0
+		var selected github.InboxItem
 		if items := s.flat(); len(items) > 0 && s.cursor >= 0 && s.cursor < len(items) {
-			selectedPR = items[s.cursor].Number
+			selected = items[s.cursor]
 		}
 		s.loaded, s.in, s.progress, s.err = true, msg.in, msg.progress, msg.err
 		if msg.err == nil {
 			s.updatedAt = time.Now()
 		}
-		if selectedPR != 0 {
+		if selected.Number != 0 {
 			for i, it := range s.flat() {
-				if it.Number == selectedPR {
+				if it.Number == selected.Number && it.Repo == selected.Repo {
 					s.cursor = i
 					break
 				}
@@ -190,6 +208,9 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 			s.err = msg.err
 			return nil, true
 		}
+		if msg.repo != nil {
+			m.repo, m.ag = msg.repo, agentsState{}
+		}
 		return m.resetForPR(msg.pr, msg.wt), true
 	case tea.KeyPressMsg:
 		if m.screen != inboxScreen {
@@ -202,6 +223,9 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 		case "ctrl+c":
 			return tea.Quit, true
 		case "tab":
+			if s.dir != "" {
+				return nil, true
+			}
 			if s.tab == prsInboxTab {
 				s.tab = commitsInboxTab
 			} else {
@@ -236,6 +260,10 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 		case "ctrl+r":
 			return m.refreshInbox(), true
 		case "ctrl+a":
+			if s.dir != "" {
+				m.note = "Agent Sessions need a local clone: run r3 from inside one"
+				return nil, true
+			}
 			if off := m.agentsOff(); off != "" {
 				m.note = off
 				return nil, true
@@ -263,9 +291,14 @@ func (m *Model) updateInbox(msg tea.Msg) (cmd tea.Cmd, handled bool) {
 				return nil, true
 			}
 			if len(items) > 0 {
-				n, r := items[clamp(s.cursor, 0, len(items)-1)].Number, m.repo
+				it, r := items[clamp(s.cursor, 0, len(items)-1)], m.repo
+				n, dir := it.Number, s.dir
 				s.opening = n
 				return func() tea.Msg {
+					if dir != "" {
+						r, pr, wt, _, err := app.OpenPR(dir, fmt.Sprintf("%s#%d", it.Repo, n))
+						return openedMsg{repo: r, pr: pr, wt: wt, err: err}
+					}
 					pr, wt, _, err := app.OpenPRNumber(r, n)
 					return openedMsg{pr: pr, wt: wt, err: err}
 				}, true
@@ -302,6 +335,10 @@ func (m *Model) inboxView() string {
 	}
 	tabs := " " + prTabStr + " " + cmTabStr + " "
 	repoLabel := dim.Render(fmt.Sprintf(" %s/%s ", m.repo.Owner, m.repo.Name))
+	if s.dir != "" {
+		cmTabStr = ""
+		tabs, repoLabel = " "+prTabStr+" ", dim.Render(" every repository ")
+	}
 	var rightHdr string
 	switch {
 	case s.tab == prsInboxTab && !s.loaded:
@@ -426,7 +463,9 @@ func (m *Model) inboxView() string {
 		footerContent = dim.Render(" " + visible(m.note))
 	} else {
 		secondary := []string{keycap("tab", tabLabel), keycap("type", "Filter"), keycap("↑/↓", "Move")}
-		if m.agentsOff() == "" {
+		if s.dir != "" {
+			secondary = secondary[1:]
+		} else if m.agentsOff() == "" {
 			secondary = append(secondary, keycap("ctrl+a", m.agentsLabel()))
 		}
 		footerContent = fitKeycaps(
@@ -506,7 +545,7 @@ func inboxRow(it github.InboxItem, on, highlight bool, p app.Progress, agents st
 		dateCol = dim.Render(fmt.Sprintf("%6s", age(it.Created))) + "  "
 	}
 	meta := dim.Render(fmt.Sprintf("  @%s · ", it.Author)) + sizeStyle(it.Additions+it.Deletions).Render(fmt.Sprintf("+%d -%d", it.Additions, it.Deletions)) + dim.Render(done)
-	prefix := fmt.Sprintf("#%d ", it.Number)
+	prefix := fmt.Sprintf("%s#%d ", it.Repo, it.Number)
 	budget := max(4, w-4-ansi.StringWidth(dateCol)-ansi.StringWidth(badge)-ansi.StringWidth(botBadge)-ansi.StringWidth(stBadge)-ansi.StringWidth(prefix)-ansi.StringWidth(meta))
 	title := ansi.Truncate(it.Title, budget, "…")
 	if on {

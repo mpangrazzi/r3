@@ -123,10 +123,7 @@ func (m *Model) editOff() string {
 	if !m.hasCLI(p.Name) {
 		return "LLM Edits off: " + p.Name + " is not installed"
 	}
-	if m.wt.Path == "" {
-		return "the PR worktree is not ready yet"
-	}
-	return ""
+	return m.noWorktree()
 }
 
 func (m *Model) startEdit() tea.Cmd {

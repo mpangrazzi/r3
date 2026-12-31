@@ -87,6 +87,21 @@ func PlaceAllThreads(r *analysis.Review, threads []github.Thread) map[string]Thr
 	return out
 }
 
+// UnplacedThreads are the threads on files where r has no Change: they show
+// under no Change, so only About has them.
+func UnplacedThreads(r *analysis.Review, threads []github.Thread) (out []github.Thread) {
+	if r == nil {
+		return nil
+	}
+	byFile := indexChangesByFile(r)
+	for _, t := range threads {
+		if len(byFile[t.Path]) == 0 {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // PlaceThreads anchors threads belonging to c onto c's diff lines or Elsewhere.
 func PlaceThreads(r *analysis.Review, threads []github.Thread, c *analysis.Change) ThreadPlacement {
 	if r == nil || c == nil || len(threads) == 0 {

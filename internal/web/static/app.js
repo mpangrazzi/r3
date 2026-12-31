@@ -995,6 +995,50 @@
     renderKeybar();
   }
 
+  // openAbout shows the PR's description, its conversation and the threads the
+  // diff has no place for, to read only.
+  async function openAbout() {
+    const text = (s) => el('p', { class: 'about-text', text: s });
+    const title = (s) => el('h3', { class: 'elsewhere-title', text: s });
+    els.aboutBody.replaceChildren(text('Loading...'));
+    els.about.showModal();
+    try {
+      const a = await api('/api/pr/about');
+      els.aboutBody.replaceChildren(title('Description'), text(a.description || 'none'));
+      if (ui.state && ui.state.is_commit) return;
+      els.aboutBody.append(title('Conversation'));
+      if (a.error) els.aboutBody.append(text('Could not read it: ' + a.error));
+      if (a.omitted > 0) els.aboutBody.append(text(`${a.omitted} older not shown: read them on GitHub`));
+      if (!a.error && a.remarks.length === 0) els.aboutBody.append(text('none'));
+      for (const m of a.remarks) {
+        els.aboutBody.append(el('div', { class: 'thread-comment' },
+          el('span', { class: 'inline-card-author', text: ['@' + m.author, m.verdict, formatRelative(m.at)].filter(Boolean).join(' · ') }),
+          m.body ? text(m.body) : null
+        ));
+      }
+      if (a.threads.length > 0) els.aboutBody.append(title('Review threads on files outside the diff'));
+      for (const t of a.threads) {
+        const where = [t.line ? `${t.path}:${t.line}` : t.path, t.resolved && 'resolved', t.outdated && 'outdated'];
+        els.aboutBody.append(el('div', { class: 'inline-card' },
+          el('div', { class: 'inline-card-head' }, where.filter(Boolean).join(' · ')),
+          ...t.comments.map((c) => el('div', { class: 'thread-comment' },
+            el('span', { class: 'inline-card-author', text: '@' + c.author }), text(c.body)))
+        ));
+      }
+    } catch (err) {
+      els.aboutBody.replaceChildren(text(err.message));
+    }
+  }
+
+  // approvalNotes lists what speaks against approving now.
+  function approvalNotes(st) {
+    const notes = (st.status || []).filter((f) => f.against).map((f) => f.text);
+    if (st.unread > 0) {
+      notes.push(`${st.unread} unread` + (st.noise_unread > 0 ? ` (${st.noise_unread} Noise)` : ''));
+    }
+    return notes;
+  }
+
   function renderKeybar() {
     const st = ui.state;
     els.keybar.textContent = '';
@@ -1008,7 +1052,8 @@
     }
     if (ui.armedKey === 'Y') {
       els.keybar.className = 'keybar is-armed';
-      els.keybar.appendChild(el('span', { text: `Press Y again to approve #${st.pr ? st.pr.number : ''} on GitHub (any other key cancels)` }));
+      const against = approvalNotes(st).map((n) => ' · ' + n).join('');
+      els.keybar.appendChild(el('span', { text: `Press Y again to approve #${st.pr ? st.pr.number : ''} on GitHub (any other key cancels)${against}` }));
       return;
     }
     if (ui.armedKey === 'X') {
@@ -1117,6 +1162,7 @@
     els.btnInbox.hidden = !onPR;
     els.topbarPRNav.hidden = !onPR;
     els.btnToggleSidebar.hidden = !onPR || ui.prTab !== 'diff';
+    els.btnAbout.hidden = !onPR;
     els.btnRefresh.hidden = !onPR || st.is_commit;
     els.btnOverview.hidden = !showOverviewBtn;
     els.btnReview.hidden = !onPR || st.is_commit;
@@ -1171,7 +1217,7 @@
         els.btnApprove.textContent = 'Approve';
         els.btnApprove.className = 'btn btn-primary btn-sm';
       } else if (ui.armedKey === 'Y') {
-        els.btnApprove.title = 'Click again or press Y to approve this PR on GitHub';
+        els.btnApprove.title = ['Click again or press Y to approve this PR on GitHub', ...approvalNotes(st)].join(' · ');
         els.btnApprove.textContent = 'Confirm Approve?';
         els.btnApprove.className = 'btn btn-confirm btn-sm';
       } else {
@@ -1243,6 +1289,14 @@
       els.goalStatus.appendChild(el('span', { class: 'pill', text: 'File-grouped' }));
     } else if (st.overview_status && !isOverviewFailure(st)) {
       els.goalStatus.appendChild(el('span', { class: 'pill pill-mono', text: st.overview_status }));
+    }
+    if (st.making_worktree) {
+      els.goalStatus.appendChild(el('span', { class: 'pill', text: 'making the worktree...', title: 'You can read and review now. The model waits for it.' }));
+    } else if (st.worktree_error) {
+      els.goalStatus.appendChild(el('span', { class: 'pill pill-warn', text: 'no worktree', title: 'r3 could not make it, so the model cannot run. Refresh tries again: ' + st.worktree_error }));
+    }
+    for (const f of (st.status || [])) {
+      els.goalStatus.appendChild(el('span', { class: 'pill' + (f.against ? ' pill-risk' : ''), text: f.text }));
     }
     if (!st.parsing && !running && ui.prTab === 'map' && st.progress && st.progress.total > 0) {
       els.goalStatus.appendChild(renderProgress(st.progress.done, st.progress.total));
@@ -1348,25 +1402,20 @@
         for: 'open-target-input',
         text: ui.state && ui.state.repo
           ? 'Pick an open PR or local commit below, or paste any GitHub PR URL to review without cloning.'
-          : 'No local git clone detected in the launch directory. Paste any GitHub PR URL or owner/repo#N to review it directly.',
+          : 'r3 runs outside a clone, so these are the PRs of every repository. Pick one, or paste any GitHub PR URL or owner/repo#N.',
       }),
       openForm,
       ui.openError ? el('div', { class: 'open-error', id: errorId, role: 'alert', text: ui.openError }) : null
     ));
 
     const data = ui.inboxData;
-    if (!data && (ui.inboxLoading || (ui.state && ui.state.repo))) {
+    if (!data) {
       inner.appendChild(el('div', { class: 'boot-inner' },
         el('div', { class: 'skeleton skeleton-row' }),
         el('div', { class: 'skeleton skeleton-row' }),
         el('div', { class: 'skeleton skeleton-row' }),
         el('div', { class: 'skeleton skeleton-row' })
       ));
-      els.viewInbox.appendChild(inner);
-      return;
-    }
-
-    if (!data || !data.has_repo) {
       els.viewInbox.appendChild(inner);
       return;
     }
@@ -1475,7 +1524,7 @@
     let totalItems = 0;
     const filteredSections = [];
     for (const sec of (data.sections || [])) {
-      const items = (sec.items || []).filter((it) => !q || fuzzyMatch(q, `#${it.number} ${it.title} @${it.author} ${it.status} ${it.is_bot ? 'bot' : ''}`));
+      const items = (sec.items || []).filter((it) => !q || fuzzyMatch(q, `${it.repo}#${it.number} ${it.title} @${it.author} ${it.status} ${it.is_bot ? 'bot' : ''}`));
       if (items.length === 0) continue;
       totalItems += items.length;
       filteredSections.push({ sec, items });
@@ -1488,7 +1537,7 @@
       const list = el('div', { class: 'inbox-list' });
       for (const it of items) {
         const idx = flatIdx++;
-        const targetStr = String(it.number);
+        const targetStr = it.repo ? `${it.repo}#${it.number}` : String(it.number);
         const busy = ui.openingTarget === targetStr;
         const statusPill = it.status ? el('span', {
           class: 'pill ' + (it.status === 'approved' ? 'pill-add' : it.status === 'changes req' ? 'pill-risk' : it.status === 'draft' ? '' : 'pill-info'),
@@ -1504,7 +1553,7 @@
         },
         el('div', { class: 'inbox-row-main' },
           el('div', { class: 'inbox-row-top' },
-            el('span', { class: 'inbox-num', text: '#' + it.number }),
+            el('span', { class: 'inbox-num', text: `${it.repo}#${it.number}` }),
             el('span', { class: 'inbox-title', text: it.title }),
             statusPill,
             it.is_bot ? el('span', { class: 'pill', text: 'bot' }) : null
@@ -3461,6 +3510,13 @@
     if (ui.approving || !st || !st.pr || st.is_commit || st.pr.viewer_did_author) return;
     if (ui.armedKey !== 'Y') {
       armKey('Y');
+      // GitHub may have moved on since the PR opened. Not knowing stops nothing.
+      api('/api/pr/status', { method: 'POST' }).then((next) => {
+        if (applyState(next) === null) return;
+        renderTopbar(next);
+        renderGoalBar(next);
+        renderKeybar();
+      }).catch(() => {});
       return;
     }
     ui.approving = true;
@@ -3596,7 +3652,8 @@
       }
     }
     if (ordered.length === 0) {
-      showToast('No unresolved threads in this PR', 'ok');
+      const others = st.unresolved_count || 0;
+      showToast(others > 0 ? `No unresolved threads in the diff, ${others} on files outside it: press i` : 'No unresolved threads in this PR', 'ok');
       return;
     }
     const curIdx = ordered.findIndex((x) => x.id === ui.activeChangeId);
@@ -3729,6 +3786,10 @@
 
   function handleKeydown(ev) {
     if (ev.defaultPrevented) return;
+    if (els.about.open) { // the browser closes it on Escape
+      if (ev.key === 'i') els.about.close();
+      return;
+    }
     if (ev.key === 'Escape') {
       if (ui.armedKey) {
         disarmKey();
@@ -3870,6 +3931,12 @@
         render();
         els.diffFilter.focus();
       }
+      return;
+    }
+
+    if (ev.key === 'i' && st.screen === 'pr') {
+      ev.preventDefault();
+      openAbout();
       return;
     }
 
@@ -4217,6 +4284,9 @@
     els.tabMap = document.getElementById('tab-map');
     els.tabDiff = document.getElementById('tab-diff');
     els.btnRefresh = document.getElementById('btn-refresh');
+    els.btnAbout = document.getElementById('btn-about');
+    els.about = document.getElementById('about');
+    els.aboutBody = document.getElementById('about-body');
     els.btnOverview = document.getElementById('btn-overview');
     els.btnReview = document.getElementById('btn-review');
     els.draftBadge = document.getElementById('draft-badge');
@@ -4304,6 +4374,7 @@
         loadChange(ui.activeChangeId, true);
       }
     });
+    els.btnAbout.addEventListener('click', openAbout);
     els.btnRefresh.addEventListener('click', async () => {
       els.btnRefresh.disabled = true;
       els.btnRefresh.textContent = '';

@@ -96,7 +96,7 @@ func (m *Model) renderMap(bodyH, topY int) string {
 	}
 	if m.review == nil {
 		msg := fmt.Sprintf("%s Fetching pull/%d/head…", m.spinFrame(), m.pr.Number)
-		if m.wt.Path != "" {
+		if m.wt.Head != "" {
 			msg = m.spinFrame() + " Reading the diff…"
 		}
 		return m.renderPanel(paneMap, 0, topY, "PR Map", "", []string{"", "  " + dim.Render(msg)}, m.w, bodyH, true, p.mainBG, scrollInfo{})

@@ -25,9 +25,17 @@ type InboxData struct {
 	Err      error
 }
 
-// FetchInbox fetches the Inbox for r and loads saved progress. Only a
-// failed fetch asks gh why.
+// FetchInbox fetches the Inbox for r and loads saved progress. With r nil it
+// is the Inbox of every repository, without the progress, which is kept by
+// PR number. Only a failed fetch asks gh why.
 func FetchInbox(r *repo.Repo) InboxData {
+	if r == nil {
+		in, err := github.FetchInboxEverywhere()
+		if err != nil {
+			err = cmp.Or(github.Check(), err)
+		}
+		return InboxData{Inbox: in, Err: err}
+	}
 	in, err := github.FetchInbox(r.Owner, r.Name)
 	if err != nil {
 		return InboxData{Err: cmp.Or(github.Check(), err)}
@@ -57,12 +65,16 @@ func FetchInbox(r *repo.Repo) InboxData {
 //
 // Empty tiers are left out.
 func InboxSections(in github.Inbox) []InboxSection {
-	seen := map[int]bool{}
+	type key struct {
+		repo string
+		n    int
+	}
+	seen := map[key]bool{}
 	dedupSort := func(items []github.InboxItem) []github.InboxItem {
 		var out []github.InboxItem
 		for _, it := range items {
-			if !seen[it.Number] {
-				seen[it.Number] = true
+			if k := (key{it.Repo, it.Number}); !seen[k] {
+				seen[k] = true
 				out = append(out, it)
 			}
 		}
@@ -90,6 +102,12 @@ func InboxSections(in github.Inbox) []InboxSection {
 	if len(mine) > 0 {
 		sections = append(sections, InboxSection{Title: "Your PRs", Items: mine})
 	}
+	if in.Everywhere {
+		if len(sections) == 0 {
+			sections = []InboxSection{{Title: "PRs waiting for you, and yours"}}
+		}
+		return sections
+	}
 	if len(others) > 0 || len(sections) == 0 {
 		sections = append(sections, InboxSection{Title: "Other open PRs", Items: others})
 	}
@@ -97,13 +115,13 @@ func InboxSections(in github.Inbox) []InboxSection {
 }
 
 // MatchInboxItem reports whether filter's characters appear in order in the
-// PR's number, title, author, status label, or bot tag.
+// PR's repository, number, title, author, status label, or bot tag.
 func MatchInboxItem(filter string, it github.InboxItem) bool {
 	bot := ""
 	if it.IsBot {
 		bot = "bot"
 	}
-	return Fuzzy(filter, fmt.Sprintf("#%d %s @%s %s %s", it.Number, it.Title, it.Author, it.StatusLabel(), bot))
+	return Fuzzy(filter, fmt.Sprintf("%s#%d %s @%s %s %s", it.Repo, it.Number, it.Title, it.Author, it.StatusLabel(), bot))
 }
 
 // FilterInbox applies filter to the Inbox sections, dropping empty sections while filtering.

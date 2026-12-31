@@ -395,6 +395,10 @@ func (m *Model) send(s app.AgentSession, rv app.SessionReview) tea.Cmd {
 	if m.ag.busy[s.ID] != "" {
 		return nil
 	}
+	if why := m.noWorktree(); why != "" {
+		m.note = why
+		return nil
+	}
 	m.setBusy(s.ID, "sending")
 	r, wt, prNum := m.repo, m.wt, m.pr.Number
 	fixesSnap := slices.Clone(fixes)

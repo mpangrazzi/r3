@@ -77,7 +77,15 @@ An HTTP provider can write the Goal, the Code Areas, and most Insights ([ADR 000
 | `agy` | yes | no | no | yes |
 | HTTP providers | yes | no | no | no |
 
-r3 sends the PR's code to a third-party service only when you pick that provider.
+### What is sent to a model
+
+Opening a PR, reading it, and submitting the Review send nothing to a model. These send the PR's code to the provider you use, which is Anthropic, through `claude`, unless you pick another:
+
+- the Overview, when you press `g` twice (or **Map with AI** in `r3 serve`), or change its settings in `G` while one shows
+- the Insights a model runs, and Edits
+- the commit message r3 drafts for accepted Edits
+
+Agent Sessions and `r3 learn` always run on `claude`, whatever provider you pick. `r3 learn` sends your past review comments with the lines of code they are on, after you say yes. With `ollama`, or `openai-compat` and a local endpoint, the code stays on your machine. With `--no-llm`, no review runs a model.
 
 ```sh
 r3 --provider codex 1234

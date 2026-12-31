@@ -175,7 +175,7 @@ func TestOpeningAPRPrunesClosedPRsButNeverTheOneOnScreen(t *testing.T) {
 // pruneQueries are the GraphQL queries asking for PR states.
 func pruneQueries(h *apptest.Harness) (qs []string) {
 	for _, c := range h.Calls("gh") {
-		if q := c.Args[len(c.Args)-1]; len(c.Args) > 2 && c.Args[1] == "graphql" && strings.Contains(q, "{state}") {
+		if q := c.Args[len(c.Args)-1]; len(c.Args) > 2 && c.Args[1] == "graphql" && strings.Contains(q, "){state}") {
 			qs = append(qs, q)
 		}
 	}

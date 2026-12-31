@@ -29,6 +29,7 @@ const (
 	searchOverlay
 	settingsOverlay
 	agentsOverlay
+	aboutOverlay
 )
 
 // keyDef is one key: the dispatcher runs do, the `?` overlay lists key and
@@ -59,6 +60,7 @@ var keyTable = sync.OnceValue(func() []keyDef {
 		{"}", "next stack PR", "open the child (up-stack) PR in a stacked PR chain", (*Model).nextStackPR},
 		{"ctrl+r", "refresh", "read the PR again from GitHub: a new head, the review threads", (*Model).refreshKey},
 		{"O", "open on GitHub", "open the PR in the browser, for CI logs and the conversation", (*Model).openBrowser},
+		{"i", "about this PR", "the PR's description, its conversation, and the review threads on files outside the diff", (*Model).openAbout},
 		{">", "next thread", "jump to the next unresolved review thread", (*Model).nextThread},
 		{"g", "write the Overview", "g twice: the model writes the Overview in 3 levels (the PR's Goal, its Code Areas, each Change's role); opening a PR only loads it from the cache", (*Model).writeOverview},
 		{"G", "analysis settings", "model, effort, and the prompts for the Goal, Code Areas, Insights, Edits and commit messages; saved for every PR", (*Model).openSettings},
@@ -125,11 +127,15 @@ func (m *Model) viewKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.note = ""
 	}
 	switch m.ov {
-	case helpOverlay, signalsOverlay:
+	case helpOverlay, signalsOverlay, aboutOverlay:
 		page := max(1, m.overlayRows()-1)
 		switch k {
 		case "esc", "q", "?":
 			m.ov = noOverlay
+		case "i":
+			if m.ov == aboutOverlay {
+				m.ov = noOverlay
+			}
 		case "j", "down":
 			m.ovTop++
 		case "k", "up":
@@ -150,7 +156,7 @@ func (m *Model) viewKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return nil, true
 	}
 	if m.review == nil || len(m.review.Themes) == 0 {
-		if k == "?" || k == ":" {
+		if k == "?" || k == ":" || k == "i" {
 			return keyByName(k).do(m), true
 		}
 		return nil, false
@@ -542,6 +548,8 @@ func (m *Model) overlayView(h, y int) string {
 		title = "Analysis settings"
 	case agentsOverlay:
 		title = "Agent Sessions"
+	case aboutOverlay:
+		title = "About"
 	}
 	return m.renderPanel(paneOverlay, 0, y, title, "esc closes", lines, m.w, h, true, currentPalette.cardBG, scrollInfo{top: top, visible: rows, total: total})
 }
@@ -596,6 +604,8 @@ func (m *Model) overlayLines() []string {
 		lines = m.settingsLines(iw)
 	case agentsOverlay:
 		lines = m.agentsLines(iw)
+	case aboutOverlay:
+		lines = m.aboutLines(iw)
 	case paletteOverlay:
 		lines = []string{": " + m.q.text + "▏", ""}
 		for i, d := range m.paletteMatches() {

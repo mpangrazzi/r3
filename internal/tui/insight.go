@@ -151,7 +151,7 @@ func (m *Model) llmOffWith(d agent.InsightDef, off string) string {
 	if p := agent.Provider(m.modelSpec()); d.NeedsRepo && !p.Repo {
 		return fmt.Sprintf("%s needs claude or codex to read the repository (current: %s)", d.Name, p.Name)
 	}
-	return ""
+	return m.modelNeedsWorktree()
 }
 
 func (m *Model) areaScope() agent.Scope {
@@ -202,6 +202,10 @@ func (m *Model) runInsight(i int) tea.Cmd {
 			return nil
 		}
 		m.ins.ask = input{on: true}
+		return nil
+	}
+	if why := m.noWorktree(); why != "" && d.Backend.Command() {
+		m.note = why
 		return nil
 	}
 	cmd, llm := m.commandInsight(d, sc)

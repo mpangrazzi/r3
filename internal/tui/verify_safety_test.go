@@ -469,15 +469,15 @@ func stepVerify(env *verifyEnv, m *Model, g *verifyGhost, act verifyAction) (inv
 		isKey, keyName = true, "X"
 		msg = verifyKeyPress("X")
 	case actThreadsErr:
-		msg = threadsMsg{n: m.pr.Number, err: verifyErrThreads}
+		msg = threadsMsg{key: m.prKey(), err: verifyErrThreads}
 	case actNoteMsg:
 		msg = noteMsg("background update")
 	case actRefreshSame:
-		msg = refreshedMsg{n: m.pr.Number, pr: m.pr, wt: m.wt}
+		msg = refreshedMsg{key: m.prKey(), pr: m.pr, wt: m.wt}
 	case actRefreshMoved:
-		msg = refreshedMsg{n: env.pr1h2.Number, pr: env.pr1h2, wt: env.wt1h2}
+		msg = refreshedMsg{key: m.prKey(), pr: env.pr1h2, wt: env.wt1h2}
 	case actRefreshErr:
-		msg = refreshedMsg{n: m.pr.Number, err: verifyErrOffline}
+		msg = refreshedMsg{key: m.prKey(), err: verifyErrOffline}
 	case actSessionsDone:
 		msg = sessionsMsg{s: map[int][]app.AgentSession{
 			1: {{Session: agent.Session{ID: "s1", State: "done"}, PR: 1, Preset: "review"}},
@@ -538,7 +538,8 @@ func stepVerify(env *verifyEnv, m *Model, g *verifyGhost, act verifyAction) (inv
 	}
 
 	if act == actKeyY || act == actKeyM {
-		if cmd != nil {
+		// The press that arms has a command too: it only asks for the PR's Status.
+		if cmd != nil && m.armed != keyName {
 			if prevArmed != keyName || !prevGhost.armedFresh || prevGhost.armedPR != prevPR || prevGhost.armedHead != prevHead {
 				return "NoApproveOrMergeOnStaleOrDisarmedHead [" + prevGhost.armedBreak + "]", fmt.Sprintf(
 					"executed %s on PR #%d head %q with prevArmed=%q armedPR=%d armedHead=%q armedFresh=%t",

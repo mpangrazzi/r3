@@ -29,6 +29,10 @@ From any selection you can:
 - Ask an agent for an **Edit**. The agent works in its own worktree. You review its diff, then send it as a GitHub suggestion or as a pushed commit.
 - Start a **Preset**, your saved review instructions, as a background **Agent Session**, read its Findings in r3, then turn them into Draft Comments or have the session fix them.
 
+The header shows the PR's **Status** on GitHub: checks failing, running or passed, conflicts with the base branch, changes requested or approved, and `new commits: ctrl+r` when the head you read is no longer the latest. r3 says nothing about what it cannot find out, for example when your token may not read checks.
+
+Press `i` for **About**: the PR's whole description, its last 100 comments and last 100 Reviews, and the review threads on files outside the diff. It is read-only, and says when older ones are left out. Answer on GitHub (`O`).
+
 Reviewed marks follow the content of each Change. After a force-push, you reread only what changed: `↻` tags a symbol that changed since you reviewed it. Your Draft Comments move with their lines. When a line changed, r3 asks you what to do with the comment before you submit. You submit the Review from the terminal.
 
 [GLOSSARY.md](../GLOSSARY.md) defines each term.
@@ -47,7 +51,7 @@ Press `x` to mark that Change as reviewed and `n` to move to `Pipeline.stream`. 
 
 ## Open a review
 
-Run r3 inside a clone of the repository, or pass a PR URL, `owner/repo#N`, or `doctor` from any directory:
+Run r3 inside a clone of the repository, or, from any directory, run it alone or pass a PR URL, `owner/repo#N`, or `doctor`:
 
 ```sh
 r3                                        # inbox: PRs waiting on you or your teams, and your own PRs
@@ -62,6 +66,8 @@ r3 --version                              # print r3's version
 ```
 
 If you pass a PR URL or `owner/repo#N` outside a matching clone, r3 fetches the PR into a cached bare clone under the Cache root. Inside a matching clone, r3 reuses your clone.
+
+Outside a clone, the inbox lists the PRs of every repository you can see: those that ask for your review or your teams', and your own, up to 100 each. It has no local commits, Agent Sessions or Reviewed progress, because those belong to one clone.
 
 In the inbox, `tab` switches to local commits and `ctrl+a` opens every PR's Agent Sessions (shown only when they can run). Bot PRs carry a `[bot]` tag. The `+N -M` size goes from dim through amber to bold red as the PR grows, so big PRs stand out.
 
@@ -83,7 +89,7 @@ Flags can go before or after the argument:
 
 The web UI covers reading, Draft Comments, threads, submitting and approving. Insights, Edits, Presets and Agent Sessions, merging, the `G` settings and prompts, and `r3 learn` are in the terminal only.
 
-Run `r3 serve` to review PRs in your browser with the same local engine, cache, `Reviewed` marks, and `Draft Comments` as the terminal UI. It embeds its static HTML, CSS (with self-contained MIT-licensed OKLab design tokens for light and dark color modes), and vanilla JavaScript directly in the binary. It binds only to loopback (`127.0.0.1`, `::1`, or `localhost`), guards every request for PR data with a per-session random token, checks the `Host` and `Origin`, and opens the Inbox or any PR target directly. Press `?` in the web UI for keyboard shortcuts (`↑`/`↓`/`←`/`→`, `j`/`k`/`h`/`l`, `PgUp`/`PgDn`, `Enter`, `Tab`/`m`, `[`/`]` for Code Areas, `x`, `n`/`N`, `u`, `c`, `S`, `v`, `r`/`R`, `>`, `X X`, `s`, `z`, `P`, `g g` or **Map with AI**, `Y Y`, `T`, `/`, `Cmd/Ctrl+Enter`, `?`, `Esc`).
+Run `r3 serve` to review PRs in your browser with the same local engine, cache, `Reviewed` marks, and `Draft Comments` as the terminal UI. It embeds its static HTML, CSS (with self-contained MIT-licensed OKLab design tokens for light and dark color modes), and vanilla JavaScript directly in the binary. It binds only to loopback (`127.0.0.1`, `::1`, or `localhost`), guards every request for PR data with a per-session random token, checks the `Host` and `Origin`, and opens the Inbox or any PR target directly. Press `?` in the web UI for keyboard shortcuts (`↑`/`↓`/`←`/`→`, `j`/`k`/`h`/`l`, `PgUp`/`PgDn`, `Enter`, `Tab`/`m`, `[`/`]` for Code Areas, `x`, `n`/`N`, `u`, `c`, `S`, `v`, `r`/`R`, `>`, `i`, `X X`, `s`, `z`, `P`, `g g` or **Map with AI**, `Y Y`, `T`, `/`, `Cmd/Ctrl+Enter`, `?`, `Esc`).
 
 ## Run a Preset as an Agent Session
 
@@ -187,8 +193,8 @@ The main keys:
 | `c`, `S`, `v`, `X` twice | Draft Comment, suggested change, select lines, delete the Draft Comment at the cursor in code |
 | `r` `R`, `>` | Reply to or resolve a thread, go to the next open thread |
 | `P` | Pending Review: edit, delete (`x`), open in `$EDITOR` (`o`), move a comment whose line changed in a push to the summary (`m`), or submit with a verdict |
-| `Y` twice | Approve the PR on GitHub, with your pending Review's Draft Comments and summary. GitHub does not let you approve your own PR. |
-| `M` twice | Approve, then merge with your default merge method for the repository. r3 merges only if the PR's head is still the one you see. On your own PR, r3 merges without approving, so submit your Draft Comments with `P` first. |
+| `Y` twice | Approve the PR on GitHub, with your pending Review's Draft Comments and summary. The first `Y` asks GitHub for the Status again and says what speaks against it, such as `checks failing · 4 unread (1 Noise)`: the Changes you have not marked as reviewed, Noise included. It never stops the second. GitHub does not let you approve your own PR. |
+| `M` twice | The same warnings, then approve and merge with your default merge method for the repository. r3 merges only if the PR's head is still the one you see. On your own PR, r3 merges without approving, so submit your Draft Comments with `P` first. |
 | `space`, `1`-`8`, `w` | Open the Insight drawer, run an Insight, widen its scope |
 | `[` `]`, `f`, `C` | Step through Findings, turn one into an Edit or a Draft Comment |
 | `e`, `E`, `a`, `X` twice, `t` | Start an Edit, show the next one, accept, discard (press `X` twice in the Edit preview or Deliver pane), retry |
@@ -198,6 +204,7 @@ The main keys:
 | `ctrl+r` | Refresh the PR, or the inbox, from GitHub. On a PR, r3 waits until what it runs there has ended and you delivered or discarded your accepted Edits. |
 | `o`, `O` | Open the current diff file and line in `$EDITOR` (or `$VISUAL`), open the PR on GitHub |
 | `g` twice, `G`, `T` | Have the model write the Overview (Goal, Code Areas, Change roles), analysis settings and prompts, next colors |
+| `i` | About: the PR's description, its conversation, and the review threads on files outside the diff |
 | `q` | Quit, or go back to the inbox |
 
 ## Mouse

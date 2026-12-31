@@ -61,8 +61,8 @@ func TestNavigateThemesAndChangesByKeys(t *testing.T) {
 	expect(t, s.Frame(), []string{"▸ widget"}, []string{"│      Large"})
 
 	gh := h.Calls("gh")
-	if len(gh) != 2 || !calledPrefix(gh, apptest.MetaArgs(7)...) {
-		t.Errorf("want exactly one PR query (metadata, push access, stack) and the thread fetch, got %v", gh)
+	if len(gh) != 3 || !calledPrefix(gh, apptest.MetaArgs(7)...) {
+		t.Errorf("want exactly one PR query (metadata, push access, stack), the thread fetch and the status fetch, got %v", gh)
 	}
 }
 
@@ -127,11 +127,7 @@ func TestOpensAPRByURL(t *testing.T) {
 
 func TestOpensAPRByURLAndShorthandWithoutLocalClone(t *testing.T) {
 	h := apptest.New(t, widgets)
-	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
-	if err := os.WriteFile(gitconfig, []byte("[url \"file://"+filepath.Dir(h.Clone)+"/\"]\n\tinsteadOf = https://github.com/\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+	h.Reachable()
 
 	cache, err := os.UserCacheDir()
 	if err != nil {

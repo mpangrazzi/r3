@@ -33,6 +33,7 @@ const Owner, Repo, HeadRef = "acme", "widgets", "feature"
 type PR struct {
 	Number        int
 	Title, Author string
+	Body          string
 	// Fork makes the head branch live in another repository, stranger's;
 	// OrgFork makes an organization own it.
 	Fork, OrgFork bool
@@ -47,9 +48,11 @@ type PR struct {
 
 // Reply is a canned answer a fake tool gives when its args start with Args,
 // after waiting Delay. Files (path relative to its working directory →
-// content) are written first, as an Edit agent would.
+// content) are written first, as an Edit agent would. Has, when set, must also
+// be somewhere in the args: a field name tells one GraphQL query from another.
 type Reply struct {
 	Args           []string
+	Has            string
 	Stdout, Stderr string
 	Code           int
 	Delay          time.Duration
@@ -146,9 +149,11 @@ func New(t testing.TB, pr PR) *Harness {
 		must(t, os.Symlink(fakeBin, filepath.Join(h.fakes, tool)))
 	}
 	// git is real, behind a wrapper that records r3's calls (see GitCalls)
-	// and makes fetches as slow as SlowNetwork says.
+	// makes fetches as slow as SlowNetwork says, and fails to add a worktree
+	// after FailWorktree.
 	must(t, os.WriteFile(filepath.Join(h.tools, "git"), []byte(
 		"#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$R3_FAKE_DIR/git.calls\"\n"+
+			"[ \"$1 $2\" = 'worktree add' ] && [ -e \"$R3_FAKE_DIR/worktree.fail\" ] && { echo 'fatal: No space left on device' >&2; exit 128; }\n"+
 			"[ \"$1\" = fetch ] && "+sleepBin+" \"${R3_FETCH_DELAY:-0}\"\nexec "+realGit+" \"$@\"\n"), 0o755))
 
 	t.Setenv("HOME", h.Home)
@@ -206,7 +211,7 @@ func New(t testing.TB, pr PR) *Harness {
 		h.perm = "READ"
 	}
 	h.meta = map[string]any{
-		"number": pr.Number, "title": pr.Title, "body": "", "maintainerCanModify": pr.MaintainerCanModify, "viewerDidAuthor": pr.Mine,
+		"number": pr.Number, "title": pr.Title, "body": pr.Body, "maintainerCanModify": pr.MaintainerCanModify, "viewerDidAuthor": pr.Mine,
 		"author":    map[string]any{"login": pr.Author},
 		"additions": adds, "deletions": dels, "changedFiles": files,
 		"baseRefName": "main", "headRefName": HeadRef, "headRefOid": headSHA, "isCrossRepository": pr.Fork,
@@ -243,6 +248,15 @@ func (h *Harness) PRStates(states map[int]string) {
 	}
 	h.Reply("gh", Reply{Args: []string{"api", "graphql", "-f", "owner=" + Owner, "-f", "repo=" + Repo, "-f"},
 		Stdout: `{"data":{"repository":{` + strings.Join(fields, ",") + `}}}`})
+}
+
+// Status sets what gh answers r3's query for the PR's Status at its current
+// head: the checks' rollup state, mergeable and the review decision.
+func (h *Harness) Status(checks, mergeable, decision string) {
+	h.t.Helper()
+	h.Reply("gh", Reply{Args: []string{"api", "graphql"}, Has: "statusCheckRollup", Stdout: fmt.Sprintf(
+		`{"data":{"repository":{"pullRequest":{"headRefOid":%q,"mergeable":%q,"reviewDecision":%q,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":%q}}}]}}}}}`,
+		h.meta["headRefOid"], mergeable, decision, checks)})
 }
 
 // SlowNetwork makes every default gh answer (auth, PR metadata, threads) and
@@ -325,6 +339,26 @@ func (h *Harness) Reply(tool string, r Reply) {
 	b, err := json.Marshal(append([]Reply{r}, rs...))
 	must(h.t, err)
 	must(h.t, os.WriteFile(path, b, 0o644))
+}
+
+// FailWorktree makes r3's next `git worktree add` fail, or work again.
+func (h *Harness) FailWorktree(fail bool) {
+	h.t.Helper()
+	p := filepath.Join(h.fakes, "worktree.fail")
+	if fail {
+		must(h.t, os.WriteFile(p, nil, 0o644))
+	} else {
+		must(h.t, os.Remove(p))
+	}
+}
+
+// Reachable lets r3 clone the fixture repository from github.com, as it does
+// for a PR opened outside a clone.
+func (h *Harness) Reachable() {
+	h.t.Helper()
+	p := filepath.Join(h.fakes, "gitconfig")
+	must(h.t, os.WriteFile(p, []byte("[url \"file://"+filepath.Dir(h.Clone)+"/\"]\n\tinsteadOf = https://github.com/\n"), 0o644))
+	h.t.Setenv("GIT_CONFIG_GLOBAL", p)
 }
 
 // GitCalls returns r3's git invocations so far, each as its space-joined args.
@@ -417,8 +451,11 @@ func (h *Harness) StartIn(dir, arg string, w, ht int) (*Screen, error) {
 }
 
 // StartInbox opens r3 with no arguments in the clone, without settling.
-func (h *Harness) StartInbox(w, ht int) *Screen {
-	m, err := tui.OpenInbox(h.Clone, tui.WithSettings(h.Options))
+func (h *Harness) StartInbox(w, ht int) *Screen { return h.StartInboxIn(h.Clone, w, ht) }
+
+// StartInboxIn is StartInbox with r3 run from dir instead of the clone.
+func (h *Harness) StartInboxIn(dir string, w, ht int) *Screen {
+	m, err := tui.OpenInbox(dir, tui.WithSettings(h.Options))
 	if err != nil {
 		h.t.Fatal(err)
 	}

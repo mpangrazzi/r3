@@ -1020,7 +1020,7 @@ func TestOverviewReadyLifecycle(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		st = getState()
-		if !st.Parsing && st.OverviewAsk {
+		if !st.Parsing && !st.MakingWorktree && st.OverviewAsk {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -1190,7 +1190,7 @@ func TestConcurrentOverviewRequestsAndFailureWithWritingSubstring(t *testing.T) 
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
 			st, _ = getState()
-			if !st.Parsing && st.OverviewAsk {
+			if !st.Parsing && !st.MakingWorktree && st.OverviewAsk {
 				break
 			}
 			time.Sleep(25 * time.Millisecond)
@@ -1350,7 +1350,7 @@ func TestConcurrentOverviewRequestsAndFailureWithWritingSubstring(t *testing.T) 
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
 			st = getState()
-			if !st.Parsing && st.OverviewAsk {
+			if !st.Parsing && !st.MakingWorktree && st.OverviewAsk {
 				break
 			}
 			time.Sleep(25 * time.Millisecond)
@@ -1448,7 +1448,7 @@ func TestRefreshPicksUpOverviewCachedAfterLoad(t *testing.T) {
 	}
 
 	_, web := open()
-	st := waitFor(web, func(st stateDTO) bool { return !st.Parsing && st.OverviewAsk }, "no cached Overview")
+	st := waitFor(web, func(st stateDTO) bool { return !st.Parsing && !st.MakingWorktree && st.OverviewAsk }, "no cached Overview")
 	var changeID string
 	for id := range st.Changes {
 		changeID = id
@@ -1476,7 +1476,7 @@ func TestRefreshPicksUpOverviewCachedAfterLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	other, otherCall := open()
-	waitFor(otherCall, func(st stateDTO) bool { return !st.Parsing && st.OverviewAsk }, "second reviewer loaded")
+	waitFor(otherCall, func(st stateDTO) bool { return !st.Parsing && !st.MakingWorktree && st.OverviewAsk }, "second reviewer loaded")
 	otherCall("POST", "/api/pr/overview")
 	waitFor(otherCall, func(st stateDTO) bool { return st.OverviewReady }, "Overview written to cache")
 	other.Close()
@@ -1543,7 +1543,7 @@ func TestRefreshAfterAFailedOverviewReturnsToTheAsk(t *testing.T) {
 		t.Fatalf("timed out waiting for %s: ask=%v running=%v status=%q", what, st.OverviewAsk, st.OverviewRunning, st.OverviewStatus)
 	}
 
-	waitFor(func(st stateDTO) bool { return !st.Parsing && st.OverviewAsk }, "no cached Overview")
+	waitFor(func(st stateDTO) bool { return !st.Parsing && !st.MakingWorktree && st.OverviewAsk }, "no cached Overview")
 	call("POST", "/api/pr/overview")
 	waitFor(func(st stateDTO) bool { return strings.HasPrefix(st.OverviewStatus, "Overview failed:") }, "the failed Overview")
 	call("POST", "/api/pr/refresh")

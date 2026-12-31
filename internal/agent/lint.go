@@ -172,7 +172,7 @@ func RunLinters(ctx context.Context, dir string, perf bool, run []Linter, cs []*
 			args = l.Perf
 		}
 		cmd := exec.CommandContext(ctx, l.Tool, args...)
-		cmd.Dir = dir
+		runIn(cmd, dir)
 		setProcessGroup(cmd)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr

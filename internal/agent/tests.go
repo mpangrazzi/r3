@@ -157,7 +157,7 @@ func RunTests(ctx context.Context, dir string, cmds []TestCmd) <-chan string {
 				continue
 			}
 			cmd := exec.CommandContext(ctx, t.Tool, t.Args...)
-			cmd.Dir = dir
+			runIn(cmd, dir)
 			setProcessGroup(cmd)
 			pr, pw := io.Pipe()
 			cmd.Stdout, cmd.Stderr = pw, pw
