@@ -96,9 +96,9 @@ func RulesBlock(rules []string) string {
 
 // OverviewJob builds the Overview job for c's PR: the prompt with the goal and
 // themes prompts (the defaults when blank), the Reviewer's rules, title and description, then a
-// digest of each non-Noise Change in r's order. When the digest and the schema would pass MaxDigestTokens, the lowest-ranked Changes
-// are left out, and the prompt says so: omitted of total Changes did not fit.
-func OverviewJob(r *analysis.Review, c Context, goal, themes string, rules []string) (j Job, omitted, total int) {
+// digest of each non-Noise Change in r's order. When the digest and the schema would pass MaxDigestTokens, risky Changes go in first,
+// then by rank, and the prompt says how many of the total did not fit: unseen holds their IDs.
+func OverviewJob(r *analysis.Review, c Context, goal, themes string, rules []string) (j Job, unseen []string, total int) {
 	goal = cmp.Or(strings.TrimSpace(goal), DefaultGoalPrompt)
 	themes = cmp.Or(strings.TrimSpace(themes), DefaultThemesPrompt)
 	var b strings.Builder
@@ -126,13 +126,21 @@ func OverviewJob(r *analysis.Review, c Context, goal, themes string, rules []str
 		ranks[c] = analysis.RankOf(c)
 	}
 	ranked := slices.Clone(changes)
-	slices.SortStableFunc(ranked, func(x, y *analysis.Change) int { return analysis.CompareRank(ranks[x], ranks[y]) })
+	slices.SortStableFunc(ranked, func(x, y *analysis.Change) int {
+		if (x.Risk != "") != (y.Risk != "") {
+			if x.Risk != "" {
+				return -1
+			}
+			return 1
+		}
+		return analysis.CompareRank(ranks[x], ranks[y])
+	})
 	entries := make(map[*analysis.Change]string, len(changes))
 	for _, c := range ranked {
 		e := entry(c)
 		n := len(e) + len(c.ID) + 3 // its digest entry and its place in the schema's enum
 		if n > room {
-			break
+			continue // a smaller one may still fit
 		}
 		entries[c] = e
 		room -= n
@@ -142,17 +150,19 @@ func OverviewJob(r *analysis.Review, c Context, goal, themes string, rules []str
 		if e, ok := entries[c]; ok {
 			b.WriteString(e)
 			ids = append(ids, c.ID)
+		} else {
+			unseen = append(unseen, c.ID)
 		}
 	}
-	if len(ids) < len(changes) {
-		fmt.Fprintf(&b, notice, len(changes)-len(ids), len(changes))
+	if len(unseen) > 0 {
+		fmt.Fprintf(&b, notice, len(unseen), len(changes))
 	}
 	enum, _ := json.Marshal(ids)
 	err := checkAsk("Goal and Code Areas prompt", goal+themes)
 	if err == nil && len(ids) == 0 && len(changes) > 0 {
 		err = errNoRoom
 	}
-	return Job{Kind: Overview, Prompt: b.String(), Schema: fmt.Sprintf(overviewSchema, enum), Dir: c.Dir, Model: c.Model, Effort: c.Effort, err: err}, len(changes) - len(ids), len(changes)
+	return Job{Kind: Overview, Prompt: b.String(), Schema: fmt.Sprintf(overviewSchema, enum), Dir: c.Dir, Model: c.Model, Effort: c.Effort, err: err}, unseen, len(changes)
 }
 
 func entry(c *analysis.Change) string {

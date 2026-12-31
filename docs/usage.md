@@ -16,6 +16,8 @@ Opening a PR runs no model. r3 shows the PR title and description, and groups Ch
 2. The **Code Areas**: Changes grouped by purpose, each with what to check.
 3. The **role** of each Change: one line on what it does for its Code Area.
 
+On a very large PR the model sees only the Changes that fit in its prompt, the risky ones first; the others say "Not seen by the model".
+
 The first `g` says what the second starts, and any other key cancels it. You can keep reading the diff while the model works. r3 caches the Overview for that commit range, model, effort, and prompt, so the next time you open the PR it shows up at once and costs nothing. If you have [rules of your own](#your-rules-on-the-map), the Overview applies them too. With `--no-llm`, or without `claude`, the status line says why there is no Goal, and `g` does nothing.
 
 In the Goal, Code Areas, Change roles and Findings, the model highlights a few words: **bold** for the key term, green for what is safe or verified, yellow for what needs a careful look, red for a bug, a breaking change or a security problem. A Finding turned into a Draft Comment or an Edit keeps the bold, which GitHub renders, and loses the colours.

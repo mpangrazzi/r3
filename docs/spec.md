@@ -66,7 +66,7 @@ The deterministic structure appears at once. The LLM-written Overview (the Goal,
 32. As a Reviewer, I want the Overview (Goal, Code Areas, Change roles) shown from the cache when a PR opens, and written only when I ask for it with `g` twice or new analysis settings in `G`, so that opening a PR costs nothing and an easy PR never runs a model. The first `g` says that the second writes all three levels.
 33. As a Reviewer, I want the deterministic view to be usable while the LLM works, and replaced in place when results arrive, so that I never wait.
 34. As a Reviewer, I want Goal and Code Areas cached per head commit, so that reopening a PR is instant and costs nothing.
-35. As a Reviewer, I want a huge PR to still get a Goal and Code Areas (from a compact digest of its Changes), with a note if part of the PR didn't fit, so that large PRs aren't second-class.
+35. As a Reviewer, I want a huge PR to still get a Goal and Code Areas (from a compact digest of its Changes), with a note if part of the PR didn't fit and on each Change the model did not see, so that large PRs aren't second-class.
 36. As a Reviewer, I want Changes the LLM didn't place to land in an "Other" Code Area, so that nothing disappears.
 37. As a Reviewer, I want r3 to keep working without the `claude` CLI (deterministic view, LLM features greyed out with the reason), so that a missing tool never blocks a review.
 
@@ -175,7 +175,7 @@ type Theme struct{ Title, Why string; Noise bool; ChangeIDs []string } // a Code
 type Review struct{ Goal string; Themes []Theme; Changes map[string]*Change }
 ```
 
-**Overview job** input is the Reviewer's own rules, if any (at most 20, of up to 300 characters), and a digest: PR title and body, then per non-Noise Change its ID, symbol signature, file, kind, stats, Signals and first ~20 diff lines. A hard token cap drops the lowest-ranked Changes first and says so in the prompt. Each Change's digest heading is its ID alone. Output schema: `{goal: string, themes: [{title, why, change_ids: [string]}]}`, ordered by attention, with `change_ids` items an `enum` of the IDs the digest lists (the enum counts against the token cap). Post-processing enforces the partition: each entry's first word is its ID, unknown IDs are dropped, duplicates keep their first assignment, an unassigned Change joins the Code Area holding most of its directory siblings, and goes to "Other" only when no sibling was placed. Noise is appended last.
+**Overview job** input is the Reviewer's own rules, if any (at most 20, of up to 300 characters), and a digest: PR title and body, then per non-Noise Change its ID, symbol signature, file, kind, stats, Signals and first ~20 diff lines. Risky Changes go in first, then by rank, up to a hard token cap; the prompt says how many did not fit, and each of those gets the role "Not seen by the model", cached with the Overview. Each Change's digest heading is its ID alone. Output schema: `{goal: string, themes: [{title, why, change_ids: [string]}]}`, ordered by attention, with `change_ids` items an `enum` of the IDs the digest lists (the enum counts against the token cap). Post-processing enforces the partition: each entry's first word is its ID, unknown IDs are dropped, duplicates keep their first assignment, an unassigned Change joins the Code Area holding most of its directory siblings, and goes to "Other" only when no sibling was placed. Noise is appended last.
 
 **Thresholds** (built in for v1; repo config overrides deferred):
 

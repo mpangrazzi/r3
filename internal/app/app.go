@@ -487,8 +487,8 @@ type cachedOverview struct {
 func RunOverview(ctx context.Context, r *analysis.Review, pr github.PR, wt repo.Worktree, owner, name, model, effort string, run bool) (OverviewOutput, error) {
 	s := LoadSettings()
 	rules := OwnRules(owner, name)
-	job, omitted, total := agent.OverviewJob(r, agent.Context{Title: pr.Title, Body: pr.Body, Dir: wt.Path, Model: model, Effort: effort}, s.GoalPrompt, s.ThemesPrompt, rules)
-	out := OverviewOutput{Omitted: omitted, Total: total}
+	job, unseen, total := agent.OverviewJob(r, agent.Context{Title: pr.Title, Body: pr.Body, Dir: wt.Path, Model: model, Effort: effort}, s.GoalPrompt, s.ThemesPrompt, rules)
+	out := OverviewOutput{Omitted: len(unseen), Total: total}
 	// Everything that shapes the answer except the digest, which wt's range fixes.
 	promptHead, _, _ := strings.Cut(job.Prompt, "\n---\n")
 	block, rulesHash := agent.RulesBlock(rules), ""
@@ -520,6 +520,10 @@ func RunOverview(ctx context.Context, r *analysis.Review, pr github.PR, wt repo.
 	if err := agent.Run(ctx, job, &out.Result); err != nil {
 		return out, err
 	}
-	store.WriteJSON(path, cachedOverview{out.Result, rulesHash, omitted, total})
+	// A Change the digest had no room for says so, also when this is read from the cache.
+	for _, id := range unseen {
+		out.Result.ChangeRoles = append(out.Result.ChangeRoles, agent.OverviewRole{ID: id, Role: "Not seen by the model"})
+	}
+	store.WriteJSON(path, cachedOverview{out.Result, rulesHash, out.Omitted, total})
 	return out, nil
 }

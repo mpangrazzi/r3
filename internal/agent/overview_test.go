@@ -86,16 +86,33 @@ func TestDigestJobReportsHowManyChangesDidNotFit(t *testing.T) {
 		for l := range 30 {
 			c.Lines = append(c.Lines, analysis.Line{Kind: '+', New: l + 1, Text: strings.Repeat("x := compute(y) ", 8)})
 		}
+		if i == 499 {
+			c.Risk, c.Lines = "auth", c.Lines[:1]
+		}
+		if i == 498 {
+			c.Lines = c.Lines[:1] // small enough for the room the others leave
+		}
 		r.Changes[c.ID] = c
 		th.ChangeIDs = append(th.ChangeIDs, c.ID)
 	}
 	r.Themes = []analysis.Theme{th}
-	_, omitted, total := agent.OverviewJob(r, agent.Context{Title: "t", Dir: "/wt", Model: "sonnet"}, "", "", nil)
-	if total != 500 || omitted == 0 || omitted >= 500 {
-		t.Errorf("total, omitted = %d, %d", total, omitted)
+	j, unseen, total := agent.OverviewJob(r, agent.Context{Title: "t", Dir: "/wt", Model: "sonnet"}, "", "", nil)
+	if total != 500 || len(unseen) == 0 || len(unseen) >= 500 {
+		t.Errorf("total, unseen = %d, %d", total, len(unseen))
 	}
-	if _, omitted, _ := agent.OverviewJob(&analysis.Review{Changes: map[string]*analysis.Change{}}, agent.Context{Title: "t", Dir: "/wt", Model: "sonnet"}, "", "", nil); omitted != 0 {
-		t.Errorf("empty digest omits %d", omitted)
+	for _, id := range unseen {
+		if strings.Contains(j.Prompt, "## "+id) {
+			t.Errorf("%s is in the digest and unseen", id)
+		}
+	}
+	if slices.Contains(unseen, "id499") {
+		t.Error("the risky Change, last by rank, did not go in first")
+	}
+	if slices.Contains(unseen, "id498") {
+		t.Error("a small Change was left out for a big one that did not fit")
+	}
+	if _, unseen, _ := agent.OverviewJob(&analysis.Review{Changes: map[string]*analysis.Change{}}, agent.Context{Title: "t", Dir: "/wt", Model: "sonnet"}, "", "", nil); len(unseen) != 0 {
+		t.Errorf("empty digest omits %v", unseen)
 	}
 }
 
