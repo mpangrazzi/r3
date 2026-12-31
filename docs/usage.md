@@ -165,10 +165,10 @@ It is not yet proven that a learned skill finds more than the standard one. Comm
 
 ## Keys
 
-r3 uses vim-like keys. Press `?` to list every key, or `:` to search them. The key bar at the bottom shows the keys for the view you're in. Each view's main actions are in the accent colour:
+r3 uses vim-like keys. Press `?` to list every key, those of the view you're in first, or `:` to search them. The key bar at the bottom shows the keys for the view you're in. Each view's main actions are in the accent colour:
 
 - On the Map, `enter` opens a Code Area, and `Y Y` approves the PR. While there's no Overview yet, the bar also shows `g g`.
-- In the Diff, `x` marks a Change as reviewed, and `n` goes to the next unreviewed one.
+- In the Diff, `x` marks a Change as reviewed, and `n` goes to the next unreviewed one. A Code Area has no mark of its own, so `x` there only says so.
 - In code, `c` adds a Draft Comment.
 - In the Pending Review, `s` submits it.
 

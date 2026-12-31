@@ -925,12 +925,25 @@
     }
   }
 
+  // sortHelp puts the keys of the view in focus first. A row says in data-in
+  // which views it is for; one that says nothing goes with the others.
+  function sortHelp() {
+    const st = ui.state;
+    const view = !st || st.screen === 'inbox' ? 'inbox' : ui.prTab === 'map' ? 'map' : ui.diffFocus === 'code' ? 'code' : 'tree';
+    const grid = els.helpPopover.querySelector('.shortcut-grid');
+    const rows = Array.from(grid.querySelectorAll('dt'), (dt) => [dt, dt.nextElementSibling]);
+    if (!ui.helpRows) ui.helpRows = rows; // the order in index.html
+    const here = ([dt]) => (dt.dataset.in || '').split(' ').includes(view);
+    grid.append(...ui.helpRows.filter(here).flat(), ...ui.helpRows.filter((r) => !here(r)).flat());
+  }
+
   function setHelpOpen(open) {
     const wasOpen = ui.helpOpen;
     ui.helpOpen = Boolean(open);
     if (ui.helpOpen && !wasOpen) {
       ui.drawerOpen = false;
       ui.lastFocusBeforeOverlay = document.activeElement;
+      sortHelp();
     }
     renderDrawer();
     els.helpPopover.hidden = !ui.helpOpen;
@@ -1076,8 +1089,8 @@
         hint('↑↓', 'move'),
         hint('→/Enter', onArea ? 'expand / enter' : 'code', true),
         hint('←', onArea ? 'collapse' : 'parent area'),
-        hint('x', 'reviewed', true),
-        hint('n/N', 'unreviewed'),
+        onArea ? null : hint('x', 'reviewed', true),
+        hint('n/N', 'unreviewed', onArea),
         hint('>', 'thread'),
         hint('u', 'unreviewed only'),
         hint('z', 'zoom'),
@@ -3951,6 +3964,12 @@
       if (!jumped && ui.treeCursor && ui.treeCursor.kind === 'change' && ui.activeChangeId && ui.activeChangeId !== prevId) {
         loadChange(ui.activeChangeId, false);
       }
+      return;
+    }
+
+    if (ev.key === 'x' && !st.parsing && (ui.prTab === 'map' || (ui.diffFocus !== 'code' && ui.treeCursor && ui.treeCursor.kind === 'area'))) {
+      ev.preventDefault();
+      showToast('x marks one Change, not a whole Code Area: n goes to the next unreviewed one');
       return;
     }
 

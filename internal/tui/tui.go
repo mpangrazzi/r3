@@ -950,7 +950,10 @@ func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 		secondary = []string{keycap("S", "Suggest"), keycap("v", "Range"), keycap("o", "Editor"), review, keycap("z", "Zoom")}
 		tail = []string{keycap("?", "Help")}
 	default:
-		primary = []string{hotcap("x", "Reviewed"), hotcap("n", "Next")}
+		if m.nav.focus != onTheme {
+			primary = append(primary, hotcap("x", "Reviewed"))
+		}
+		primary = append(primary, hotcap("n", "Next"))
 		secondary = []string{keycap("l", "In"), keycap("space", "Insights"), review}
 		if !m.IsCommit() && !m.pr.ViewerDidAuthor {
 			secondary = append(secondary, hotcap("Y Y", "Approve"))
