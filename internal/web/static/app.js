@@ -1160,15 +1160,6 @@
         el('span', { class: 'stat-del', text: `-${st.pr.deletions}` })
       ));
 
-      if (st.making_worktree) {
-        els.topbarMeta.appendChild(el('span', { class: 'pill', text: 'making the worktree...', title: 'You can read and review now. The model waits for it.' }));
-      } else if (st.worktree_error) {
-        els.topbarMeta.appendChild(el('span', { class: 'pill pill-warn', text: 'no worktree', title: 'r3 could not make it, so the model cannot run. Refresh tries again: ' + st.worktree_error }));
-      }
-      for (const f of (st.status || [])) {
-        els.topbarMeta.appendChild(el('span', { class: 'pill' + (f.against ? ' pill-risk' : ''), text: f.text }));
-      }
-
       els.tabMap.setAttribute('aria-selected', String(ui.prTab === 'map'));
       els.tabDiff.setAttribute('aria-selected', String(ui.prTab === 'diff'));
 
@@ -1272,6 +1263,14 @@
       els.goalStatus.appendChild(el('span', { class: 'pill', text: 'File-grouped' }));
     } else if (st.overview_status && !isOverviewFailure(st)) {
       els.goalStatus.appendChild(el('span', { class: 'pill pill-mono', text: st.overview_status }));
+    }
+    if (st.making_worktree) {
+      els.goalStatus.appendChild(el('span', { class: 'pill', text: 'making the worktree...', title: 'You can read and review now. The model waits for it.' }));
+    } else if (st.worktree_error) {
+      els.goalStatus.appendChild(el('span', { class: 'pill pill-warn', text: 'no worktree', title: 'r3 could not make it, so the model cannot run. Refresh tries again: ' + st.worktree_error }));
+    }
+    for (const f of (st.status || [])) {
+      els.goalStatus.appendChild(el('span', { class: 'pill' + (f.against ? ' pill-risk' : ''), text: f.text }));
     }
     if (!st.parsing && !running && ui.prTab === 'map' && st.progress && st.progress.total > 0) {
       els.goalStatus.appendChild(renderProgress(st.progress.done, st.progress.total));
@@ -3475,6 +3474,7 @@
       api('/api/pr/status', { method: 'POST' }).then((next) => {
         if (applyState(next) === null) return;
         renderTopbar(next);
+        renderGoalBar(next);
         renderKeybar();
       }).catch(() => {});
       return;
