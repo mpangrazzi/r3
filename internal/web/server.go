@@ -80,6 +80,7 @@ type Server struct {
 	draft          app.Draft
 	submitting     bool
 	threads        []github.Thread
+	gs             github.Status
 	errText        string
 	subs           map[chan uint64]struct{}
 }
@@ -285,6 +286,7 @@ func (s *Server) openTarget(target string) error {
 	s.draft = app.Draft{}
 	s.draftPath = ""
 	s.threads = nil
+	s.gs = github.Status{}
 	s.errText = ""
 	if !app.IsCommit(pr) {
 		if dp, derr := app.DraftPath(r.Owner, r.Name, pr.Number); derr == nil {
@@ -300,6 +302,7 @@ func (s *Server) openTarget(target string) error {
 	if !app.IsCommit(pr) {
 		s.goBG(func() { app.Prune(r, pr.Number) })
 		s.goBG(func() { s.fetchThreadsAsync(gen, r.Owner, r.Name, pr.Number) })
+		s.goBG(func() { s.fetchStatus(gen, r.Owner, r.Name, pr.Number) })
 	}
 	if wt.Path == "" {
 		s.goBG(func() { s.checkoutAndLoad(gen, r, pr) })
@@ -431,6 +434,21 @@ func (s *Server) fetchThreadsAsync(gen uint64, owner, name string, number int) {
 	s.mu.Unlock()
 }
 
+// fetchStatus reads GitHub's Status of the PR. A failure says nothing: r3
+// then knows no more than it did.
+func (s *Server) fetchStatus(gen uint64, owner, name string, number int) {
+	st, err := github.FetchStatus(owner, name, number)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gen == gen {
+		s.gs = st
+		s.bumpLocked()
+	}
+}
+
 func (s *Server) applyRefreshLocked(gen uint64, r *repo.Repo, nextPR github.PR, nextWT repo.Worktree) (headMoved bool, nextGen uint64, stale bool) {
 	if s.gen != gen {
 		return false, 0, true
@@ -474,6 +492,7 @@ func (s *Server) refreshAsync(gen uint64, r *repo.Repo, pr github.PR, wt repo.Wo
 	}
 
 	s.goBG(func() { s.fetchThreadsAsync(nextGen, r.Owner, r.Name, nextPR.Number) })
+	s.goBG(func() { s.fetchStatus(nextGen, r.Owner, r.Name, nextPR.Number) })
 	s.loadReviewFor(nextGen, r, nextPR, nextWT)
 }
 
@@ -586,6 +605,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/open", s.handleOpen)
 	mux.HandleFunc("POST /api/inbox/show", s.handleShowInbox)
 	mux.HandleFunc("POST /api/pr/refresh", s.handleRefresh)
+	mux.HandleFunc("POST /api/pr/status", s.handleStatus)
 	mux.HandleFunc("POST /api/pr/overview", s.handleOverview)
 	mux.HandleFunc("POST /api/pr/reviewed", s.handleReviewed)
 	mux.HandleFunc("GET /api/pr/draft", s.handleGetDraft)
@@ -810,6 +830,9 @@ type stateDTO struct {
 	OverviewRunning bool                        `json:"overview_running"`
 	OverviewNotice  string                      `json:"overview_notice"`
 	Progress        progressDTO                 `json:"progress"`
+	Status          []app.StatusFlag            `json:"status"`
+	Unread          int                         `json:"unread"` // Changes not Reviewed, Noise included
+	UnreadNoise     int                         `json:"unread_noise"`
 	DraftCount      int                         `json:"draft_count"`
 	Areas           []areaDTO                   `json:"areas"`
 	Changes         map[string]changeSummaryDTO `json:"changes"`
@@ -845,6 +868,7 @@ func (s *Server) snapshotState() stateDTO {
 	overviewNotice := s.overviewNotice
 	draftCount := len(s.draft.Comments)
 	errText := s.errText
+	gs := s.gs
 	var threads []github.Thread
 	var reviewed map[string]bool
 	if screen == screenPR {
@@ -869,6 +893,7 @@ func (s *Server) snapshotState() stateDTO {
 		Areas:           []areaDTO{},
 		Changes:         map[string]changeSummaryDTO{},
 		Graph:           []graphEdgeDTO{},
+		Status:          []app.StatusFlag{},
 		Error:           errText,
 	}
 	if screen != screenPR {
@@ -877,6 +902,7 @@ func (s *Server) snapshotState() stateDTO {
 	st.HeadSHA = headSHA
 	st.IsCommit = app.IsCommit(pr)
 	st.Parsing = parsing
+	st.Status = append(st.Status, app.StatusFlags(gs, headSHA, pr.BaseRef, "Refresh")...)
 	st.PR = &prDTO{
 		Number:          pr.Number,
 		Title:           pr.Title,
@@ -924,6 +950,12 @@ func (s *Server) snapshotState() stateDTO {
 			tp := placed[id]
 			tc, uc := threadCounts(tp)
 			revd := !parsing && reviewed[id]
+			if !parsing && !revd {
+				st.Unread++
+				if c.Noise != "" {
+					st.UnreadNoise++
+				}
+			}
 			if !t.Noise && c.Noise == "" {
 				total++
 				if revd {
@@ -1436,6 +1468,7 @@ func (s *Server) handleShowInbox(w http.ResponseWriter, r *http.Request) {
 	s.draft = app.Draft{}
 	s.draftPath = ""
 	s.threads = nil
+	s.gs = github.Status{}
 	s.errText = ""
 	s.bumpLocked()
 	s.mu.Unlock()
@@ -1465,6 +1498,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 	if !headMoved {
 		s.goBG(func() { s.fetchThreadsAsync(gen, rp.Owner, rp.Name, nextPR.Number) })
+		s.goBG(func() { s.fetchStatus(gen, rp.Owner, rp.Name, nextPR.Number) })
 		if !parsing {
 			// The TUI may have written the Overview since load; this only reads the cache.
 			s.startOverviewAsync(gen, rev, nextPR, nextWT, rp.Owner, rp.Name, false)
@@ -1474,7 +1508,20 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.goBG(func() { s.fetchThreadsAsync(nextGen, rp.Owner, rp.Name, nextPR.Number) })
+	s.goBG(func() { s.fetchStatus(nextGen, rp.Owner, rp.Name, nextPR.Number) })
 	s.loadReviewFor(nextGen, rp, nextPR, nextWT)
+	writeJSON(w, http.StatusOK, s.snapshotState())
+}
+
+// handleStatus asks GitHub again: the page calls it when the Reviewer is
+// about to approve.
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	screen, rp, pr, gen := s.screen, s.repo, s.pr, s.gen
+	s.mu.RUnlock()
+	if screen == screenPR && rp != nil && !app.IsCommit(pr) {
+		s.fetchStatus(gen, rp.Owner, rp.Name, pr.Number)
+	}
 	writeJSON(w, http.StatusOK, s.snapshotState())
 }
 
@@ -1801,6 +1848,7 @@ func (s *Server) submitReview(w http.ResponseWriter, reqHeadSHA, event, summary 
 	}
 	if sameGen {
 		s.goBG(func() { s.fetchThreadsAsync(gen, rp.Owner, rp.Name, pr.Number) })
+		s.goBG(func() { s.fetchStatus(gen, rp.Owner, rp.Name, pr.Number) })
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "note": note, "state": s.snapshotState()})
 }

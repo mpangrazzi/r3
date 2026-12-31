@@ -36,6 +36,10 @@ _Avoid_: AI Map
 The note under a Code Area saying what the Reviewer should check there, marked ⚑. The Overview writes it; without one, r3 derives it from the Code Area's risks and Signals. It may end with "Your rule:" and a check that comes from one of the Reviewer's own rules. The code calls it `Why` (`analysis.Theme.Why`).
 _Avoid_: Why (in UI text), risk note
 
+**Status**:
+What GitHub says about the PR at the moment r3 asks: its checks, conflicts with the base branch, and review decision. It is never saved, and what GitHub does not say r3 does not mention.
+_Avoid_: CI (checks are only a part of it), state
+
 ## Acting on a PR
 
 **Insight**:

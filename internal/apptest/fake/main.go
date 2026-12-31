@@ -2,7 +2,7 @@
 // It is installed under the tool's name. Each run appends its args, stdin and
 // working directory to $R3_FAKE_DIR/<name>.calls and answers with the first
 // canned reply in $R3_FAKE_DIR/<name>.replies whose Args are a prefix of its
-// own args, after writing the reply's Files into its working directory, as
+// own args and whose Has is in them, after writing the reply's Files into its working directory, as
 // an Edit agent would.
 package main
 
@@ -13,11 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
 type reply struct {
 	Args   []string
+	Has    string
 	Stdout string
 	Stderr string
 	Code   int
@@ -56,7 +58,7 @@ func main() {
 		json.Unmarshal(b, &replies)
 	}
 	for _, r := range replies {
-		if len(r.Args) <= len(args) && slices.Equal(r.Args, args[:len(r.Args)]) {
+		if len(r.Args) <= len(args) && slices.Equal(r.Args, args[:len(r.Args)]) && strings.Contains(strings.Join(args, " "), r.Has) {
 			time.Sleep(r.Delay)
 			for name, content := range r.Files {
 				os.MkdirAll(filepath.Dir(name), 0o755)

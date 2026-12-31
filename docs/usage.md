@@ -27,6 +27,8 @@ From any selection you can:
 - Ask an agent for an **Edit**. The agent works in its own worktree. You review its diff, then send it as a GitHub suggestion or as a pushed commit.
 - Start a **Preset**, your saved review instructions, as a background **Agent Session**, read its Findings in r3, then turn them into Draft Comments or have the session fix them.
 
+The header shows the PR's **Status** on GitHub: checks failing, running or passed, conflicts with the base branch, changes requested or approved, and `new commits: ctrl+r` when the head you read is no longer the latest. r3 says nothing about what it cannot find out, for example when your token may not read checks.
+
 Reviewed marks follow the content of each Change. After a force-push, you reread only what changed. You submit the Review from the terminal.
 
 [GLOSSARY.md](../GLOSSARY.md) defines each term.
@@ -185,8 +187,8 @@ The main keys:
 | `c`, `S`, `v`, `X` twice | Draft Comment, suggested change, select lines, delete the Draft Comment at the cursor in code |
 | `r` `R`, `>` | Reply to or resolve a thread, go to the next open thread |
 | `P` | Pending Review: edit, delete (`x`), open in `$EDITOR` (`o`), or submit with a verdict |
-| `Y` twice | Approve the PR on GitHub, with your pending Review's Draft Comments and summary. GitHub does not let you approve your own PR. |
-| `M` twice | Approve, then merge with your default merge method for the repository. r3 merges only if the PR's head is still the one you see. On your own PR, r3 merges without approving, so submit your Draft Comments with `P` first. |
+| `Y` twice | Approve the PR on GitHub, with your pending Review's Draft Comments and summary. The first `Y` asks GitHub for the Status again and says what speaks against it, such as `checks failing · 4 unread (1 Noise)`: the Changes you have not marked as reviewed, Noise included. It never stops the second. GitHub does not let you approve your own PR. |
+| `M` twice | The same warnings, then approve and merge with your default merge method for the repository. r3 merges only if the PR's head is still the one you see. On your own PR, r3 merges without approving, so submit your Draft Comments with `P` first. |
 | `space`, `1`-`8`, `w` | Open the Insight drawer, run an Insight, widen its scope |
 | `[` `]`, `f`, `C` | Step through Findings, turn one into an Edit or a Draft Comment |
 | `e`, `E`, `a`, `X` twice, `t` | Start an Edit, show the next one, accept, discard (press `X` twice in the Edit preview or Deliver pane), retry |

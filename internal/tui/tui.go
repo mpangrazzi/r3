@@ -65,6 +65,7 @@ type Model struct {
 	lexers    map[string]chroma.Lexer // cached per file path
 	fileLines map[string][]string     // cached head-side file lines for expanded Changes
 	th        threadState
+	gs        github.Status     // what GitHub last said of the PR: see status.go
 	rv        reviewState       // Draft Comments and submit: see review.go
 	acting    map[string]string // what a Y or M GitHub has not answered is doing, by the PR's reviewState.key
 	// screen and inbox: see inbox.go. inbox is nil when r3 opened a PR directly.
@@ -163,10 +164,10 @@ func (m *Model) Init() tea.Cmd {
 		pruned = func() tea.Msg { app.Prune(r, keep); return nil }
 	}
 	if wt := m.wt; wt.Path != "" { // from the cache: paint it, then ask GitHub
-		return tea.Batch(func() tea.Msg { return checkedOutMsg{wt: wt} }, m.loadThreads(), m.refresh(), pruned, m.ensureSpinner())
+		return tea.Batch(func() tea.Msg { return checkedOutMsg{wt: wt} }, m.loadThreads(), m.loadStatus(), m.refresh(), pruned, m.ensureSpinner())
 	}
 	r, pr := m.repo, m.pr
-	return tea.Batch(m.loadThreads(), func() tea.Msg {
+	return tea.Batch(m.loadThreads(), m.loadStatus(), func() tea.Msg {
 		wt, err := app.CheckoutPR(r, pr)
 		return checkedOutMsg{wt, err}
 	}, pruned, m.ensureSpinner())
@@ -275,6 +276,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		clear(m.fileLines)
 		m.replaceReview(msg.review)
 		return m, msg.symbols
+	case statusMsg:
+		if msg.key == m.prKey() {
+			m.gs = msg.st
+		}
 	case refreshedMsg:
 		return m, m.refreshed(msg)
 	case symbolsMsg:
@@ -487,6 +492,7 @@ func (m *Model) resetForPR(pr github.PR, wt repo.Worktree) tea.Cmd {
 	m.disarm()
 	m.screen = reviewScreen
 	m.th = threadState{}
+	m.gs = github.Status{}
 	m.invalidateThreads()
 	m.rv = reviewState{edit: -1}
 	m.rd = reviewedState{}
@@ -783,6 +789,7 @@ func (m *Model) header() string {
 			prog = "  " + progressBar(ov.Done, ov.Total, 8) + prog
 		}
 	}
+	prog += m.statusTag()
 	stats := fmt.Sprintf("+%d -%d", m.pr.Additions, m.pr.Deletions)
 	suffix := dim.Render(fmt.Sprintf(" @%s · %s · %d %s", m.pr.Author, stats, m.pr.Files, plural(m.pr.Files, "file"))) + prog + m.editTag() + m.agentTag()
 	prefix := fmt.Sprintf("#%d ", m.pr.Number)
@@ -858,7 +865,7 @@ func (m *Model) recordCodeLines(rowOf []int, top, ih int) {
 func (m *Model) overlayStatus() string {
 	p := currentPalette
 	if m.armed != "" && m.armedNote != "" {
-		return barLine(dim.Render(" "+m.armedNote), m.w, p.footerBG)
+		return barLine(dim.Render(" "+m.armedLine()), m.w, p.footerBG)
 	}
 	if m.note != "" {
 		return barLine(dim.Render(" "+m.note), m.w, p.footerBG)
@@ -905,7 +912,7 @@ func fitKeycaps(primary, secondary, tail []string, w int) string {
 func (m *Model) statusWith(curThread *github.Thread, hasThread bool) string {
 	p := currentPalette
 	if m.armed != "" && m.armedNote != "" {
-		return barLine(dim.Render(" "+m.armedNote), m.w, p.footerBG)
+		return barLine(dim.Render(" "+m.armedLine()), m.w, p.footerBG)
 	}
 	if s := m.editStatus(); s != "" {
 		return barLine(s, m.w, p.footerBG)

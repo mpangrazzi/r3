@@ -969,6 +969,15 @@
     renderKeybar();
   }
 
+  // approvalNotes lists what speaks against approving now.
+  function approvalNotes(st) {
+    const notes = (st.status || []).filter((f) => f.against).map((f) => f.text);
+    if (st.unread > 0) {
+      notes.push(`${st.unread} unread` + (st.unread_noise > 0 ? ` (${st.unread_noise} Noise)` : ''));
+    }
+    return notes;
+  }
+
   function renderKeybar() {
     const st = ui.state;
     els.keybar.textContent = '';
@@ -982,7 +991,8 @@
     }
     if (ui.armedKey === 'Y') {
       els.keybar.className = 'keybar is-armed';
-      els.keybar.appendChild(el('span', { text: `Press Y again to approve #${st.pr ? st.pr.number : ''} on GitHub (any other key cancels)` }));
+      const against = approvalNotes(st).map((n) => ' · ' + n).join('');
+      els.keybar.appendChild(el('span', { text: `Press Y again to approve #${st.pr ? st.pr.number : ''} on GitHub (any other key cancels)${against}` }));
       return;
     }
     if (ui.armedKey === 'X') {
@@ -1114,6 +1124,10 @@
         el('span', { class: 'stat-del', text: `-${st.pr.deletions}` })
       ));
 
+      for (const f of (st.status || [])) {
+        els.topbarMeta.appendChild(el('span', { class: 'pill' + (f.against ? ' pill-risk' : ''), text: f.text }));
+      }
+
       els.tabMap.setAttribute('aria-selected', String(ui.prTab === 'map'));
       els.tabDiff.setAttribute('aria-selected', String(ui.prTab === 'diff'));
 
@@ -1145,7 +1159,7 @@
         els.btnApprove.textContent = 'Approve';
         els.btnApprove.className = 'btn btn-primary btn-sm';
       } else if (ui.armedKey === 'Y') {
-        els.btnApprove.title = 'Click again or press Y to approve this PR on GitHub';
+        els.btnApprove.title = ['Click again or press Y to approve this PR on GitHub', ...approvalNotes(st)].join(' · ');
         els.btnApprove.textContent = 'Confirm Approve?';
         els.btnApprove.className = 'btn btn-confirm btn-sm';
       } else {
@@ -3416,6 +3430,12 @@
     if (ui.approving || !st || !st.pr || st.is_commit || st.pr.viewer_did_author) return;
     if (ui.armedKey !== 'Y') {
       armKey('Y');
+      // GitHub may have moved on since the PR opened. Not knowing stops nothing.
+      api('/api/pr/status', { method: 'POST' }).then((next) => {
+        if (applyState(next) === null) return;
+        renderTopbar(next);
+        renderKeybar();
+      }).catch(() => {});
       return;
     }
     ui.approving = true;

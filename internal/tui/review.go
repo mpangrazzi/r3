@@ -66,7 +66,7 @@ type actedMsg struct {
 
 // sync loads the Draft of the PR on screen, resetting state when the PR changes.
 func (m *Model) syncDraft() {
-	key := fmt.Sprintf("%s/%s#%d", m.repo.Owner, m.repo.Name, m.pr.Number)
+	key := m.prKey()
 	if m.rv.key == key {
 		return
 	}
@@ -393,7 +393,7 @@ func (m *Model) acted(msg actedMsg) tea.Cmd {
 		return save
 	}
 	rv.note = msg.note
-	return tea.Batch(save, m.loadThreads())
+	return tea.Batch(save, m.loadThreads(), m.loadStatus())
 }
 
 // busyActing notes that GitHub has yet to answer an earlier Y or M on this PR.
@@ -438,7 +438,7 @@ func (m *Model) approve() tea.Cmd {
 		m.note = "GitHub does not let the author approve their own PR"
 		return nil
 	case !m.twice("Y", fmt.Sprintf("approves #%d%s", m.pr.Number, m.withDrafts())):
-		return nil
+		return m.loadStatus()
 	}
 	key, path := m.startActing(verb), m.rv.path
 	r, pr, d, had := m.repo, m.pr, m.rv.draft, m.outcomes()
@@ -473,7 +473,7 @@ func (m *Model) merge() tea.Cmd {
 		what = fmt.Sprintf("merges #%d", m.pr.Number)
 	}
 	if !m.twice("M", what) {
-		return nil
+		return m.loadStatus()
 	}
 	key, path := m.startActing(verb), m.rv.path
 	r, pr, d, had := m.repo, m.pr, m.rv.draft, m.outcomes()

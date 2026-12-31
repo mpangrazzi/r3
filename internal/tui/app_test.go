@@ -61,8 +61,8 @@ func TestNavigateThemesAndChangesByKeys(t *testing.T) {
 	expect(t, s.Frame(), []string{"▸ widget"}, []string{"│      Large"})
 
 	gh := h.Calls("gh")
-	if len(gh) != 2 || !calledPrefix(gh, apptest.MetaArgs(7)...) {
-		t.Errorf("want exactly one PR query (metadata, push access, stack) and the thread fetch, got %v", gh)
+	if len(gh) != 3 || !calledPrefix(gh, apptest.MetaArgs(7)...) {
+		t.Errorf("want exactly one PR query (metadata, push access, stack), the thread fetch and the status fetch, got %v", gh)
 	}
 }
 

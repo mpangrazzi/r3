@@ -47,9 +47,11 @@ type PR struct {
 
 // Reply is a canned answer a fake tool gives when its args start with Args,
 // after waiting Delay. Files (path relative to its working directory →
-// content) are written first, as an Edit agent would.
+// content) are written first, as an Edit agent would. Has, when set, must also
+// be somewhere in the args: a field name tells one GraphQL query from another.
 type Reply struct {
 	Args           []string
+	Has            string
 	Stdout, Stderr string
 	Code           int
 	Delay          time.Duration
@@ -243,6 +245,15 @@ func (h *Harness) PRStates(states map[int]string) {
 	}
 	h.Reply("gh", Reply{Args: []string{"api", "graphql", "-f", "owner=" + Owner, "-f", "repo=" + Repo, "-f"},
 		Stdout: `{"data":{"repository":{` + strings.Join(fields, ",") + `}}}`})
+}
+
+// Status sets what gh answers r3's query for the PR's Status at its current
+// head: the checks' rollup state, mergeable and the review decision.
+func (h *Harness) Status(checks, mergeable, decision string) {
+	h.t.Helper()
+	h.Reply("gh", Reply{Args: []string{"api", "graphql"}, Has: "statusCheckRollup", Stdout: fmt.Sprintf(
+		`{"data":{"repository":{"pullRequest":{"headRefOid":%q,"mergeable":%q,"reviewDecision":%q,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":%q}}}]}}}}}`,
+		h.meta["headRefOid"], mergeable, decision, checks)})
 }
 
 // SlowNetwork makes every default gh answer (auth, PR metadata, threads) and

@@ -544,7 +544,8 @@ func stepVerify(env *verifyEnv, m *Model, g *verifyGhost, act verifyAction) (inv
 	}
 
 	if act == actKeyY || act == actKeyM {
-		if cmd != nil {
+		// The press that arms has a command too: it only asks for the PR's Status.
+		if cmd != nil && m.armed != keyName {
 			if prevArmed != keyName || !prevGhost.armedFresh || prevGhost.armedPR != prevPR || prevGhost.armedHead != prevHead {
 				return "NoApproveOrMergeOnStaleOrDisarmedHead [" + prevGhost.armedBreak + "]", fmt.Sprintf(
 					"executed %s on PR #%d head %q with prevArmed=%q armedPR=%d armedHead=%q armedFresh=%t",
