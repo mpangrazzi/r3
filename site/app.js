@@ -1,4 +1,4 @@
-// r3 site: frame sizing, the hero session, tabs, copy buttons and the Code Area picker.
+// r3 site: frame sizing, the hero session, tabs, copy buttons, the map and the Code Area picker.
 (() => {
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -60,11 +60,14 @@
   }
   light($('.areas button[aria-pressed="true"]', versus));
 
-  // Reveal sections as they scroll in.
-  const io = new IntersectionObserver(es => es.forEach(e => {
-    if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
-  }), { rootMargin: '0px 0px -8% 0px' });
-  $$('.reveal').forEach(el => io.observe(el));
+  // The map: a block or its name shows what to watch for in that Code Area.
+  const names = $$('.legend button');
+  const pick = n => {
+    for (const el of names) el.setAttribute('aria-pressed', el.dataset.n === n);
+    for (const el of $$('.map .room')) el.classList.toggle('on', el.dataset.n === n);
+    $('#map-note').textContent = names.find(b => b.dataset.n === n).dataset.note;
+  };
+  for (const el of [...names, ...$$('.map .room')]) el.addEventListener('click', () => pick(el.dataset.n));
 
   // Hero: type an install and a real r3 session, then play the captured frames.
   const term = $('#hero-term');
@@ -74,8 +77,10 @@
   const chip = $('.keystroke', term);
   const tpl = (set, name) => $(`#hero-frames template[data-set="${set}"][data-frame="${name}"]`);
   const SPIN = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']; // r3's spinner, 140 ms a frame
-  const PALETTES = ['textual-dark', 'tokyo-night', 'catppuccin', 'gruvbox', 'github-light'];
-  let palette = 'textual-dark';
+  const PALETTES = ['paper', 'paper-night', 'textual-dark', 'tokyo-night', 'catppuccin', 'gruvbox', 'github-light'];
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  const ownPalette = () => dark.matches ? 'paper-night' : 'paper'; // the page's own
+  let palette = ownPalette();
   let run = 0;
   let spinTimer = 0;
 
@@ -96,10 +101,11 @@
   };
   const setPalette = name => {
     palette = name;
-    if (name === 'textual-dark') { show('done'); colors(); }
+    // one frame holds both paper palettes, with light-dark()
+    screen.style.colorScheme = { paper: 'light', 'paper-night': 'dark' }[name] || '';
+    if (name.startsWith('paper')) { show('done'); colors(); }
     else { show(name); const t = tpl('wide', name); colors(t.dataset.fg, t.dataset.bg); }
     for (const b of $$('.palettes button')) b.setAttribute('aria-pressed', b.dataset.palette === name);
-    term.classList.toggle('light', name === 'github-light');
   };
   const press = k => {
     chip.innerHTML = '';
@@ -112,7 +118,7 @@
     const id = ++run;
     const live = () => id === run;
     const sleep = ms => new Promise(r => setTimeout(r, ms));
-    setPalette('textual-dark');
+    setPalette(ownPalette());
     chip.innerHTML = '';
     const lines = [];
     const PS = '<span class="sh-ps">~/r3</span> <span class="sh-dim">$</span> ';
@@ -147,7 +153,11 @@
 
   $('#replay').addEventListener('click', play);
   for (const b of $$('.palettes button')) b.addEventListener('click', () => { run++; chip.innerHTML = ''; setPalette(b.dataset.palette); });
-  if (!reduced.matches) play();
+  dark.addEventListener('change', () => { if (palette.startsWith('paper')) { run++; chip.innerHTML = ''; setPalette(ownPalette()); } });
+  setPalette(ownPalette());
+  if (!reduced.matches) { // play once most of the terminal is on screen
+    new IntersectionObserver((es, io) => { if (es.some(e => e.isIntersecting)) { io.disconnect(); if (!run) play(); } }, { threshold: 0.5 }).observe(term);
+  }
   else $('#replay').textContent = '▶ play';
 
   // T cycles the hero's colors, like in r3.
