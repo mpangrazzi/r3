@@ -294,10 +294,29 @@ func (r *Repo) Diff(w Worktree) (string, error) {
 		"--src-prefix=a/", "--dst-prefix=b/", w.Base, w.Head)...)
 }
 
-// LineDiff is the patch of one file between two commits, with no context lines.
-func (r *Repo) LineDiff(from, to, path string) (string, error) {
+// Renames maps the old name of each file renamed between two commits to its new one.
+func (r *Repo) Renames(from, to string) (map[string]string, error) {
+	out, err := gitRaw(r.Dir, append(slices.Clone(noAttributes), "-c", "diff.renameLimit=1000",
+		"diff-tree", "-r", "-z", "--name-status", "--find-renames", "--diff-filter=R", from, to)...)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	for f := strings.Split(out, "\x00"); len(f) >= 3; f = f[3:] { // R100, old, new
+		names[f[1]] = f[2]
+	}
+	return names, nil
+}
+
+// LineDiff is the patch of one file between two commits, with no context
+// lines. oldPath is its name in from.
+func (r *Repo) LineDiff(from, to, oldPath, path string) (string, error) {
+	renames := "--no-renames"
+	if oldPath != path {
+		renames = "--find-renames"
+	}
 	return gitRaw(r.Dir, append(slices.Clone(noAttributes), "--literal-pathspecs", "diff-tree", "-r", "-p", "-U0", "--text", "--full-index", "--no-textconv", "--no-color",
-		"--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", from, to, "--", path)...)
+		"--no-ext-diff", renames, "--src-prefix=a/", "--dst-prefix=b/", from, to, "--", oldPath, path)...)
 }
 
 // ReadTreeFiles reads regular file blobs directly under dir at rev, ignoring

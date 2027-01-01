@@ -134,3 +134,27 @@ func TestSubmitDoesNotRepeatAReviewThatWentOutAfterAll(t *testing.T) {
 		t.Errorf("third submit = %v", err)
 	}
 }
+
+// The draft leaves the disk only when GitHub has answered: until then a second
+// r3 still has the same comments to send.
+func TestTwoR3sDoNotSubmitAtOnce(t *testing.T) {
+	const reviews = "repos/acme/widgets/pulls/8/reviews"
+	h := apptest.New(t, apptest.PR{Number: 8, Base: map[string]string{"a.go": "package a\n"}, Head: map[string]string{"a.go": "package b\n"}})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", reviews, "-X", "POST"}, Stdout: `{"id":57}`, Delay: 2 * time.Second})
+	h.Reply("gh", apptest.Reply{Args: []string{"api", reviews + "/57/events"}})
+	submit := func() error {
+		_, err := app.Submit(&repo.Repo{Owner: "acme", Name: "widgets"}, github.PR{Number: 8, HeadSHA: "abc"}, "COMMENT", "ok", app.Draft{}, nil)
+		return err
+	}
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() { errs <- submit() }()
+	}
+	a, b := <-errs, <-errs // the refused one is first
+	if a == nil || !strings.Contains(a.Error(), "another r3 is submitting") || b != nil {
+		t.Errorf("got %v and %v", a, b)
+	}
+	if err := submit(); err != nil {
+		t.Errorf("afterwards: %v", err)
+	}
+}

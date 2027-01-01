@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"encoding/gob"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -97,7 +98,15 @@ func WriteGob(path string, v any) error {
 // unlock, so that one can read a file, change it and write it back. It gives up
 // on a process that keeps the lock for a second. The kernel unlocks after a
 // crash.
-func Lock(path string) (unlock func(), err error) {
+func Lock(path string) (unlock func(), err error) { return lock(path, 50) }
+
+// ErrLocked says that another r3 process, or this one, holds a lock.
+var ErrLocked = errors.New("another r3 is writing")
+
+// TryLock is Lock without the wait.
+func TryLock(path string) (unlock func(), err error) { return lock(path, 0) }
+
+func lock(path string, tries int) (unlock func(), err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
@@ -107,9 +116,9 @@ func Lock(path string) (unlock func(), err error) {
 	}
 	// Any other error means the file system has no locks: write without one.
 	for try := 0; syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == syscall.EWOULDBLOCK; try++ {
-		if try == 50 {
+		if try == tries {
 			dir.Close()
-			return nil, fmt.Errorf("another r3 is writing %s", path)
+			return nil, fmt.Errorf("%w %s", ErrLocked, path)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

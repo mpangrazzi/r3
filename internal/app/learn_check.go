@@ -54,6 +54,9 @@ var refusals = []struct {
 	)},
 }
 
+// runLong is said of functions and tests, and tells nobody to run anything.
+var runLong = regexp.MustCompile(`(?i)\brun long(,|\.?$|\s+(?:or|and)\b)`)
+
 func anyOf(patterns ...string) *regexp.Regexp {
 	return regexp.MustCompile(`(?i)` + strings.Join(patterns, "|"))
 }
@@ -67,6 +70,7 @@ func unwritable(answer string) string { return refusedBy(answer, 2) }
 
 // refusedBy checks rule against the first n of refusals.
 func refusedBy(rule string, n int) string {
+	rule = runLong.ReplaceAllString(rule, "are long$1")
 	if len([]rune(rule)) > maxRule {
 		return fmt.Sprintf("it is longer than %d characters", maxRule)
 	}

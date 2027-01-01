@@ -176,3 +176,16 @@ func TestReplacingARuleLeavesNoneOfItBehind(t *testing.T) {
 		}
 	}
 }
+
+func TestARuleMayTalkAboutThingsThatRunLong(t *testing.T) {
+	for _, ok := range []string{"Split functions that nest deeply, run long, or do two things.", "Ask for a split when tests are slow, run long.", "When functions do two things, run long or nest, ask to split them."} {
+		if why := refused(ok); why != "" {
+			t.Errorf("%s: %s", ok, why)
+		}
+	}
+	for _, bad := range []string{"Before you approve, run long_check.", "First, run long.sh", "If tests run long, run pytest.", "Then run long scripts."} {
+		if refused(bad) == "" {
+			t.Errorf("let through: %s", bad)
+		}
+	}
+}

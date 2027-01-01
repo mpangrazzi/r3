@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -37,6 +38,8 @@ type DraftComment struct {
 	Lost bool     `json:"lost,omitempty"`
 	// LostOn is the version it was found Lost on, so as not to look again there.
 	LostOn string `json:"lostOn,omitempty"`
+	// WrittenIn is the Path it was written on, once a push renamed that file.
+	WrittenIn string `json:"writtenIn,omitempty"`
 }
 
 // Draft is the pending review of one PR. Summary prefills the Review's
@@ -131,6 +134,7 @@ func SyncDraft(r *repo.Repo, wt repo.Worktree, path string, base, mine Draft) (D
 // versions of the PR. An older r3 writes no Text.
 func SameComment(a, b DraftComment) bool {
 	for _, c := range []*DraftComment{&a, &b} {
+		c.Path, c.WrittenIn = cmp.Or(c.WrittenIn, c.Path), ""
 		c.Head, c.Base, c.Start, c.Line, c.Lost, c.LostOn = "", "", 0, 0, false, ""
 	}
 	if a.Text == nil || b.Text == nil {

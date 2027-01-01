@@ -12,7 +12,7 @@ import (
 )
 
 // Reanchor is d with each comment on the line of wt its code moved to, or Lost.
-// One from an older r3, with no Head, is taken to be on wt's lines. A comment
+// One from an older r3, with no Head, is taken to be on wt's lines.
 // On an error d is as it was, and Ready refuses what is on another version.
 // ponytail: runs git while the UI waits, once per version of the PR, and only with comments
 // to move; do it in the background if a huge diff makes that felt.
@@ -34,9 +34,17 @@ func Reanchor(r *repo.Repo, wt repo.Worktree, d Draft) (Draft, error) {
 		return d, err
 	}
 	defer blobs.Close()
+	renames := map[string]map[string]string{} // by the commit they start from
 	for i, c := range d.Comments {
 		if !c.on(wt) {
-			d.Comments[i] = reanchor(r, wt, files, blobs, c)
+			was := c.Path
+			if _, ok := files[was]; !ok && c.Head != wt.Head {
+				if renames[c.Head] == nil { // on an error, none: the comment is lost
+					renames[c.Head], _ = r.Renames(c.Head, wt.Head)
+				}
+				c.Path = cmp.Or(renames[c.Head][was], was)
+			}
+			d.Comments[i] = reanchor(r, wt, files, blobs, c, was)
 		}
 	}
 	return d, nil
@@ -62,13 +70,18 @@ func (c DraftComment) on(wt repo.Worktree) bool {
 	return c.Head == wt.Head && c.Base == wt.Base && c.Text != nil
 }
 
-func reanchor(r *repo.Repo, wt repo.Worktree, files map[string]analysis.FileLines, blobs *repo.Blobs, c DraftComment) DraftComment {
+// reanchor is c on wt's lines, or Lost. Its Path is the file's name in wt, and
+// was the name it had.
+func reanchor(r *repo.Repo, wt repo.Worktree, files map[string]analysis.FileLines, blobs *repo.Blobs, c DraftComment, was string) DraftComment {
 	f := files[c.Path]
 	from, to, path, shown := c.Head, wt.Head, c.Path, f.Right
+	oldPath := was
 	if c.Side == "LEFT" {
 		from, to, path, shown = c.Base, wt.Base, f.Old, f.Left
+		oldPath = path
 	}
 	lost := c
+	lost.Path = was
 	lost.Lost, lost.LostOn = true, wt.Base+".."+wt.Head
 	if len(shown) == 0 {
 		return lost
@@ -80,7 +93,7 @@ func reanchor(r *repo.Repo, wt repo.Worktree, files map[string]analysis.FileLine
 	text := strings.Split(string(blobs.Get(to, path)), "\n")
 	at := func(line int) int { return line }
 	if from != to {
-		moved, err := r.LineDiff(from, to, path)
+		moved, err := r.LineDiff(from, to, oldPath, path)
 		if err == nil {
 			at, err = analysis.LineMap(moved)
 		}
@@ -101,6 +114,9 @@ func reanchor(r *repo.Repo, wt repo.Worktree, files map[string]analysis.FileLine
 	c.Head, c.Base, c.Lost, c.LostOn, c.Line = wt.Head, wt.Base, false, "", to1+n-1
 	if c.Start != 0 {
 		c.Start = to1
+	}
+	if c.Path != was {
+		c.WrittenIn = cmp.Or(c.WrittenIn, was)
 	}
 	c.Text = slices.Clone(text[to1-1 : to1-1+n])
 	return c

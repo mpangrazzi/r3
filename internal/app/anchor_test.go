@@ -191,3 +191,42 @@ func TestALostCommentIsNotLookedForAgain(t *testing.T) {
 		t.Errorf("not found again on its own version: %+v, %v", d, err)
 	}
 }
+
+func TestACommentFollowsItsRenamedFile(t *testing.T) {
+	base := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	head := []string{"a", "b", "NEW", "d", "e", "f", "g", "h"}
+	moved := append([]string{"top"}, head...)
+	cut := []string{"a", "b", "d", "e", "f", "g", "h"}
+	r, ids := commits(t, tree{"old [1].go": base}, tree{"old [1].go": head}, tree{"new.go": moved}, tree{"old [1].go": cut}, tree{"new.go": cut})
+	at := func(head int) repo.Worktree { return repo.Worktree{Base: ids[0], Head: ids[head]} }
+	for _, tt := range []struct {
+		c              DraftComment
+		from, to, line int
+	}{
+		{DraftComment{Side: "RIGHT", Line: 3, Text: []string{"NEW"}}, 1, 2, 4},
+		{DraftComment{Side: "RIGHT", Start: 3, Line: 4, Text: []string{"NEW", "d"}}, 1, 2, 5},
+		{DraftComment{Side: "LEFT", Line: 3, Text: []string{"c"}}, 3, 4, 3},
+	} {
+		c := tt.c
+		c.Path, c.Body, c.Base, c.Head = "old [1].go", "x", ids[0], ids[tt.from]
+		was := Draft{Comments: []DraftComment{c}}
+		d, err := Reanchor(r, at(tt.to), was)
+		if got := d.Comments[0]; err != nil || got.Lost || got.Path != "new.go" || got.Line != tt.line || d.Ready(ids[tt.to]) != nil {
+			t.Errorf("%s: %+v, %v", c.Side, got, err)
+			continue
+		}
+		// Another r3 may still be on the version before the rename.
+		if !d.Same(was) || len(was.Without(d).Comments) != 0 {
+			t.Errorf("%s: no longer the same comment", c.Side)
+		}
+		if back, _ := Reanchor(r, at(tt.from), d); back.Comments[0].Path != c.Path || back.Comments[0].Line != c.Line || !back.Same(was) {
+			t.Errorf("%s: not back: %+v", c.Side, back.Comments[0])
+		}
+	}
+	// Deleted, with nothing like it: still lost.
+	r, ids = commits(t, tree{"a.go": base}, tree{"a.go": head}, tree{"b.go": {"other"}})
+	d, _ := Reanchor(r, at(2), Draft{Comments: []DraftComment{{Path: "a.go", Side: "RIGHT", Line: 3, Text: []string{"NEW"}, Base: ids[0], Head: ids[1]}}})
+	if !d.Comments[0].Lost || d.Comments[0].Path != "a.go" {
+		t.Errorf("not lost: %+v", d.Comments[0])
+	}
+}

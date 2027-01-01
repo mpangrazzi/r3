@@ -81,6 +81,15 @@ func Submit(r *repo.Repo, pr github.PR, event, body string, d Draft, had []Findi
 	if err := d.Ready(pr.HeadSHA); err != nil {
 		return "", err
 	}
+	// Until GitHub answers, another r3 still has the same comments to send.
+	if path, err := store.State("submitting", r.Owner, r.Name, strconv.Itoa(pr.Number), "lock"); err == nil {
+		unlock, err := store.TryLock(path)
+		if errors.Is(err, store.ErrLocked) {
+			return "", errors.New("another r3 is submitting a Review of this PR: wait for it, then look at what is left to send")
+		} else if err == nil {
+			defer unlock()
+		}
+	}
 	id, err := github.SubmitReview(r.Owner, r.Name, pr.Number, pr.HeadSHA, event, body, d.ToReview())
 	if err != nil {
 		return "", err
