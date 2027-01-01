@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/apptest"
 	"github.com/mpangrazzi/r3/internal/tui"
@@ -139,7 +140,7 @@ func TestPaletteSwitchesChangeTerminalDefaults(t *testing.T) {
 	defer in.Close()
 	in.Update(tea.WindowSizeMsg{Width: 100, Height: 25})
 	seen := map[color.RGBA]bool{}
-	for range 5 {
+	for range 7 {
 		v := in.View()
 		if v.BackgroundColor == nil || v.ForegroundColor == nil {
 			t.Fatal("terminal colors missing")
@@ -148,8 +149,8 @@ func TestPaletteSwitchesChangeTerminalDefaults(t *testing.T) {
 		seen[bg] = true
 		in.Update(tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
 	}
-	if len(seen) != 5 || !seen[color.RGBA{255, 255, 255, 255}] {
-		t.Errorf("expected five backgrounds including GitHub Light, got %v", seen)
+	if len(seen) != 7 || !seen[color.RGBA{255, 255, 255, 255}] {
+		t.Errorf("expected seven backgrounds including GitHub Light, got %v", seen)
 	}
 }
 
@@ -277,4 +278,32 @@ func TestOverlayMouseWheelScrollsHelp(t *testing.T) {
 	if before == after {
 		t.Errorf("expected mouse wheel over help overlay to scroll")
 	}
+}
+
+// The number's tile ends the row's bold, so the title needs its own. T reaches
+// both paper palettes, and r3 opens with the last one chosen.
+func TestPaperPaletteInTheTree(t *testing.T) {
+	h := apptest.New(t, widgets)
+	s := h.Open("7", 120, 32)
+	s.Keys("h", "T", "T", "T", "T", "T")
+	expect(t, s.Frame(), []string{"Colors: Paper"}, []string{"Paper Night"})
+	title := func(s *apptest.Screen) string {
+		for l := range strings.SplitSeq(s.Styled(), "\n") {
+			if strings.Contains(ansi.Strip(l), "▶ ▸ 1 ") {
+				l, _, _ = strings.Cut(l, "reviewed") // the tree's half of the row
+				return l
+			}
+		}
+		t.Fatalf("no selected Code Area:\n%s", s.Frame())
+		return ""
+	}
+	if l := title(s); !strings.Contains(l, "\x1b[1mwidget") {
+		t.Errorf("selected Code Area is not bold: %q", l)
+	}
+	s.Keys("T")
+	expect(t, s.Frame(), []string{"Colors: Paper Night"}, nil)
+	s.Close()
+	s = h.Open("7", 120, 32)
+	s.Keys("T") // the first palette comes after the last
+	expect(t, s.Frame(), []string{"Colors: Textual Dark"}, nil)
 }

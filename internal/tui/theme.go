@@ -3,6 +3,8 @@ package tui
 import (
 	"fmt"
 	"image/color"
+	"math"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -51,7 +53,25 @@ type palette struct {
 	warnColor     color.Color
 	scrollTrack   color.Color
 	scrollThumb   color.Color
+
+	// Only the paper palettes set these. A strip makes panels square, with the
+	// title on a filled bar.
+	strip, stripInk         color.Color // the focused panel's title bar
+	stripIdle, stripIdleInk color.Color
+	live                    color.Color   // fill of the GOAL tag and the main keys
+	areaTiles               []color.Color // fills behind a Code Area's number, in turn
 }
+
+// paperTiles number the Code Areas. None is close to the live amber. An
+// Overview has about six Code Areas; after six the colors repeat.
+var paperTiles = []color.Color{
+	lipgloss.Color("#93a2e3"), lipgloss.Color("#e08a63"), lipgloss.Color("#c576bd"), lipgloss.Color("#7fb3a6"), lipgloss.Color("#c9b06a"), lipgloss.Color("#b39a7e"),
+}
+
+var tileInk = lipgloss.Color("#131d1f")
+
+// fewColors is set on a terminal with 16 colors or fewer, where cream turns red.
+var fewColors bool
 
 // builtinThemes is the ordered registry of UX + syntax color themes.
 var builtinThemes = []palette{
@@ -60,6 +80,8 @@ var builtinThemes = []palette{
 	catppuccinPalette(),
 	gruvboxPalette(),
 	githubLightPalette(),
+	paperPalette(),
+	paperNightPalette(),
 }
 
 var currentPalette = textualDarkPalette()
@@ -282,10 +304,104 @@ func githubLightPalette() palette {
 	}
 }
 
-// sgrColor reads the color of a 24-bit SGR background sequence such as
+// paperPalette is dark ink on cream paper: color is a fill behind ink, hardly
+// ever text, and amber is only for what is live.
+func paperPalette() palette {
+	return palette{
+		name:          "paper",
+		label:         "Paper",
+		chromaStyle:   "gruvbox-light",
+		dark:          false,
+		mainBG:        "\x1b[48;2;236;227;189m",
+		sidebarBG:     "\x1b[48;2;227;217;174m",
+		cardBG:        "\x1b[48;2;246;239;213m",
+		headerBGS:     "\x1b[48;2;211;199;147m",
+		footerBGS:     "\x1b[48;2;211;199;147m",
+		activeBG:      "\x1b[48;2;217;205;155m",
+		addBG:         "\x1b[48;2;211;223;169m",
+		delBG:         "\x1b[48;2;240;201;168m",
+		searchBG:      "\x1b[48;2;234;183;85m",
+		addWordBG:     "\x1b[48;5;150m",
+		delWordBG:     "\x1b[48;5;216m",
+		borderMuted:   lipgloss.Color("#a79a68"),
+		borderFocused: lipgloss.Color("#131d1f"),
+		headerBG:      lipgloss.Color("#d3c793"),
+		footerBG:      lipgloss.Color("#d3c793"),
+		tabActiveBG:   lipgloss.Color("#131d1f"),
+		tabActiveFG:   lipgloss.Color("#f6efd5"),
+		tabIdleFG:     lipgloss.Color("#4d4a30"),
+		keycapBG:      lipgloss.Color("#131d1f"),
+		keycapFG:      lipgloss.Color("#f6efd5"),
+		textPrimary:   lipgloss.Color("#131d1f"),
+		textMuted:     lipgloss.Color("#55513a"),
+		accentColor:   lipgloss.Color("#131d1f"),
+		cyanColor:     lipgloss.Color("#2c3f93"),
+		addColor:      lipgloss.Color("#2f5a16"),
+		delColor:      lipgloss.Color("#992417"),
+		warnColor:     lipgloss.Color("#7a3f00"),
+		scrollTrack:   lipgloss.Color("#b9ac79"),
+		scrollThumb:   lipgloss.Color("#131d1f"),
+		strip:         lipgloss.Color("#131d1f"),
+		stripInk:      lipgloss.Color("#f6efd5"),
+		stripIdle:     lipgloss.Color("#bfb27f"),
+		stripIdleInk:  lipgloss.Color("#2b2f22"),
+		live:          lipgloss.Color("#e3a53c"),
+		areaTiles:     paperTiles,
+	}
+}
+
+// paperNightPalette is the same style with cream ink on a dark desk.
+func paperNightPalette() palette {
+	return palette{
+		name:          "paper-night",
+		label:         "Paper Night",
+		chromaStyle:   "gruvbox",
+		dark:          true,
+		mainBG:        "\x1b[48;2;16;24;26m",
+		sidebarBG:     "\x1b[48;2;12;19;21m",
+		cardBG:        "\x1b[48;2;24;35;38m",
+		headerBGS:     "\x1b[48;2;27;39;42m",
+		footerBGS:     "\x1b[48;2;12;19;21m",
+		activeBG:      "\x1b[48;2;38;53;58m",
+		addBG:         "\x1b[48;2;34;56;31m",
+		delBG:         "\x1b[48;2;74;33;29m",
+		searchBG:      "\x1b[48;2;125;90;23m",
+		addWordBG:     "\x1b[48;5;22m",
+		delWordBG:     "\x1b[48;5;88m",
+		borderMuted:   lipgloss.Color("#3c4d4f"),
+		borderFocused: lipgloss.Color("#dbd0a2"),
+		headerBG:      lipgloss.Color("#1b272a"),
+		footerBG:      lipgloss.Color("#0c1315"),
+		tabActiveBG:   lipgloss.Color("#dbd0a2"),
+		tabActiveFG:   lipgloss.Color("#131d1f"),
+		tabIdleFG:     lipgloss.Color("#b4ad86"),
+		keycapBG:      lipgloss.Color("#2b3a3e"),
+		keycapFG:      lipgloss.Color("#efe5bf"),
+		textPrimary:   lipgloss.Color("#efe5bf"),
+		textMuted:     lipgloss.Color("#b0a984"),
+		accentColor:   lipgloss.Color("#efe5bf"),
+		cyanColor:     lipgloss.Color("#6fdde0"),
+		addColor:      lipgloss.Color("#b2cf74"),
+		delColor:      lipgloss.Color("#ff8a7a"),
+		warnColor:     lipgloss.Color("#f4c752"),
+		scrollTrack:   lipgloss.Color("#26353a"),
+		scrollThumb:   lipgloss.Color("#dbd0a2"),
+		strip:         lipgloss.Color("#dbd0a2"),
+		stripInk:      lipgloss.Color("#131d1f"),
+		stripIdle:     lipgloss.Color("#26353a"),
+		stripIdleInk:  lipgloss.Color("#b4ad86"),
+		live:          lipgloss.Color("#e3a53c"),
+		areaTiles:     paperTiles,
+	}
+}
+
+// sgrColor reads the color of a 24-bit or 256-color SGR background sequence such as
 // mainBG, or nil if it is not one.
 func sgrColor(sgr string) color.Color {
-	var r, g, b uint8
+	var r, g, b, n uint8
+	if _, err := fmt.Sscanf(sgr, "\x1b[48;5;%dm", &n); err == nil {
+		return lipgloss.Color(fmt.Sprint(n))
+	}
 	if _, err := fmt.Sscanf(sgr, "\x1b[48;2;%d;%d;%dm", &r, &g, &b); err != nil {
 		return nil
 	}
@@ -293,6 +409,13 @@ func sgrColor(sgr string) color.Color {
 }
 
 func applyPalette(p palette) {
+	if fewColors && p.strip != nil {
+		if p.dark {
+			p = textualDarkPalette()
+		} else {
+			p = githubLightPalette()
+		}
+	}
 	currentPalette = p
 	mainBGColor = sgrColor(p.mainBG)
 	dim = lipgloss.NewStyle().Foreground(p.textMuted)
@@ -306,6 +429,9 @@ func applyPalette(p palette) {
 	cachedChromaStyle = styles.Get(p.chromaStyle)
 	if cachedChromaStyle == nil {
 		cachedChromaStyle = styles.Get("monokai")
+	}
+	if p.strip != nil { // gruvbox's own colors are too faint on these backgrounds
+		cachedChromaStyle = readableOn(cachedChromaStyle, p)
 	}
 	borderMutedSty = lipgloss.NewStyle().Foreground(p.borderMuted)
 	borderFocusedSty = lipgloss.NewStyle().Foreground(p.borderFocused)
@@ -326,6 +452,10 @@ func applyPalette(p palette) {
 	scrollTrackStr = lipgloss.NewStyle().Foreground(p.scrollTrack).Render("│")
 	scrollThumbStr = lipgloss.NewStyle().Foreground(p.scrollThumb).Render("┃")
 	activePillStr = accent.Render("▎")
+	if p.live != nil {
+		goalTag = lipgloss.NewStyle().Background(p.live).Foreground(tileInk).Bold(true)
+		hotKeySty = goalTag
+	}
 }
 
 // setThemeByName activates a built-in UX + syntax theme by name.
@@ -357,14 +487,11 @@ func initTheme(flag string) {
 }
 
 func (m *Model) cycleColorTheme() (string, tea.Cmd) {
-	idx := 0
-	for i, p := range builtinThemes {
-		if p.name == currentPalette.name {
-			idx = (i + 1) % len(builtinThemes)
-			break
-		}
+	idx := slices.IndexFunc(builtinThemes, func(p palette) bool { return p.name == currentPalette.name })
+	next := builtinThemes[(idx+1)%len(builtinThemes)]
+	if fewColors && next.strip != nil {
+		next = builtinThemes[0] // the paper palettes are last
 	}
-	next := builtinThemes[idx]
 	applyPalette(next)
 	clear(m.hl) // re-highlight code using the new Chroma style
 	name := next.name
@@ -375,6 +502,54 @@ func (m *Model) cycleColorTheme() (string, tea.Cmd) {
 		return nil
 	}
 	return next.label, cmd
+}
+
+// readableOn moves the style's colors away from the backgrounds p puts behind
+// code, until each reads at 4.5:1 on all of them.
+func readableOn(st *chroma.Style, p palette) *chroma.Style {
+	step := -0.04
+	if p.dark {
+		step = 0.04
+	}
+	var bgs []color.Color
+	for _, sgr := range []string{p.mainBG, p.addBG, p.delBG, p.addWordBG, p.delWordBG, p.searchBG} {
+		bgs = append(bgs, sgrColor(sgr))
+	}
+	readable := func(c chroma.Colour) bool {
+		return !slices.ContainsFunc(bgs, func(bg color.Color) bool {
+			return contrast(color.RGBA{c.Red(), c.Green(), c.Blue(), 255}, bg) < 4.5
+		})
+	}
+	b := st.Builder()
+	for _, t := range st.Types() {
+		e := st.Get(t)
+		e.Background = 0 // the diff has its own
+		for i := 0; i < 60 && e.Colour.IsSet() && !readable(e.Colour); i++ {
+			e.Colour = e.Colour.Brighten(step)
+		}
+		b.AddEntry(t, e)
+	}
+	if out, err := b.Build(); err == nil {
+		return out
+	}
+	return st
+}
+
+// contrast is the WCAG contrast ratio of two colors, from 1 to 21.
+func contrast(a, b color.Color) float64 {
+	luminance := func(c color.Color) float64 {
+		channel := func(n uint32) float64 {
+			v := float64(n) / 65535
+			if v <= 0.04045 {
+				return v / 12.92
+			}
+			return math.Pow((v+0.055)/1.055, 2.4)
+		}
+		r, g, b, _ := c.RGBA()
+		return 0.2126*channel(r) + 0.7152*channel(g) + 0.0722*channel(b)
+	}
+	x, y := luminance(a), luminance(b)
+	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
 }
 
 func applyTheme(isDark bool) {
@@ -432,6 +607,12 @@ func panel(title, rightTitle string, lines []string, w, h int, focused bool, sur
 		topBorder = bSty.Render("╭"+strings.Repeat("─", leftDash)) + topLabel + bSty.Render(strings.Repeat("─", midDash+(w-got))) + rightLabel + bSty.Render("╮")
 	}
 
+	bl, br := "╰", "╯"
+	if currentPalette.strip != nil {
+		bl, br = "└", "┘"
+		topBorder = titleStrip(title, rightTitle, w, focused)
+	}
+
 	contentW, hasScroll := panelContentW(iw, sc)
 	thumbStart, thumbLen := 0, 0
 	if hasScroll {
@@ -477,8 +658,45 @@ func panel(title, rightTitle string, lines []string, w, h int, focused bool, sur
 		}
 		rows = append(rows, side+content+scrollCol+side)
 	}
-	rows = append(rows, bSty.Render("╰"+strings.Repeat("─", iw)+"╯"))
+	rows = append(rows, bSty.Render(bl+strings.Repeat("─", iw)+br))
 	return strings.Join(rows, "\n")
+}
+
+// titleStrip is a panel's top row as a filled bar, w cells wide.
+func titleStrip(title, right string, w int, focused bool) string {
+	p := currentPalette
+	sty := lipgloss.NewStyle().Background(p.stripIdle).Foreground(p.stripIdleInk)
+	if focused {
+		sty = lipgloss.NewStyle().Background(p.strip).Foreground(p.stripInk)
+	}
+	title = ansi.Truncate(ansi.Strip(title), max(1, w-2), "…")
+	right = ansi.Strip(right)
+	gap := w - 2 - ansi.StringWidth(title) - ansi.StringWidth(right)
+	if gap < 2 {
+		gap, right = gap+ansi.StringWidth(right), ""
+	}
+	return sty.Bold(true).Render(" "+title) + sty.Render(strings.Repeat(" ", max(0, gap))+right+" ")
+}
+
+// areaNumber is Code Area ti's number: on its tile, or "1." in the accent.
+func areaNumber(ti int) string {
+	if len(currentPalette.areaTiles) > 0 {
+		return areaTile(ti, fmt.Sprintf(" %d ", ti+1))
+	}
+	return accent.Render(fmt.Sprintf("%d.", ti+1))
+}
+
+// areaTag is Code Area ti's tile and a space, or nothing in a palette without tiles.
+func areaTag(ti int) string {
+	if len(currentPalette.areaTiles) == 0 {
+		return ""
+	}
+	return areaNumber(ti) + " "
+}
+
+func areaTile(ti int, s string) string {
+	t := currentPalette.areaTiles
+	return lipgloss.NewStyle().Background(t[ti%len(t)]).Foreground(tileInk).Bold(true).Render(s)
 }
 
 // panelInnerW returns the usable content width inside a panel of total width w,

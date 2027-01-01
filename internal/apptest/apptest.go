@@ -19,6 +19,7 @@ import (
 	"unsafe"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/tui"
@@ -286,7 +287,7 @@ func (h *Harness) FirstPaint(arg string, w, ht int, want string) time.Duration {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	tea.NewProgram(p, tea.WithContext(ctx), tea.WithInput(nil), tea.WithOutput(io.Discard),
-		tea.WithWindowSize(w, ht), tea.WithoutSignals()).Run()
+		tea.WithWindowSize(w, ht), tea.WithoutSignals(), tea.WithColorProfile(colorprofile.TrueColor)).Run()
 	if p.at.IsZero() {
 		h.t.Fatalf("r3 never showed %q:\n%s", want, ansi.Strip(m.View().Content))
 	}

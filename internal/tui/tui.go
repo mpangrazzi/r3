@@ -14,6 +14,7 @@ import (
 	"github.com/alecthomas/chroma/v3/formatters"
 	"github.com/alecthomas/chroma/v3/lexers"
 	"github.com/alecthomas/chroma/v3/styles"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mpangrazzi/r3/internal/agent"
@@ -256,6 +257,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.clearSelection()
 	case tea.BackgroundColorMsg:
 		applyTheme(msg.IsDark())
+	case tea.ColorProfileMsg:
+		if fewColors = msg.Profile < colorprofile.ANSI256; fewColors {
+			applyPalette(currentPalette)
+			clear(m.hl)
+		}
 	case spinTickMsg:
 		return m, m.handleSpinTick()
 	case checkedOutMsg:
@@ -691,7 +697,7 @@ func (m *Model) render() string {
 				t := m.review.Themes[r.theme]
 				var label string
 				if r.change < 0 {
-					label = m.themeLabel(r.theme, leftW-2)
+					label = m.themeLabel(r.theme, leftW-2, i == cr)
 				} else {
 					c := m.review.Changes[t.ChangeIDs[r.change]]
 					label = m.changeLabel(c, leftW-2)
@@ -1032,7 +1038,7 @@ func (m *Model) themeOverview(t analysis.Theme, w int) []string {
 	rail := cyanBoldSty.Render("┃")
 	textW := max(8, w-4) // the pane is 16 wide on a 40-column terminal
 	var out []string
-	out = append(out, fillSurface(rail+" "+cyanBoldSty.Render("CODE AREA")+"  "+bold.Render(t.Title), p.cardBG, w))
+	out = append(out, fillSurface(rail+" "+cyanBoldSty.Render("CODE AREA")+"  "+areaTag(m.nav.theme)+bold.Render(t.Title), p.cardBG, w))
 	summary := app.ThemeSummary(m.review, m.nav.theme)
 	for l := range strings.SplitSeq(lipgloss.Wrap(rich(summary, lipgloss.NewStyle().Foreground(p.textPrimary)), textW, ""), "\n") {
 		out = append(out, fillSurface(rail+"  "+l, p.cardBG, w))

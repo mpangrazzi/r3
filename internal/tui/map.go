@@ -164,7 +164,7 @@ func (m *Model) renderOverviewList(iw int) (lines []string, hits []int, curStart
 			}
 		}
 
-		numTag := lipgloss.NewStyle().Foreground(p.accentColor).Bold(true).Render(fmt.Sprintf("%d.", ti+1))
+		numTag := areaNumber(ti)
 		meta := "  " + count + "  " + stat + prog
 		titleBudget := max(12, iw-ansi.StringWidth(numTag)-ansi.StringWidth(meta)-4)
 		titleLine := numTag + " " + bold.Render(ansi.Truncate(t.Title, titleBudget, "…")) + meta

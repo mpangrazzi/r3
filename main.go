@@ -52,7 +52,7 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 	fs := flag.NewFlagSet("r3", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	registerLLMFlags(fs, &o)
-	fs.StringVar(&o.Theme, "colors", "", "color palette: textual-dark, tokyo-night, catppuccin, gruvbox, github-light (T cycles it)")
+	fs.StringVar(&o.Theme, "colors", "", "color palette: textual-dark, tokyo-night, catppuccin, gruvbox, github-light, paper, paper-night (T cycles it)")
 	version := fs.Bool("version", false, "print r3's version and exit")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: r3 [flags] [number|url|owner/repo#number|commit]")

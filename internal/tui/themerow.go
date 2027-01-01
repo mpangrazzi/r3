@@ -11,14 +11,21 @@ import (
 
 // themeLabel is a Theme's tree row in w cells: the counts, risk marker and
 // over count are the suffix, and only the title gives way to fit.
-func (m *Model) themeLabel(ti, w int) string {
+func (m *Model) themeLabel(ti, w int, selected bool) string {
 	t := m.review.Themes[ti]
 	arrow := "▸ "
 	if m.nav.open[ti] {
 		arrow = "▾ "
 	}
 	suffix := dim.Render(fmt.Sprintf("  %d", len(t.ChangeIDs))) + riskMark(m.themeRisky(ti), "risk") + m.themeOver(ti) + m.themeProgressTag(ti)
-	return arrow + ansi.Truncate(t.Title, max(1, w-2-ansi.StringWidth(suffix)), "…") + suffix
+	if len(currentPalette.areaTiles) > 0 {
+		arrow += areaTile(ti, fmt.Sprint(ti+1)) + " "
+	}
+	title := ansi.Truncate(t.Title, max(1, w-ansi.StringWidth(arrow)-ansi.StringWidth(suffix)), "…")
+	if selected && len(currentPalette.areaTiles) > 0 { // the tile's reset ends a bold put around the whole row
+		title = bold.Render(title)
+	}
+	return arrow + title + suffix
 }
 
 // noiseFiles is the Noise overview: one row per file, however many hunks it

@@ -323,7 +323,11 @@ func (m *Model) inboxView() string {
 	p := currentPalette
 
 	// Docked Design System Header matching the PR view, with [Pull Requests] [Commits] tabs.
-	brand := lipgloss.NewStyle().Background(p.keycapBG).Foreground(p.accentColor).Bold(true).Render(" r3 ")
+	brandInk := p.accentColor
+	if p.strip != nil { // the accent is ink too
+		brandInk = p.keycapFG
+	}
+	brand := lipgloss.NewStyle().Background(p.keycapBG).Foreground(brandInk).Bold(true).Render(" r3 ")
 	act := lipgloss.NewStyle().Background(p.tabActiveBG).Foreground(p.tabActiveFG).Bold(true)
 	idle := lipgloss.NewStyle().Background(p.headerBG).Foreground(p.tabIdleFG)
 	prTabStr := idle.Render(" Pull Requests ")
