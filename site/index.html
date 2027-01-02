@@ -14,7 +14,7 @@
 <meta property="og:image" content="https://getr3.dev/img/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="660">
-<meta property="og:image:alt" content="r3: review pull requests by what they do. One commit drawn as six blocks, one for each Code Area.">
+<meta property="og:image:alt" content="r3: review pull requests by what they do. One commit drawn as a stack of 24 files, and the same files sorted into six Code Areas.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#0c1315" media="(prefers-color-scheme: dark)">
@@ -23,7 +23,6 @@
 <link rel="stylesheet" href="style.css">
 <script>document.documentElement.classList.add('js')</script>
 <script src="app.js" defer></script>
-<script src="prototype-map.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -66,14 +65,43 @@
       </div>
       <figure class="plan panel">
         <div class="panel-head"><span>Commit 0fff41f of r3</span><span>24 files · 47 Changes</span></div>
-        <svg class="map" viewBox="-357 -97 809 543" aria-hidden="true">
-          <polygon class="floor" points="0,-20 446,238 95,440 -351,182"/>
-          <g class="room on" data-n="1" fill="var(--area-1)"><polygon points="-153,88 63,214 63,122 -153,-2"/><polygon class="shade" points="217,125 63,214 63,122 217,34"/><polygon points="0,-91 217,34 63,122 -153,-2"/><text transform="matrix(0.866 .5 -0.866 .5 32 16)" dy=".35em" font-size="46">1</text></g>
-          <g class="room" data-n="3" fill="var(--area-3)"><polygon points="-300,173 -148,261 -148,191 -300,103"/><polygon class="shade" points="-35,195 -148,261 -148,191 -35,125"/><polygon points="-186,38 -35,125 -148,191 -300,103"/><text transform="matrix(0.866 .5 -0.866 .5 -167 114)" dy=".35em" font-size="46">3</text></g>
-          <g class="room" data-n="2" fill="var(--area-2)"><polygon points="94,221 267,321 267,258 94,158"/><polygon class="shade" points="411,238 267,321 267,258 411,174"/><polygon points="238,74 411,174 267,258 94,158"/><text transform="matrix(0.866 .5 -0.866 .5 253 166)" dy=".35em" font-size="46">2</text></g>
-          <g class="room" data-n="4" fill="var(--area-4)"><polygon points="-113,270 21,348 21,306 -113,228"/><polygon class="shade" points="126,288 21,348 21,306 126,246"/><polygon points="-9,168 126,246 21,306 -113,228"/><text transform="matrix(0.866 .5 -0.866 .5 6 237)" dy=".35em" font-size="46">4</text></g>
-          <g class="room" data-n="5" fill="var(--area-5)"><polygon points="79,339 161,387 161,359 79,311"/><polygon class="shade" points="229,348 161,387 161,359 229,320"/><polygon points="147,272 229,320 161,359 79,311"/><text transform="matrix(0.866 .5 -0.866 .5 154 315)" dy=".35em" font-size="46">5</text></g>
-          <g class="room" data-n="6" fill="var(--area-6)"><polygon points="15,376 97,424 97,389 15,341"/><polygon class="shade" points="143,398 97,424 97,389 143,362"/><polygon points="61,315 143,362 97,389 15,341"/><text transform="matrix(0.866 .5 -0.866 .5 79 352)" dy=".35em" font-size="42">6</text></g>
+        <div class="split">
+          <p><b>One commit</b> 24 files, A to Z</p>
+          <p><b>Six Code Areas</b> the same files, sorted by what they do</p>
+        </div>
+        <svg class="map" viewBox="-558 -118 950 484" aria-hidden="true">
+          <polygon class="floor" points="-421,155 -289,231 -421,307 -553,231"/>
+          <g class="room" data-n="5" fill="var(--area-5)"><path d="M-421 289l-100-58v-8l100 58z"/><path class="shade" d="M-421 289l100-58v-8l-100 58z"/><path d="M-421 281l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="5" fill="var(--area-5)"><path d="M-421 281l-100-58v-10l100 58z"/><path class="shade" d="M-421 281l100-58v-10l-100 58z"/><path d="M-421 271l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="2" fill="var(--area-2)"><path d="M-421 271l-100-58v-10l100 58z"/><path class="shade" d="M-421 271l100-58v-10l-100 58z"/><path d="M-421 261l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="2" fill="var(--area-2)"><path d="M-421 261l-100-58v-41l100 58z"/><path class="shade" d="M-421 261l100-58v-41l-100 58z"/><path d="M-421 220l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="2" fill="var(--area-2)"><path d="M-421 220l-100-58v-8l100 58z"/><path class="shade" d="M-421 220l100-58v-8l-100 58z"/><path d="M-421 212l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="4" fill="var(--area-4)"><path d="M-421 212l-100-58v-7l100 58z"/><path class="shade" d="M-421 212l100-58v-7l-100 58z"/><path d="M-421 205l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="3" fill="var(--area-3)"><path d="M-421 205l-100-58v-6l100 58z"/><path class="shade" d="M-421 205l100-58v-6l-100 58z"/><path d="M-421 199l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="3" fill="var(--area-3)"><path d="M-421 199l-100-58v-7l100 58z"/><path class="shade" d="M-421 199l100-58v-7l-100 58z"/><path d="M-421 192l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="4" fill="var(--area-4)"><path d="M-421 192l-100-58v-6l100 58z"/><path class="shade" d="M-421 192l100-58v-6l-100 58z"/><path d="M-421 186l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="4" fill="var(--area-4)"><path d="M-421 186l-100-58v-25l100 58z"/><path class="shade" d="M-421 186l100-58v-25l-100 58z"/><path d="M-421 161l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="4" fill="var(--area-4)"><path d="M-421 161l-100-58v-5l100 58z"/><path class="shade" d="M-421 161l100-58v-5l-100 58z"/><path d="M-421 156l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="4" fill="var(--area-4)"><path d="M-421 156l-100-58v-5l100 58z"/><path class="shade" d="M-421 156l100-58v-5l-100 58z"/><path d="M-421 151l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="3" fill="var(--area-3)"><path d="M-421 151l-100-58v-12l100 58z"/><path class="shade" d="M-421 151l100-58v-12l-100 58z"/><path d="M-421 139l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="3" fill="var(--area-3)"><path d="M-421 139l-100-58v-16l100 58z"/><path class="shade" d="M-421 139l100-58v-16l-100 58z"/><path d="M-421 123l-100-58 100-58 100 58z"/></g>
+          <g class="room on" data-n="1" fill="var(--area-1)"><path d="M-421 123l-100-58v-5l100 58z"/><path class="shade" d="M-421 123l100-58v-5l-100 58z"/><path d="M-421 118l-100-58 100-58 100 58z"/></g>
+          <g class="room on" data-n="1" fill="var(--area-1)"><path d="M-421 118l-100-58v-5l100 58z"/><path class="shade" d="M-421 118l100-58v-5l-100 58z"/><path d="M-421 113l-100-58 100-58 100 58z"/></g>
+          <g class="room on" data-n="1" fill="var(--area-1)"><path d="M-421 113l-100-58v-22l100 58z"/><path class="shade" d="M-421 113l100-58v-22l-100 58z"/><path d="M-421 91l-100-58 100-58 100 58z"/></g>
+          <g class="room on" data-n="1" fill="var(--area-1)"><path d="M-421 91l-100-58v-46l100 58z"/><path class="shade" d="M-421 91l100-58v-46l-100 58z"/><path d="M-421 45l-100-58 100-58 100 58z"/></g>
+          <g class="room on" data-n="1" fill="var(--area-1)"><path d="M-421 45l-100-58v-5l100 58z"/><path class="shade" d="M-421 45l100-58v-5l-100 58z"/><path d="M-421 40l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="3" fill="var(--area-3)"><path d="M-421 40l-100-58v-12l100 58z"/><path class="shade" d="M-421 40l100-58v-12l-100 58z"/><path d="M-421 28l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="6" fill="var(--area-6)"><path d="M-421 28l-100-58v-7l100 58z"/><path class="shade" d="M-421 28l100-58v-7l-100 58z"/><path d="M-421 21l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="6" fill="var(--area-6)"><path d="M-421 21l-100-58v-5l100 58z"/><path class="shade" d="M-421 21l100-58v-5l-100 58z"/><path d="M-421 16l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="6" fill="var(--area-6)"><path d="M-421 16l-100-58v-5l100 58z"/><path class="shade" d="M-421 16l100-58v-5l-100 58z"/><path d="M-421 11l-100-58 100-58 100 58z"/></g>
+          <g class="room" data-n="6" fill="var(--area-6)"><path d="M-421 11l-100-58v-7l100 58z"/><path class="shade" d="M-421 11l100-58v-7l-100 58z"/><path d="M-421 4l-100-58 100-58 100 58z"/></g>
+          <polygon class="floor" points="0,-18 385,204 126,353 -258,131"/>
+          <g class="room on" data-n="1" fill="var(--area-1)"><g class="sheet" style="--x:-421px;--y:7px;--i:9"><path d="M0 116l-100-58v-5l100 58z"/><path class="shade" d="M0 116l100-58v-5l-100 58z"/><path d="M0 111l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-421px;--y:7px;--i:8"><path d="M0 111l-100-58v-5l100 58z"/><path class="shade" d="M0 111l100-58v-5l-100 58z"/><path d="M0 106l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-421px;--y:7px;--i:7"><path d="M0 106l-100-58v-22l100 58z"/><path class="shade" d="M0 106l100-58v-22l-100 58z"/><path d="M0 84l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-421px;--y:7px;--i:6"><path d="M0 84l-100-58v-46l100 58z"/><path class="shade" d="M0 84l100-58v-46l-100 58z"/><path d="M0 38l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-421px;--y:7px;--i:5"><path d="M0 38l-100-58v-5l100 58z"/><path class="shade" d="M0 38l100-58v-5l-100 58z"/><path d="M0 33l-100-58 100-58 100 58z"/></g><text transform="matrix(0.866 .5 -0.866 .5 0 -25)" dy=".35em" font-size="54">1</text></g>
+          <g class="room" data-n="2" fill="var(--area-2)"><g class="sheet" style="--x:-547px;--y:82px;--i:21"><path d="M126 189l-100-58v-10l100 58z"/><path class="shade" d="M126 189l100-58v-10l-100 58z"/><path d="M126 179l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-547px;--y:82px;--i:20"><path d="M126 179l-100-58v-41l100 58z"/><path class="shade" d="M126 179l100-58v-41l-100 58z"/><path d="M126 138l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-547px;--y:82px;--i:19"><path d="M126 138l-100-58v-8l100 58z"/><path class="shade" d="M126 138l100-58v-8l-100 58z"/><path d="M126 130l-100-58 100-58 100 58z"/></g><text transform="matrix(0.866 .5 -0.866 .5 126 72)" dy=".35em" font-size="54">2</text></g>
+          <g class="room" data-n="3" fill="var(--area-3)"><g class="sheet" style="--x:-674px;--y:-57px;--i:17"><path d="M253 262l-100-58v-6l100 58z"/><path class="shade" d="M253 262l100-58v-6l-100 58z"/><path d="M253 256l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-674px;--y:-57px;--i:16"><path d="M253 256l-100-58v-7l100 58z"/><path class="shade" d="M253 256l100-58v-7l-100 58z"/><path d="M253 249l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-674px;--y:-98px;--i:11"><path d="M253 249l-100-58v-12l100 58z"/><path class="shade" d="M253 249l100-58v-12l-100 58z"/><path d="M253 237l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-674px;--y:-98px;--i:10"><path d="M253 237l-100-58v-16l100 58z"/><path class="shade" d="M253 237l100-58v-16l-100 58z"/><path d="M253 221l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-674px;--y:-181px;--i:4"><path d="M253 221l-100-58v-12l100 58z"/><path class="shade" d="M253 221l100-58v-12l-100 58z"/><path d="M253 209l-100-58 100-58 100 58z"/></g><text transform="matrix(0.866 .5 -0.866 .5 253 151)" dy=".35em" font-size="54">3</text></g>
+          <g class="room" data-n="4" fill="var(--area-4)"><g class="sheet" style="--x:-295px;--y:23px;--i:18"><path d="M-126 189l-100-58v-7l100 58z"/><path class="shade" d="M-126 189l100-58v-7l-100 58z"/><path d="M-126 182l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-295px;--y:10px;--i:15"><path d="M-126 182l-100-58v-6l100 58z"/><path class="shade" d="M-126 182l100-58v-6l-100 58z"/><path d="M-126 176l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-295px;--y:10px;--i:14"><path d="M-126 176l-100-58v-25l100 58z"/><path class="shade" d="M-126 176l100-58v-25l-100 58z"/><path d="M-126 151l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-295px;--y:10px;--i:13"><path d="M-126 151l-100-58v-5l100 58z"/><path class="shade" d="M-126 151l100-58v-5l-100 58z"/><path d="M-126 146l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-295px;--y:10px;--i:12"><path d="M-126 146l-100-58v-5l100 58z"/><path class="shade" d="M-126 146l100-58v-5l-100 58z"/><path d="M-126 141l-100-58 100-58 100 58z"/></g><text transform="matrix(0.866 .5 -0.866 .5 -126 83)" dy=".35em" font-size="54">4</text></g>
+          <g class="room" data-n="5" fill="var(--area-5)"><g class="sheet" style="--x:-421px;--y:27px;--i:23"><path d="M0 262l-100-58v-8l100 58z"/><path class="shade" d="M0 262l100-58v-8l-100 58z"/><path d="M0 254l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-421px;--y:27px;--i:22"><path d="M0 254l-100-58v-10l100 58z"/><path class="shade" d="M0 254l100-58v-10l-100 58z"/><path d="M0 244l-100-58 100-58 100 58z"/></g><text transform="matrix(0.866 .5 -0.866 .5 0 186)" dy=".35em" font-size="54">5</text></g>
+          <g class="room" data-n="6" fill="var(--area-6)"><g class="sheet" style="--x:-547px;--y:-307px;--i:3"><path d="M126 335l-100-58v-7l100 58z"/><path class="shade" d="M126 335l100-58v-7l-100 58z"/><path d="M126 328l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-547px;--y:-307px;--i:2"><path d="M126 328l-100-58v-5l100 58z"/><path class="shade" d="M126 328l100-58v-5l-100 58z"/><path d="M126 323l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-547px;--y:-307px;--i:1"><path d="M126 323l-100-58v-5l100 58z"/><path class="shade" d="M126 323l100-58v-5l-100 58z"/><path d="M126 318l-100-58 100-58 100 58z"/></g><g class="sheet" style="--x:-547px;--y:-307px;--i:0"><path d="M126 318l-100-58v-7l100 58z"/><path class="shade" d="M126 318l100-58v-7l-100 58z"/><path d="M126 311l-100-58 100-58 100 58z"/></g><text transform="matrix(0.866 .5 -0.866 .5 126 253)" dy=".35em" font-size="54">6</text></g>
         </svg>
         <ol class="legend" aria-label="The commit's Code Areas">
           <li><button type="button" data-n="1" data-note="Check the splitting and wildcard patterns for lost matches." aria-pressed="true"><span class="n">1</span>Symbol risk label matching</button></li>
@@ -84,7 +112,7 @@
           <li><button type="button" data-n="6" data-note="Confirm the merge scope wording in the spec." aria-pressed="false"><span class="n">6</span>Docs and glossary</button></li>
         </ol>
         <p class="note" aria-live="polite"><span class="flag" aria-hidden="true">⚑</span> <b>Watch for:</b> <span id="map-note">Check the splitting and wildcard patterns for lost matches.</span></p>
-        <figcaption>Each block is a Code Area. Bigger base: more lines changed. Taller: more Changes.</figcaption>
+        <figcaption>Each sheet is a file, thicker for more changed lines. Pick a Code Area to pull its files out.</figcaption>
       </figure>
     </div>
 
