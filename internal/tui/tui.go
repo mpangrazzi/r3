@@ -13,7 +13,6 @@ import (
 	"github.com/alecthomas/chroma/v3"
 	"github.com/alecthomas/chroma/v3/formatters"
 	"github.com/alecthomas/chroma/v3/lexers"
-	"github.com/alecthomas/chroma/v3/styles"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
@@ -24,14 +23,10 @@ import (
 	"github.com/mpangrazzi/r3/internal/repo"
 )
 
+// applyPalette sets these, except bold.
 var (
-	dim     = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
-	bold    = lipgloss.NewStyle().Bold(true)
-	accent  = lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Bold(true)
-	addSty  = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
-	delSty  = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
-	warn    = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-	goalTag = lipgloss.NewStyle().Background(lipgloss.Color("212")).Foreground(lipgloss.Color("0")).Bold(true)
+	bold                                       = lipgloss.NewStyle().Bold(true)
+	dim, accent, addSty, delSty, warn, goalTag lipgloss.Style
 )
 
 type focus int
@@ -255,8 +250,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 		m.clearSelection()
-	case tea.BackgroundColorMsg:
-		applyTheme(msg.IsDark())
 	case tea.ColorProfileMsg:
 		if fewColors = msg.Profile < colorprofile.ANSI256; fewColors {
 			applyPalette(currentPalette)
@@ -1249,14 +1242,7 @@ func (m *Model) highlight(file, text string) string {
 	s := text
 	if it, err := lx.Tokenise(text); err == nil {
 		var b strings.Builder
-		st := cachedChromaStyle
-		if st == nil {
-			st = styles.Get(currentPalette.chromaStyle)
-			if st == nil {
-				st = styles.Get("monokai")
-			}
-		}
-		if term16mFormatter.Format(&b, st, it) == nil {
+		if term16mFormatter.Format(&b, cachedChromaStyle, it) == nil {
 			s = strings.TrimRight(b.String(), "\n")
 		}
 	}

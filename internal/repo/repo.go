@@ -553,22 +553,6 @@ func (b *Blobs) Close() error {
 	return closeErr
 }
 
-// NoiseInput reads what Noise detection needs: the base's root .gitattributes
-// and the first lines of each changed file's head blob.
-func (r *Repo) NoiseInput(w Worktree, b *Blobs) (analysis.Input, error) {
-	names, err := gitRaw(r.Dir, "diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", w.Base, w.Head)
-	if err != nil {
-		return analysis.Input{Heads: map[string]string{}}, err
-	}
-	var files []string
-	for f := range strings.SplitSeq(names, "\x00") {
-		if f != "" {
-			files = append(files, f)
-		}
-	}
-	return r.NoiseInputFor(w, b, files, nil, nil), nil
-}
-
 // NoiseInputFor reads .gitattributes at w.Base, for a PR's own copy could file
 // its Changes as Noise, and the first lines of files at w.Head in a pipelined
 // cat-file --batch pass, reusing added heads already read from the diff. If keepHead is non-nil, blobs for paths it receives are passed

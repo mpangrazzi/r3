@@ -166,7 +166,7 @@ func ParseDiff(diff string) (*ParsedDiff, error) {
 	}, nil
 }
 
-// HeadFiles returns the non-deleted paths whose head blob NoiseInput must
+// HeadFiles returns the non-deleted paths whose head blob NoiseInputFor must
 // inspect, plus the first 5 lines of newly added text files read straight
 // from the parsed diff.
 func (d *ParsedDiff) HeadFiles() (fetch []string, added map[string]string) {

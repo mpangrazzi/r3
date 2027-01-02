@@ -427,9 +427,6 @@ func applyPalette(p palette) {
 	goalTag = lipgloss.NewStyle().Background(p.accentColor).Foreground(p.tabActiveFG).Bold(true)
 
 	cachedChromaStyle = styles.Get(p.chromaStyle)
-	if cachedChromaStyle == nil {
-		cachedChromaStyle = styles.Get("monokai")
-	}
 	if p.strip != nil { // gruvbox's own colors are too faint on these backgrounds
 		cachedChromaStyle = readableOn(cachedChromaStyle, p)
 	}
@@ -550,14 +547,6 @@ func contrast(a, b color.Color) float64 {
 	}
 	x, y := luminance(a), luminance(b)
 	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
-}
-
-func applyTheme(isDark bool) {
-	if isDark && !currentPalette.dark {
-		applyPalette(textualDarkPalette())
-	} else if !isDark && currentPalette.dark && currentPalette.name == "textual-dark" {
-		applyPalette(githubLightPalette())
-	}
 }
 
 // scrollInfo describes a scrollable viewport for rendering a vertical scrollbar.
