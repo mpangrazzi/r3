@@ -8,7 +8,7 @@
     python3 site/tools/ansi2html.py --test                         # self-check
 
 --into replaces whatever sits between <!-- frame:NAME --> and <!-- /frame:NAME -->.
-Cells with no colour get --fg/--bg (r3's textual-dark text and main background).
+Cells with no colour inherit the page's; --fg/--bg are for reverse and dim text.
 Every glyph outside ASCII and box drawing is boxed to one cell (<i>), so a font
 fallback cannot shift the right border; vertical bars (<b class="v">) are
 stretched to the line height so borders join up.

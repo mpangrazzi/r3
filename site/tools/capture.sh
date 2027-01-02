@@ -31,6 +31,7 @@ if [ "$cmd" = fill ]; then
   # The Goal section shows only the Goal rows of the before and after captures.
   both wide-before goal-before --lines 3:7; both wide-done goal-after --lines 3:7
   both codearea codearea; both diff diff; both prompts prompts
+  fill learn learn --lines 11:26
   exit
 fi
 

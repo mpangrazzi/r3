@@ -41,9 +41,9 @@
       </ul>
     </nav>
     <div class="nav-end">
-      <a class="ver" href="https://github.com/mpangrazzi/r3/releases/latest">v0.18.3</a>
-      <a class="btn btn-sm" href="https://github.com/mpangrazzi/r3">GitHub <span aria-hidden="true">↗</span></a>
-      <a class="btn btn-sm btn-accent" href="#install">Install</a>
+      <a class="ver" href="https://github.com/mpangrazzi/r3/releases/latest">v0.19.0</a>
+      <a class="btn" href="https://github.com/mpangrazzi/r3">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="btn btn-accent" href="#install">Install</a>
     </div>
   </div>
 </header>
@@ -89,7 +89,6 @@
 
     <figure class="term hero-term" id="hero-term">
       <div class="term-bar">
-        
         <span class="term-title">~/r3 · r3 0fff41f</span>
         <button class="term-btn" type="button" id="replay" aria-label="Replay the terminal session">↻ replay</button>
       </div>
@@ -536,7 +535,7 @@
 <b class="v">│</b></span>  <span style="color:#131d1f;background:#c9b06a;font-weight:700"> 5 </span> <span style="font-weight:700">(root)</span>  <span style="color:light-dark(#55513a,#b0a984)">5 changes</span>  <span style="color:light-dark(#2f5a16,#b2cf74)">+36</span> <span style="color:light-dark(#992417,#ff8a7a)">-1</span><span style="color:light-dark(#55513a,#b0a984)"> <i>·</i> 0/5 reviewed</span>             <span style="color:light-dark(#b9ac79,#26353a)"><b class="v">│</b></span><span style="color:light-dark(#131d1f,#dbd0a2)"><b class="v">│</b>
 └────────────────────────────────────────────────────────────┘
 </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> <i>⠋</i> claude is writing the Overview: Goal, Code Areas, Change r<i>…</i></span><!-- /frame:hero-narrow-running --></template>
-      <template data-set="narrow" data-frame="textual-dark" data-fg="#e6ebf5" data-bg="#111520"><!-- frame:hero-narrow-textual-dark --><span style="color:#0f111a;background:#8394ff;font-weight:700"> Map </span><span style="background:#1b2134"> </span><span style="color:#8b97b4;background:#1b2134"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">commit 0fff41f Fix review findi<i>…</i> </span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 0/47 reviewed
+      <template data-set="narrow" data-frame="textual-dark"><!-- frame:hero-narrow-textual-dark --><span style="color:#0f111a;background:#8394ff;font-weight:700"> Map </span><span style="background:#1b2134"> </span><span style="color:#8b97b4;background:#1b2134"> Diff </span><span style="background:#1b2134"> </span><span style="background:#1b2134;font-weight:700">commit 0fff41f Fix review findi<i>…</i> </span><span style="color:#909dbb;background:#1b2134"> <i>·</i> 0/47 reviewed
 
 </span><span style="background:#191f2e">  </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">  </span><span style="color:#0f111a;background:#8394ff;font-weight:700"> GOAL </span><span style="background:#191f2e">                                    </span><span style="color:#909dbb;background:#191f2e">claude/sonnet</span><span style="background:#191f2e">  
   </span><span style="color:#8394ff;background:#191f2e;font-weight:700"><b class="v">┃</b></span><span style="background:#191f2e">   </span><span style="background:#191f2e;font-weight:700">Fixes a batch of review findings: symbol risk labels</span><span style="background:#191f2e">    
@@ -789,12 +788,12 @@
         <div class="panel-head"><h3 id="intent-title">Code Areas</h3><span>6 Code Areas · 47 Changes</span></div>
         <div class="goal"><span class="tag">GOAL</span><p>Fixes a batch of review findings: symbol <strong>risk labels</strong> stop misfiring, <code>r3 serve</code> navigation and Refresh behave like the TUI, unusable Agent Session keys are hidden, a logged-out claude gives an actionable error, and <code>--version</code> is added.</p></div>
         <ol class="areas" aria-label="Code Areas, ranked by how much attention they need">
-          <li><button type="button" data-area="1" aria-pressed="false"><span class="n">1</span><span class="t">Symbol risk label matching</span><span class="m">13 Changes · <b class="add">+149</b> <b class="del">−28</b></span><span class="w"><span class="flag">⚑</span> Check the <mark class="warn">splitting and wildcard patterns</mark> for lost matches.</span></button></li>
-          <li><button type="button" data-area="2" aria-pressed="false"><span class="n">2</span><span class="t">Web navigation, Refresh and naming</span><span class="m">9 Changes · <b class="add">+119</b> <b class="del">−14</b></span><span class="w"><span class="flag">⚑</span> Verify the <mark class="warn">cursor offset logic</mark> in <code>stepUnreviewed</code>.</span></button></li>
-          <li><button type="button" data-area="3" aria-pressed="true"><span class="n">3</span><span class="t">Claude login errors and doctor</span><span class="m">10 Changes · <b class="add">+88</b> <b class="del">−4</b> · <span class="risk">risk</span></span><span class="w"><span class="flag">⚑</span> The <mark class="warn">"Not logged in" text match</mark> could catch unrelated error details.</span></button></li>
+          <li><button type="button" data-area="1" aria-pressed="false"><span class="n">1</span><span class="t">Symbol risk label matching</span><span class="m">13 Changes · <b class="add">+149</b> <b class="del">−28</b></span><span class="w"><span class="flag">⚑</span> Check the <mark>splitting and wildcard patterns</mark> for lost matches.</span></button></li>
+          <li><button type="button" data-area="2" aria-pressed="false"><span class="n">2</span><span class="t">Web navigation, Refresh and naming</span><span class="m">9 Changes · <b class="add">+119</b> <b class="del">−14</b></span><span class="w"><span class="flag">⚑</span> Verify the <mark>cursor offset logic</mark> in <code>stepUnreviewed</code>.</span></button></li>
+          <li><button type="button" data-area="3" aria-pressed="true"><span class="n">3</span><span class="t">Claude login errors and doctor</span><span class="m">10 Changes · <b class="add">+88</b> <b class="del">−4</b> · <span class="risk">risk</span></span><span class="w"><span class="flag">⚑</span> The <mark>"Not logged in" text match</mark> could catch unrelated error details.</span></button></li>
           <li><button type="button" data-area="4" aria-pressed="false"><span class="n">4</span><span class="t">Agent Session gating</span><span class="m">6 Changes · <b class="add">+70</b> <b class="del">−5</b></span><span class="w"><span class="flag">⚑</span> Check that the key bars and the key handlers agree on <code>agentsOff()</code>.</span></button></li>
-          <li><button type="button" data-area="5" aria-pressed="false"><span class="n">5</span><span class="t">Version command</span><span class="m">4 Changes · <b class="add">+30</b> <b class="del">−0</b></span><span class="w"><span class="flag">⚑</span> A <mark class="good">small, tested</mark> addition.</span></button></li>
-          <li><button type="button" data-area="6" aria-pressed="false"><span class="n">6</span><span class="t">Docs and glossary</span><span class="m">5 Changes · <b class="add">+14</b> <b class="del">−6</b></span><span class="w"><span class="flag">⚑</span> Confirm the <mark class="warn">merge scope wording</mark> in the spec.</span></button></li>
+          <li><button type="button" data-area="5" aria-pressed="false"><span class="n">5</span><span class="t">Version command</span><span class="m">4 Changes · <b class="add">+30</b> <b class="del">−0</b></span><span class="w"><span class="flag">⚑</span> A <mark>small, tested</mark> addition.</span></button></li>
+          <li><button type="button" data-area="6" aria-pressed="false"><span class="n">6</span><span class="t">Docs and glossary</span><span class="m">5 Changes · <b class="add">+14</b> <b class="del">−6</b></span><span class="w"><span class="flag">⚑</span> Confirm the <mark>merge scope wording</mark> in the spec.</span></button></li>
         </ol>
       </div>
     </div>
@@ -802,7 +801,6 @@
 
     <p class="aside">The Code Area that needs the most attention comes first. Lockfiles, generated or vendored code, pure renames and whitespace get a Code Area of their own, at the end. The <span class="flag">⚑</span> note says what to look at while you read.</p>
 
-    <div>
     <figure class="term">
       <div class="term-bar"><span class="term-title">enter on Code Area 3</span></div>
       <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:140; --rows:36" role="img" aria-label="The Code Areas tree beside the page of the Claude login errors and doctor Code Area: its summary, a Watch for note, its connections to other Code Areas, and its Changes, each with its file and some with a role."><!-- frame:codearea --><span style="color:light-dark(#4d4a30,#b4ad86);background:light-dark(#d3c793,#1b272a)"> Map </span><span style="background:light-dark(#d3c793,#1b272a)"> </span><span style="color:light-dark(#f6efd5,#131d1f);background:light-dark(#131d1f,#dbd0a2);font-weight:700"> Diff </span><span style="background:light-dark(#d3c793,#1b272a)"> </span><span style="background:light-dark(#d3c793,#1b272a);font-weight:700">commit 0fff41f Fix review findings: risk labels, web skip <i>…</i> </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#1b272a)"> @Michele Pangrazzi <i>·</i> +470 -57 <i>·</i> 24 files</span><span style="background:light-dark(#d3c793,#1b272a)">  </span><span style="color:light-dark(#a79a68,#3c4d4f);background:light-dark(#d3c793,#1b272a)"><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i></span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#1b272a)"> <i>·</i> 0/47 reviewed
@@ -843,7 +841,6 @@
 </span><span style="color:#131d1f;background:#e3a53c;font-weight:700"> n </span><span style="background:light-dark(#d3c793,#0c1315);font-weight:700"> Next </span><span style="color:light-dark(#f6efd5,#efe5bf);background:light-dark(#131d1f,#2b3a3e);font-weight:700"> l </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> In </span><span style="color:light-dark(#f6efd5,#efe5bf);background:light-dark(#131d1f,#2b3a3e);font-weight:700"> space </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> Insights </span><span style="color:light-dark(#f6efd5,#efe5bf);background:light-dark(#131d1f,#2b3a3e);font-weight:700"> P </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> Review(0) </span><span style="color:light-dark(#f6efd5,#efe5bf);background:light-dark(#131d1f,#2b3a3e);font-weight:700"> ? </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> Help </span><span style="color:light-dark(#f6efd5,#efe5bf);background:light-dark(#131d1f,#2b3a3e);font-weight:700"> q </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> Quit </span><span style="background:light-dark(#d3c793,#0c1315)">                                                                           </span><!-- /frame:codearea --></pre></div>
     </figure>
     <p class="caption"><kbd>enter</kbd> opens a Code Area. Of the 24 files and 47 Changes, you are now looking at 10 Changes that belong together. Some have a line that says what they do there.</p>
-    </div>
   </div>
 </section>
 
@@ -854,7 +851,6 @@
       <p class="lede">A Change is one changed function, method or type. It is the thing you would name in a review comment, and the unit you read and mark as Reviewed.</p>
     </div>
 
-    <div>
     <figure class="term">
       <div class="term-bar"><span class="term-title">j to a Change in Code Area 3</span></div>
       <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:140; --rows:36" role="img" aria-label="The Run function in internal/agent/agent.go: its role, the tests that use it, Signals rising from 23 to 24 cyclomatic complexity against a threshold of 15, and a highlighted diff. One Change above it is marked reviewed."><!-- frame:diff --><span style="color:light-dark(#4d4a30,#b4ad86);background:light-dark(#d3c793,#1b272a)"> Map </span><span style="background:light-dark(#d3c793,#1b272a)"> </span><span style="color:light-dark(#f6efd5,#131d1f);background:light-dark(#131d1f,#dbd0a2);font-weight:700"> Diff </span><span style="background:light-dark(#d3c793,#1b272a)"> </span><span style="background:light-dark(#d3c793,#1b272a);font-weight:700">commit 0fff41f Fix review findings: risk labels, web skip <i>…</i> </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#1b272a)"> @Michele Pangrazzi <i>·</i> +470 -57 <i>·</i> 24 files</span><span style="background:light-dark(#d3c793,#1b272a)">  </span><span style="color:light-dark(#a79a68,#3c4d4f);background:light-dark(#d3c793,#1b272a)"><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i></span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#1b272a)"> <i>·</i> 1/47 reviewed
@@ -895,7 +891,6 @@
 </span><span style="color:#131d1f;background:#e3a53c;font-weight:700"> x </span><span style="background:light-dark(#d3c793,#0c1315);font-weight:700"> Reviewed </span><span style="color:#131d1f;background:#e3a53c;font-weight:700"> n </span><span style="background:light-dark(#d3c793,#0c1315);font-weight:700"> Next </span><span style="color:light-dark(#f6efd5,#efe5bf);background:light-dark(#131d1f,#2b3a3e);font-weight:700"> l </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> In </span><span style="color:light-dark(#f6efd5,#efe5bf);background:light-dark(#131d1f,#2b3a3e);font-weight:700"> space </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> Insights </span><span style="color:light-dark(#f6efd5,#efe5bf);background:light-dark(#131d1f,#2b3a3e);font-weight:700"> P </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> Review(0) </span><span style="color:light-dark(#f6efd5,#efe5bf);background:light-dark(#131d1f,#2b3a3e);font-weight:700"> ? </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> Help </span><span style="color:light-dark(#f6efd5,#efe5bf);background:light-dark(#131d1f,#2b3a3e);font-weight:700"> q </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> Quit </span><span style="background:light-dark(#d3c793,#0c1315)">                                                              </span><!-- /frame:diff --></pre></div>
     </figure>
     <p class="caption">You started with 24 files and are now reading one function, <code>Run</code>. The top lines give its role in the Code Area, the code that uses it, and its Signals. Then comes the diff.</p>
-    </div>
 
     <ul class="points">
       <li><b>Changes are whole symbols.</b> r3 parses Go, Python, JavaScript, TypeScript and TSX with tree-sitter. Other files fall back to diff hunks.</li>
@@ -939,7 +934,6 @@
       </div>
     </div>
 
-    <div>
     <figure class="term">
       <div class="term-bar"><span class="term-title">G · the prompts</span></div>
       <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:120; --rows:17" role="img" aria-label="The prompts in the analysis settings panel: Explain, Impact, Risks, Perf, Style, Ask, Edit and Commit message. Risks is marked changed, and its text names the skill /security-review."><!-- frame:prompts --><span style="color:light-dark(#f6efd5,#131d1f);background:light-dark(#131d1f,#dbd0a2);font-weight:700"> Map </span><span style="background:light-dark(#d3c793,#1b272a)"> </span><span style="color:light-dark(#4d4a30,#b4ad86);background:light-dark(#d3c793,#1b272a)"> Diff </span><span style="background:light-dark(#d3c793,#1b272a)"> </span><span style="background:light-dark(#d3c793,#1b272a);font-weight:700">commit 0fff41f Fix review findings: ri<i>…</i> </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#1b272a)"> @Michele Pangrazzi <i>·</i> +470 -57 <i>·</i> 24 files</span><span style="background:light-dark(#d3c793,#1b272a)">  </span><span style="color:light-dark(#a79a68,#3c4d4f);background:light-dark(#d3c793,#1b272a)"><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i><i>░</i></span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#1b272a)"> <i>·</i> 0/47 reviewed
@@ -961,7 +955,6 @@
 </span><span style="color:#131d1f;background:#e3a53c;font-weight:700"> esc </span><span style="background:light-dark(#d3c793,#0c1315);font-weight:700"> Apply </span><span style="color:light-dark(#f6efd5,#efe5bf);background:light-dark(#131d1f,#2b3a3e);font-weight:700"> j/k </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> Move </span><span style="color:light-dark(#f6efd5,#efe5bf);background:light-dark(#131d1f,#2b3a3e);font-weight:700"> <i>←</i>/<i>→</i> </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> Change </span><span style="color:light-dark(#f6efd5,#efe5bf);background:light-dark(#131d1f,#2b3a3e);font-weight:700"> enter </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> Edit </span><span style="color:light-dark(#f6efd5,#efe5bf);background:light-dark(#131d1f,#2b3a3e);font-weight:700"> r </span><span style="color:light-dark(#55513a,#b0a984);background:light-dark(#d3c793,#0c1315)"> Reset </span><span style="background:light-dark(#d3c793,#0c1315)">                                                             </span><!-- /frame:prompts --></pre></div>
     </figure>
     <p class="caption"><kbd>G</kbd> lists the prompts. Here the one for Risks is changed and names <code>/security-review</code>, a skill built into claude.</p>
-    </div>
 
     <p class="aside">Skills on your disk work with every provider: r3 looks in your Claude Code skills and plugins, never in the PR. Skills built into claude need claude as the provider, and skills that run commands need an Agent Session.</p>
 
@@ -976,7 +969,6 @@
         <p>Your rules also work on the Map. When you ask for an Overview, a Code Area's note can end with a check from one of your rules, marked "Your rule". r3 asks for at most two per PR.</p>
       </div>
     </div>
-    <div>
     <figure class="term">
       <div class="term-bar"><span class="term-title">r3 learn · example data</span></div>
       <div class="screen scroll-x" tabindex="0" role="region" aria-label="Terminal capture; scrolls sideways on small screens"><pre class="frame" style="--cols:100; --rows:16" role="img" aria-label="r3 learn proposes a Lesson: it shows the rule about timeouts it would add to the Review Skill, the three review comments behind it, and asks whether to accept it."><!-- frame:learn -->Lesson 1 of 1, for this file:
@@ -997,7 +989,6 @@ Your comments behind it:
 Accept this Lesson? [y/N]<!-- /frame:learn --></pre></div>
     </figure>
     <p class="caption">A Lesson from a later run. The output is r3's own, but the person, the comments and the rule are made-up example data, and no model ran.</p>
-    </div>
     <div class="strip">
       <h3>You submit every Review yourself</h3>
       <p>r3 never approves a PR by itself, and never posts a summary it hasn't shown you first. It is not yet proven that a learned skill finds more than the standard one.</p>
@@ -1059,7 +1050,6 @@ Accept this Lesson? [y/N]<!-- /frame:learn --></pre></div>
       </div>
       <figure class="browser">
         <div class="browser-bar">
-          
           <span class="url">127.0.0.1 · r3 serve 0fff41f</span>
         </div>
         <picture>

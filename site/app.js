@@ -17,10 +17,10 @@
   for (const b of $$('[data-copy]')) {
     const label = b.ariaLabel;
     b.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'copied'; b.classList.add('done'); }
+      try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'copied'; }
       catch { b.textContent = 'copy failed'; }
       b.ariaLabel = b.textContent;
-      setTimeout(() => { b.textContent = 'copy'; b.ariaLabel = label; b.classList.remove('done'); }, 1600);
+      setTimeout(() => { b.textContent = 'copy'; b.ariaLabel = label; }, 1600);
     });
   }
 
@@ -121,7 +121,7 @@
     setPalette(ownPalette());
     chip.innerHTML = '';
     const lines = [];
-    const PS = '<span class="sh-ps">~/r3</span> <span class="sh-dim">$</span> ';
+    const PS = '~/r3 <span class="sh-dim">$</span> ';
     const paint = (cursor = true) => {
       const html = lines.join('\n') + (cursor ? '<span class="cursor"> </span>' : '');
       pres.wide.innerHTML = html; pres.narrow.innerHTML = html;
@@ -146,9 +146,6 @@
     press('g'); show('g'); await sleep(1700); if (!live()) return;
     press('g'); show('running'); await sleep(900); chip.innerHTML = ''; await sleep(2000); if (!live()) return;
     show('done');
-    await sleep(1200); if (!live()) return;
-    press('T');
-    await sleep(900); if (live()) chip.innerHTML = '';
   }
 
   $('#replay').addEventListener('click', play);
